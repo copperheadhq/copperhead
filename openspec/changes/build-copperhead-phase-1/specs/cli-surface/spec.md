@@ -28,6 +28,10 @@ The `copperhead` CLI SHALL provide the commands `create --brief <file>`, `init [
 - **WHEN** `check` runs on a schematic with an unconnected pin
 - **THEN** it exits non-zero and prints the violation with its sheet and location
 
+#### Scenario: Configured schematic absent (AC-2.6)
+- **WHEN** `check` runs on a repo whose configured `schematic` names a file that is not on disk
+- **THEN** it exits non-zero and names the configured path in every skip reason it prints, rather than exiting 0 with a generic "no schematic configured" message
+
 #### Scenario: Missing configured board fails (AC-2.7)
 - **WHEN** `check` runs with a configured PCB path that is absent
 - **THEN** it skips DRC, names the path, and exits 1 even if the other checks pass
