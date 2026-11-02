@@ -382,8 +382,12 @@ export const HANDLERS: HandlerDef[] = [
     },
     requiresUnlock: false,
     handler: async (ctx) => {
-      if (!ctx.config.schematic)
+      // Mirrors check_legibility's vacuous path: with no schematic there is nothing for ERC to
+      // check, and the obligation a board edit opened would otherwise block finish forever.
+      if (!ctx.config.schematic) {
+        ctx.ledger.clear('erc');
         return 'no schematic configured; ERC does not apply yet — skip it until a schematic exists and is set in .copperhead/config.json';
+      }
       const schPath = path.join(ctx.repoRoot, ctx.config.schematic);
       const report = applyBaseline(await runErc(schPath), ctx.checkBaseline?.erc);
       countRepairCycle(ctx, 'erc', report);
@@ -916,12 +920,13 @@ export const HANDLERS: HandlerDef[] = [
       const problems: string[] = [];
       const touchedKicad = [...ctx.filesTouched].some((f) => isKicadFile(f));
       if (touchedKicad) {
-        if (!ctx.lastErc?.ok) problems.push('ERC has not passed since the last schematic edit (run run_erc)');
+        // a board-only project has no schematic for ERC to check
+        if (ctx.config.schematic && !ctx.lastErc?.ok) problems.push('ERC has not passed since the last schematic edit (run run_erc)');
         const touchedPcb = [...ctx.filesTouched].some((f) => f.endsWith('.kicad_pcb'));
         if (touchedPcb && !ctx.lastDrc?.ok) problems.push('DRC has not passed since the last board edit (run run_drc)');
       }
       // the changelog obligation is cleared by the commit path itself
-      const blocking = ctx.ledger.openObligations.filter((o) => o.kind !== 'changelog');
+      const blocking = ctx.ledger.openObligations.filter((o) => o.kind !== 'changelog' && !(o.kind === 'erc' && !ctx.config.schematic));
       if (blocking.length) {
         problems.push('open sync obligations:\n' + blocking.map((o) => `  - [${o.kind}] ${o.detail}`).join('\n'));
       }

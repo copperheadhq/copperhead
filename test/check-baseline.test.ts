@@ -183,3 +183,26 @@ describe('the run records the design as found and holds its checks to it (AC-3.2
     }
   });
 });
+
+describe('a board-only project finishes on DRC alone', () => {
+  it('ERC does not apply without a schematic, so a board edit verified by DRC finishes', { timeout: 300_000 }, async () => {
+    const { repo, board, cleanup } = await designWithAFinding(null);
+    try {
+      const cfgPath = path.join(repo, '.copperhead', 'config.json');
+      const cfg = JSON.parse(await readFile(cfgPath, 'utf8')) as Record<string, unknown>;
+      await writeFile(cfgPath, JSON.stringify({ ...cfg, schematic: null }, null, 2) + '\n', 'utf8');
+      await execa('git', ['commit', '-qam', 'board only'], { cwd: repo });
+      const provider = scriptedProvider([
+        { toolCalls: [{ name: 'run_erc', args: {} }, { name: 'run_drc', args: {} }, { name: 'check_drift', args: {} }] },
+        { toolCalls: [{ name: 'finish', args: { outcome: 'done', summary: 'checked the board' } }] },
+      ]);
+      const res = await runAgentLoop({ repoRoot: repo, request: 'touch nothing', model: 'gpt-5', provider, maxTurns: 4, preTouched: [board], log: () => {} });
+      const seen = provider.seen.flat().map((m) => JSON.stringify(m)).join('\n');
+      expect(seen).toContain('ERC does not apply');
+      expect(seen).not.toContain('ERC has not passed');
+      expect(res.outcome).toBe('success');
+    } finally {
+      await cleanup();
+    }
+  });
+});
