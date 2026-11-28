@@ -306,6 +306,15 @@ describe('the board text (RFC 11 Section 14.4)', () => {
     expect(outline('(gr_arc (start 10 10) (end 20 10) (angle -180) (layer "Edge.Cuts"))')).toBe(
       'board outline (0, 0) to (20, 10) layers F.Cu',
     );
+    expect(outline('(gr_arc (start 10 10) (end 20 10) (angle 90) (layer "Edge.Cuts"))')).toBe(
+      'board outline (10, 10) to (20, 20) layers F.Cu',
+    );
+    expect(outline('(gr_arc (start 10 10) (end 20 10) (angle -90) (layer "Edge.Cuts"))')).toBe(
+      'board outline (10, 0) to (20, 10) layers F.Cu',
+    );
+    expect(outline('(gr_arc (start 10 10) (end 20 10) (angle 270) (layer "Edge.Cuts"))')).toBe(
+      'board outline (0, 0) to (20, 20) layers F.Cu',
+    );
   });
 
   it('does not depend on the order footprints appear in the file', () => {
