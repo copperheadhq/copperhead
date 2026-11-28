@@ -3,7 +3,7 @@ import { child, children, isList, parseSexp, type SexpNode } from '../kicad/sexp
 import { childSpans } from '../kicad/spans.js';
 import { contentHash } from './canonical.js';
 import { rotatePoint, rotationMdeg, rotationOf, type Rotation } from './geometry.js';
-import { arcCircle, arcExtremes, nmOf, type Pt } from './textconv.js';
+import { arcCircle, arcExtremes, graphicArcPoints, nmOf, type Pt } from './textconv.js';
 import type { FootprintDefinition, LayoutInput, Quantity } from './types.generated.js';
 
 /**
@@ -187,11 +187,12 @@ function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: bo
       );
     } else if (kind === 'gr_line') {
       edges.push([pt(child(node, 'start')), pt(child(node, 'end'))]);
-    } else if (kind === 'gr_arc' && child(node, 'mid')) {
-      edges.push(sampleArc(pt(child(node, 'start')), pt(child(node, 'mid')), pt(child(node, 'end')), tolerance));
+    } else if (kind === 'gr_arc') {
+      const arc = graphicArcPoints(node);
+      if (arc) edges.push(sampleArc(...arc, tolerance));
+      else unsupported.add('gr_arc without a midpoint');
     } else {
-      // A Bezier curve, or an arc written without its midpoint: not sampled yet.
-      unsupported.add(kind === 'gr_arc' ? 'gr_arc without a midpoint' : kind);
+      unsupported.add(kind);
     }
   }
   // Chain open edges into rings: each step takes an edge that starts, or ends, where the chain ends.

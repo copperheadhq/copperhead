@@ -94,6 +94,19 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.outline[0]).toEqual({ x: 0, y: 0 });
   });
 
+  it('closes a legacy center/angle edge arc against adjoining lines', () => {
+    const shape = (arc: string) => `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      ${arc}
+      (gr_line (start 10 20) (end 30 20) (layer Edge.Cuts))
+    )`;
+    const modern = shape('(gr_arc (start 30 20) (mid 20 30) (end 10 20) (layer Edge.Cuts))');
+    const legacy = shape('(gr_arc (start 20 20) (end 30 20) (angle 180) (layer Edge.Cuts))');
+    const importedLegacy = imported(legacy).board;
+    expect(importedLegacy.outline).toEqual(imported(modern).board.outline);
+    expect(importedLegacy.lossy).not.toContain('edge cuts drawn as gr_arc without a midpoint are not imported');
+  });
+
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
