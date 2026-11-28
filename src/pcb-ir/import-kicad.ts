@@ -110,7 +110,7 @@ function ringOf(points: Pt[]): Array<{ x: number; y: number }> | undefined {
  * its order when hashed, so without this, reordering the edge cuts of the same
  * board would change its layout input.
  */
-function boardRing(points: Pt[]): Array<{ x: number; y: number }> | undefined {
+function boardRing(points: Pt[]): { ring: Array<{ x: number; y: number }>; twiceArea: bigint } | undefined {
   let ring = distinctPoints(points);
   if (ring.length < 3) return undefined;
   let twiceArea = 0n;
@@ -126,7 +126,7 @@ function boardRing(points: Pt[]): Array<{ x: number; y: number }> | undefined {
     const [kx, ky] = ring[k]!;
     if (x < kx || (x === kx && y < ky)) k = i;
   });
-  return [...ring.slice(k), ...ring.slice(0, k)].map(xy);
+  return { ring: [...ring.slice(k), ...ring.slice(0, k)].map(xy), twiceArea: twiceArea < 0n ? -twiceArea : twiceArea };
 }
 
 /** Points along an arc, no chord farther than `tolerance` from the curve. */
@@ -144,14 +144,15 @@ function sampleArc(start: Pt, mid: Pt, end: Pt, tolerance: number): Pt[] {
   return out;
 }
 
-function polygonArea(ring: Pt[]): number {
-  let a = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i]!;
-    const [x2, y2] = ring[(i + 1) % ring.length]!;
-    a += x1 * y2 - x2 * y1;
+/** KiCad's valid closed Edge.Cuts rings do not intersect, so one vertex identifies a contained ring. */
+function insideRing({ x, y }: { x: number; y: number }, ring: Array<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j]!;
+    const b = ring[i]!;
+    if ((a.y > y) !== (b.y > y) && x < a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y)) inside = !inside;
   }
-  return Math.abs(a / 2);
+  return inside;
 }
 
 /** Closed rings from edge-cut drawings, chained end to end. */
@@ -580,18 +581,22 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
     } as Zone;
   });
 
-  // The board outline: the largest edge-cut ring, and the others as cutouts.
+  // RFC 11 has one board outline. Keep the largest ring and the cutouts it encloses.
   const { rings, complete, unsupported } = edgeRings(root, tolerance);
   if (!complete) notes.add('edge cuts that do not close into rings are not imported');
   if (unsupported.length) notes.add(`edge cuts drawn as ${unsupported.join(', ')} are not imported`);
-  rings.sort((a, b) => polygonArea(b) - polygonArea(a));
-  const outline = rings[0] ? boardRing(rings[0]) : undefined;
+  const outlines = rings.map(boardRing).filter((ring) => ring !== undefined);
+  outlines.sort((a, b) => {
+    if (a.twiceArea !== b.twiceArea) return a.twiceArea > b.twiceArea ? -1 : 1;
+    return a.ring[0]!.x - b.ring[0]!.x || a.ring[0]!.y - b.ring[0]!.y;
+  });
+  const outline = outlines[0]?.ring;
   if (!outline) throw new Error(`${options.path}: no closed board outline on Edge.Cuts`);
-  const cutouts = rings
+  const cutouts = outlines
     .slice(1)
-    .map((r) => boardRing(r))
-    .filter((r): r is NonNullable<typeof r> => !!r)
-    .map((r) => ({ outline: r as never }));
+    .filter(({ ring }) => insideRing(ring[0]!, outline))
+    .map(({ ring }) => ({ outline: ring as never }));
+  if (cutouts.length < outlines.length - 1) notes.add('additional disconnected board outlines are not imported');
   const thickness = atom(child(child(root, 'general') ?? [], 'thickness'), 1);
 
   return {

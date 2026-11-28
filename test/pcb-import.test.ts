@@ -94,6 +94,18 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.outline[0]).toEqual({ x: 0, y: 0 });
   });
 
+  it('keeps an enclosed cutout but reports a separate board outline as lossy', () => {
+    const outer = board.slice(board.indexOf('\t(gr_rect'), board.indexOf('\t(segment'));
+    const cutout = '\t(gr_rect (start 5 5) (end 7 7) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))\n';
+    const separateBoard = cutout.replace('(start 5 5) (end 7 7)', '(start 40 0) (end 70 20)');
+    const outlines = imported(board.replace(outer, separateBoard + outer + cutout)).board;
+
+    expect(outlines.outline).toEqual(li.board.outline);
+    expect(outlines.cutouts).toEqual(imported(board.replace(outer, outer + cutout)).board.cutouts);
+    expect(outlines.cutouts).toHaveLength(1);
+    expect(outlines.lossy).toContain('additional disconnected board outlines are not imported');
+  });
+
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
