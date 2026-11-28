@@ -106,6 +106,41 @@ describe('importing a KiCad board into a layout input', () => {
     expect(outlines.lossy).toContain('additional disconnected board outlines are not imported');
   });
 
+  it.each([
+    '(gr_circle (center 0 0) (end 10 0) (layer Edge.Cuts))',
+    '(gr_arc (start 10 0) (mid 0 10) (end -10 0) (layer Edge.Cuts))\n' +
+      '(gr_line (start -10 0) (end 10 0) (layer Edge.Cuts))',
+    '(gr_arc (start -10 0) (mid 0 10) (end 10 0) (layer Edge.Cuts))\n' +
+      '(gr_line (start -10 0) (end 10 0) (layer Edge.Cuts))',
+  ])('keeps a cutout near a curved board edge despite coarse outline sampling', (outer) => {
+    const shape = `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      ${outer}
+      (gr_rect (start -9 3) (end -8 4) (layer Edge.Cuts))
+    )`;
+    const result = importKicadBoard(shape, { projectId: 'curved', path: 'curved.kicad_pcb', arcTolerance: 1_000_000 });
+
+    expect(result.board.cutouts).toHaveLength(1);
+    expect(result.board.lossy).not.toContain('additional disconnected board outlines are not imported');
+  });
+
+  it('reports an outline inside an outward recess as disconnected', () => {
+    const shape = `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      (gr_arc (start -10 0) (mid 0 10) (end 10 0) (layer Edge.Cuts))
+      (gr_line (start 10 0) (end 15 0) (layer Edge.Cuts))
+      (gr_line (start 15 0) (end 15 20) (layer Edge.Cuts))
+      (gr_line (start 15 20) (end -15 20) (layer Edge.Cuts))
+      (gr_line (start -15 20) (end -15 0) (layer Edge.Cuts))
+      (gr_line (start -15 0) (end -10 0) (layer Edge.Cuts))
+      (gr_rect (start -9 3) (end -8 4) (layer Edge.Cuts))
+    )`;
+    const result = importKicadBoard(shape, { projectId: 'recess', path: 'recess.kicad_pcb', arcTolerance: 1_000_000 });
+
+    expect(result.board.cutouts).toBeUndefined();
+    expect(result.board.lossy).toContain('additional disconnected board outlines are not imported');
+  });
+
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
