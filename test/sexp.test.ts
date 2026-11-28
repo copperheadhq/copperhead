@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
+import { listSymbols, listNets, pinNets, parseSexp, readSheetGeometry } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
 const SCH = path.join(FIXTURE, 'hardware', 'open-key.kicad_sch');
@@ -37,6 +38,35 @@ describe('sexp parser', () => {
     const r2 = new Map(pins.filter((p) => p.ref === 'R2').map((p) => [p.pinNumber, p.net]));
     expect(r2.get('1')).toBe('KEY_DAH');
     expect(r2.get('2')).toBe('GND');
+  });
+
+  it('reads the embedded symbol variant selected by lib_name', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = await readFile(sch, 'utf8');
+      // Keep the ordinary symbol and an edited variant with a distinct pin name.
+      const resistor = source.slice(
+        source.indexOf('(symbol "Device:R"'),
+        source.indexOf('(symbol "fixture:ESP32-S3-MINI"'),
+      );
+      const variant = resistor.replace('"Device:R"', '"Device:R_1"')
+        .replaceAll('"R_0_', '"R_1_0_')
+        .replaceAll('"R_1_1"', '"R_1_1_1"')
+        .replace('(name "~"', '(name "VARIANT"');
+      const withVariant = source.replace(resistor, `${resistor}${variant}`)
+        .replace('(lib_id "Device:R")', '(lib_name "Device:R_1")\n    (lib_id "Device:R")');
+      await writeFile(sch, withVariant);
+
+      expect((await listSymbols(sch)).find((sym) => sym.ref === 'R1')?.libId).toBe('Device:R');
+      const pins = await pinNets(sch);
+      expect(pins.find((pin) => pin.ref === 'R1' && pin.pinNumber === '1')?.pinName).toBe('VARIANT');
+      expect(pins.find((pin) => pin.ref === 'R2' && pin.pinNumber === '1')?.pinName).toBe('~');
+      const [geometry] = await readSheetGeometry(sch);
+      expect(geometry?.symbols.find((sym) => sym.ref === 'R1')?.embeddedLibName).toBe('Device:R_1');
+    } finally {
+      await cleanup();
+    }
   });
 
   it('supports custom power symbol libraries dynamically', async () => {
