@@ -347,6 +347,8 @@ copperhead explain <refdes|net|pin>
     net when no such part exists. Also pulls matching rows from BOM.md / PINOUT.md
     and mentions in docs/. No LLM, no network. `--json` emits the same
     structured hit. Unknown queries exit 1 with nearby-name suggestions.
+    If several pins share the queried name and their nets are unresolved, the
+    caller must specify a pin number.
     The REPL exposes the same lookup as `/explain`.
 
 copperhead pcb diff <before> <after> [--blocks <dir>] [--project <id>] [--json]
