@@ -123,13 +123,14 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.lossy).not.toContain('traces and vias on no net are not imported');
   });
 
-  it('keeps a zone fill out of the zone, so a refill changes nothing', () => {
+  it.each(['\n', '\r\n'])('keeps a zone fill out of the zone with %j line endings', (lineEnding) => {
     const fill = '\t\t(filled_polygon (layer "B.Cu") (pts (xy 0.5 0.5) (xy 29.5 0.5) (xy 29.5 19.5)))\n';
     const anchor = '\t\t(polygon\n\t\t\t(pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20))\n\t\t)\n';
     expect(board).toContain(anchor);
-    const refilled = imported(board.replace(anchor, anchor + fill));
-    expect(refilled.routing.zones).toEqual(li.routing.zones);
-    expect(placementDiff(li, { input: refilled }).copper).toBeUndefined();
+    const before = imported(board.replaceAll('\n', lineEnding));
+    const refilled = imported(board.replace(anchor, anchor + fill).replaceAll('\n', lineEnding));
+    expect(refilled.routing.zones).toEqual(before.routing.zones);
+    expect(placementDiff(before, { input: refilled }).copper).toBeUndefined();
   });
 
   it('keeps a zone without a KiCad identifier the same zone across a refill', () => {
