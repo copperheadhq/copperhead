@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
@@ -128,6 +128,37 @@ describe('explainQuery (schematic lookup)', () => {
       if (miss.ok) return;
       expect(miss.error).toMatch(/nothing named KEY_DAHX/);
       expect(miss.suggestions).toEqual(expect.arrayContaining(['KEY_DAH']));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('explains the pin function selected on the placed symbol', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = (await readFile(sch, 'utf8'))
+        .replace(/(\(number "5" \(effects \(font \(size 1\.27 1\.27\)\)\)\))/, '$1 (alternate "UART_TX" output line)')
+        .replace(/(\(number "6" \(effects \(font \(size 1\.27 1\.27\)\)\)\))/, '$1 (alternate "UART_RX" input line)')
+        .replace(/(\(pin "5" \(uuid "[^"]+"\))\)/, '$1 (alternate "UART_TX"))');
+      await writeFile(sch, source);
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ schematic: 'hardware/open-key.kicad_sch', docs: 'docs/' }),
+      );
+
+      const selected = {
+        ok: true,
+        hit: { kind: 'pin', ref: 'U1', number: '5', name: 'UART_TX', net: 'KEY_DAH' },
+      };
+      expect(await explainQuery(repo, 'U1.5')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.UART_TX')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.6')).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', name: 'GPIO18' },
+      });
+      expect(await explainQuery(repo, 'U1.UART_RX')).toMatchObject({ ok: false });
     } finally {
       await cleanup();
     }

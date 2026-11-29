@@ -654,8 +654,14 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
       }
     }
 
-    const symPins: { sym: SchematicSymbol; pin: PinDef; k: string }[] = [];
-    for (const { sym, mirror } of symbolsOf(sheet)) {
+    const symPins: { sym: SchematicSymbol; pin: PinDef; k: string; pinName: string }[] = [];
+    for (const { sym, mirror, node } of symbolsOf(sheet)) {
+      const alternateNames = new Map<string, string>();
+      for (const placedPin of children(node, 'pin')) {
+        const number = atomAt(placedPin, 1);
+        const alternate = atomAt(child(placedPin, 'alternate'), 1);
+        if (number && alternate) alternateNames.set(number, alternate);
+      }
       // a placed unit of a multi-unit symbol shows only its own unit's pins;
       // resolving the whole package at each instance would invent phantom
       // connection points at every other unit's coordinates
@@ -667,18 +673,18 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         if (isPowerSymbol(sym.libId, powerSyms)) {
           netNameAt.set(k, sym.value);
         } else {
-          symPins.push({ sym, pin, k });
+          symPins.push({ sym, pin, k, pinName: alternateNames.get(pin.number) ?? pin.name });
         }
       }
     }
 
     const groupNet = new Map<string, string>();
     for (const [k, name] of netNameAt) groupNet.set(uf.find(k), name);
-    for (const { sym, pin, k } of symPins) {
+    for (const { sym, pin, k, pinName } of symPins) {
       out.push({
         ref: sym.ref,
         pinNumber: pin.number,
-        pinName: pin.name,
+        pinName,
         net: groupNet.get(uf.find(k)) ?? null,
       });
     }
