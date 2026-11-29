@@ -449,8 +449,10 @@ function checkSheet(
   const syms: SymbolGeom[] = sheet.symbols.map((sym) => {
     // a placed unit of a multi-unit symbol draws only its own unit's body and
     // pins; measuring it with the whole package would flag phantom collisions
-    const lib = sheet.libBounds.get(`${sym.libId}#${sym.unit}`) ?? sheet.libBounds.get(sym.libId) ?? null;
-    const pins = pinsOfUnit(sheet.libPins.get(sym.libId) ?? [], sym.unit).map((p) => pinAbsolute(sym.at, sym.mirror, p));
+    const bodyStyle = sym.bodyStyle ?? 1;
+    const bounds = sheet.alternateLibBounds?.get(bodyStyle) ?? sheet.libBounds;
+    const lib = bounds.get(`${sym.libId}#${sym.unit}`) ?? bounds.get(sym.libId) ?? null;
+    const pins = pinsOfUnit(sheet.libPins.get(sym.libId) ?? [], sym.unit, bodyStyle).map((p) => pinAbsolute(sym.at, sym.mirror, p));
     // A body-less symbol (graphics-free lib entry) falls back to its pin extent
     // so geometric families still see it; a symbol with neither is skipped.
     const body = lib
