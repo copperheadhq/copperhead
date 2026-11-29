@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
 import { explainQuery, formatExplain, runExplain } from '../src/commands/explain.js';
+import { runCheck } from '../src/commands/check.js';
+import { syncVerify } from '../src/commands/sync.js';
+import * as kicadCli from '../src/kicad/cli.js';
+import { saveConstraints } from '../src/memory/constraints.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -133,8 +137,9 @@ describe('explainQuery (schematic lookup)', () => {
     }
   });
 
-  it('explains the pin function selected on the placed symbol', async () => {
+  it('explains the selected pin function and enforces both forbidden names', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
+    const erc = vi.spyOn(kicadCli, 'runErc').mockResolvedValue({ source: 'erc', ok: true, violations: [] });
     try {
       const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const source = (await readFile(sch, 'utf8'))
@@ -148,18 +153,38 @@ describe('explainQuery (schematic lookup)', () => {
         JSON.stringify({ schematic: 'hardware/open-key.kicad_sch', docs: 'docs/' }),
       );
 
+      await saveConstraints(repo, {
+        'pins.forbidden_gpio14': { forbidden: ['GPIO14'], source: 'docs/SPEC.md', affects: ['U1'] },
+        'pins.forbidden_uart_tx': { forbidden: ['UART_TX'], source: 'docs/SPEC.md', affects: ['U1'] },
+      });
+      const sync = await syncVerify(repo);
+      expect(sync.violations.map((violation) => violation.description)).toEqual([
+        expect.stringContaining('U1 pin GPIO14 is connected to net KEY_DAH'),
+        expect.stringContaining('U1 pin UART_TX is connected to net KEY_DAH'),
+      ]);
+      const check = await runCheck(repo, () => {});
+      expect(check.constraints.ok).toBe(false);
+      expect(check.constraints.violations.map((violation) => violation.key)).toEqual([
+        'pins.forbidden_gpio14',
+        'pins.forbidden_uart_tx',
+      ]);
+
       const selected = {
         ok: true,
         hit: { kind: 'pin', ref: 'U1', number: '5', name: 'UART_TX', net: 'KEY_DAH' },
       };
       expect(await explainQuery(repo, 'U1.5')).toMatchObject(selected);
       expect(await explainQuery(repo, 'U1.UART_TX')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.GPIO14')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'UART_TX')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'GPIO14')).toMatchObject(selected);
       expect(await explainQuery(repo, 'U1.6')).toMatchObject({
         ok: true,
         hit: { kind: 'pin', name: 'GPIO18' },
       });
       expect(await explainQuery(repo, 'U1.UART_RX')).toMatchObject({ ok: false });
     } finally {
+      erc.mockRestore();
       await cleanup();
     }
   });

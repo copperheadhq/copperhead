@@ -308,6 +308,8 @@ export interface PinNet {
   ref: string;
   pinNumber: string;
   pinName: string;
+  /** Library pin name when the placed selection changes the displayed name. */
+  basePinName?: string;
   net: string | null;
 }
 
@@ -685,6 +687,7 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         ref: sym.ref,
         pinNumber: pin.number,
         pinName,
+        ...(pinName !== pin.name ? { basePinName: pin.name } : {}),
         net: groupNet.get(uf.find(k)) ?? null,
       });
     }
