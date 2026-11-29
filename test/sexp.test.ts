@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
@@ -37,6 +38,36 @@ describe('sexp parser', () => {
     const r2 = new Map(pins.filter((p) => p.ref === 'R2').map((p) => [p.pinNumber, p.net]));
     expect(r2.get('1')).toBe('KEY_DAH');
     expect(r2.get('2')).toBe('GND');
+  });
+
+  it('attaches a label in a wire interior when the wire is unambiguous', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = await readFile(sch, 'utf8');
+      const withoutEndLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\n/gms, '');
+      const wire = (x1: number, y1: number, x2: number, y2: number) =>
+        `(wire (pts (xy ${x1} ${y1}) (xy ${x2} ${y2})))`;
+      const label = '(global_label "KEY_DAH" (shape input) (at 111.76 101.6 180))';
+      const lines = [wire(127, 101.6, 96.52, 101.6), wire(96.52, 101.6, 96.52, 106.68)];
+      const fixture = (extra = '') => `${withoutEndLabels.slice(0, withoutEndLabels.lastIndexOf(')'))}
+        ${lines.join('\n')}
+        ${label}
+        ${extra}
+      )`;
+
+      await writeFile(sch, fixture());
+      const labeledPins = await pinNets(sch);
+      expect(labeledPins.filter((p) => p.net === 'KEY_DAH').map((p) => `${p.ref}.${p.pinNumber}`).sort())
+        .toEqual(['R2.1', 'U1.5']);
+
+      // A label inside two distinct wire groups cannot choose the right one.
+      await writeFile(sch, fixture(wire(111.76, 97, 111.76, 104)));
+      const ambiguousPins = await pinNets(sch);
+      expect(ambiguousPins.filter((p) => p.net === 'KEY_DAH')).toEqual([]);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('supports custom power symbol libraries dynamically', async () => {
