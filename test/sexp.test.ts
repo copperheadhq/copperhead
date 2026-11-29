@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { checkLegibility } from '../src/kicad/legibility.js';
+import { measureWiringStyle } from '../src/kicad/score.js';
 import { listSymbols, listNets, pinNets, parseSexp, readSheetGeometry } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
@@ -45,7 +47,7 @@ describe('sexp parser', () => {
     try {
       const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const source = await readFile(sch, 'utf8');
-      // Keep the ordinary symbol and an edited variant with a distinct pin name.
+      // The variant is wider and its first pin reaches the new wire.
       const resistor = source.slice(
         source.indexOf('(symbol "Device:R"'),
         source.indexOf('(symbol "fixture:ESP32-S3-MINI"'),
@@ -53,17 +55,63 @@ describe('sexp parser', () => {
       const variant = resistor.replace('"Device:R"', '"Device:R_1"')
         .replaceAll('"R_0_', '"R_1_0_')
         .replaceAll('"R_1_1"', '"R_1_1_1"')
+        .replace('(end 1.016 2.54)', '(end 5.08 2.54)')
+        .replace('(at 0 3.81 270)', '(at 0 5.08 270)')
         .replace('(name "~"', '(name "VARIANT"');
       const withVariant = source.replace(resistor, `${resistor}${variant}`)
         .replace('(lib_id "Device:R")', '(lib_name "Device:R_1")\n    (lib_id "Device:R")');
-      await writeFile(sch, withVariant);
+      await writeFile(sch, `${withVariant.slice(0, withVariant.lastIndexOf(')'))}
+        (text "X" (at 92.71 95.25 0) (effects (font (size 1.27 1.27))))
+        (wire (pts (xy 88.9 90.17) (xy 127 90.17)))
+        (wire (pts (xy 127 90.17) (xy 127 91.44)))
+      )`);
 
       expect((await listSymbols(sch)).find((sym) => sym.ref === 'R1')?.libId).toBe('Device:R');
       const pins = await pinNets(sch);
       expect(pins.find((pin) => pin.ref === 'R1' && pin.pinNumber === '1')?.pinName).toBe('VARIANT');
       expect(pins.find((pin) => pin.ref === 'R2' && pin.pinNumber === '1')?.pinName).toBe('~');
-      const [geometry] = await readSheetGeometry(sch);
-      expect(geometry?.symbols.find((sym) => sym.ref === 'R1')?.embeddedLibName).toBe('Device:R_1');
+      const geometry = await readSheetGeometry(sch);
+      expect(geometry[0]?.symbols.find((sym) => sym.ref === 'R1')?.embeddedLibName).toBe('Device:R_1');
+      expect(measureWiringStyle(geometry)).toMatchObject({ twoPinAttached: 1, twoPinIslands: 1, icPinsWired: 1 });
+      expect((await checkLegibility(sch)).findings).toContainEqual(expect.objectContaining({
+        kind: 'text-collision',
+        refs: ['text "X"', 'R1'],
+      }));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('classifies a reused variant name using its own sheet library', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const root = path.join(repo, 'root.kicad_sch');
+    const child = path.join(repo, 'child.kicad_sch');
+    const pin = '(pin passive line (at 0 0 0) (length 0) (name "~") (number "1"))';
+    const libs = (power: string): string => `(lib_symbols
+      (symbol "Test:Base" (symbol "Base_1_1" ${pin}))
+      (symbol "Test:Variant" ${power} (symbol "Variant_1_1" ${pin})))`;
+    const placed = (ref: string, value: string, variant = ''): string => `(symbol
+      (lib_id "Test:Base") ${variant} (at 50.8 50.8 0) (unit 1)
+      (property "Reference" "${ref}") (property "Value" "${value}"))`;
+    const variant = '(lib_name "Test:Variant")';
+    try {
+      await writeFile(root, `(kicad_sch
+        ${libs('(power)')}
+        ${placed('R1', '10k')}
+        ${placed('#PWR01', 'RAIL', variant)}
+        (sheet (property "Sheetname" "Child") (property "Sheetfile" "child.kicad_sch"))
+      )`);
+      await writeFile(child, `(kicad_sch ${libs('')} ${placed('U2', 'Sensor', variant)})`);
+
+      expect((await listSymbols(root)).map((sym) => sym.ref)).toEqual(['R1', 'U2']);
+      expect(await listNets(root)).toEqual(['RAIL']);
+      expect(await pinNets(root)).toEqual([
+        { ref: 'R1', pinNumber: '1', pinName: '~', net: 'RAIL' },
+        { ref: 'U2', pinNumber: '1', pinName: '~', net: null },
+      ]);
+      const [parent, nested] = await readSheetGeometry(root);
+      expect(parent?.symbols.find((sym) => sym.ref === '#PWR01')?.isPower).toBe(true);
+      expect(nested?.symbols.find((sym) => sym.ref === 'U2')?.isPower).toBe(false);
     } finally {
       await cleanup();
     }
