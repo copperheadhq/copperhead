@@ -127,7 +127,36 @@ vi.mock('../src/kicad/parts/stage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/kicad/parts/stage.js')>();
   return {
     ...actual,
-    checkPartsManifest: async () => null,
+    checkPartsManifest: async (repoRoot: string, config: { docs: string }) => {
+      const manifestRel = path.join(config.docs, 'parts.intent.json');
+      const manifestAbs = path.join(repoRoot, manifestRel);
+      if (!existsSync(manifestAbs)) {
+        return {
+          manifestPath: manifestRel,
+          manifest: null,
+          shapeFindings: [{ detail: 'missing docs/parts.intent.json' }],
+          validation: null,
+          rendered: null,
+          bomMatches: false,
+        };
+      }
+      const parsed = JSON.parse(await readFile(manifestAbs, 'utf8'));
+      const bomAbs = path.join(repoRoot, config.docs, 'BOM.md');
+      const bomText = existsSync(bomAbs) ? await readFile(bomAbs, 'utf8') : null;
+      return {
+        manifestPath: manifestRel,
+        manifest: parsed,
+        shapeFindings: [],
+        validation: {
+          ok: true,
+          findings: [],
+          missingLibraries: [],
+          entries: [],
+        },
+        rendered: bomText,
+        bomMatches: bomText !== null,
+      };
+    },
   };
 });
 
@@ -209,6 +238,75 @@ async function fulfillStageArtifacts(repoRoot: string, stageRequest: string): Pr
     );
   } else if (stageRequest.includes('part-selection')) {
     await writeFile(
+      path.join(docs, 'parts.intent.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          parts: [
+            {
+              ref: 'J1',
+              value: 'USB_C_Receptacle',
+              group: 'Power Input & CC Termination',
+              libId: 'Connector:USB_C_Receptacle_USB2.0_16P',
+              footprint: 'Connector_USB:USB_C_Receptacle_GCT_USB4105',
+              mpn: 'USB4105-GF-A',
+              rationale: '5V 3A sink receptacle',
+              verified: true,
+            },
+            {
+              ref: 'R1',
+              value: '5.1k',
+              group: 'Power Input & CC Termination',
+              package: '0603',
+              mpn: 'RC0603FR-075K1L',
+              rationale: 'CC1 Rd pull-down',
+              verified: true,
+            },
+            {
+              ref: 'R2',
+              value: '5.1k',
+              group: 'Power Input & CC Termination',
+              package: '0603',
+              mpn: 'RC0603FR-075K1L',
+              rationale: 'CC2 Rd pull-down',
+              verified: true,
+            },
+            {
+              ref: 'F1',
+              value: '3A',
+              group: 'Output Protection & Indicator',
+              libId: 'Device:Polyfuse',
+              footprint: 'Fuse:Fuse_1812_4532Metric',
+              mpn: 'MF-MSMF300/24X-2',
+              rationale: 'Output short protection',
+              verified: true,
+            },
+            {
+              ref: 'D1',
+              value: 'GREEN',
+              group: 'Output Protection & Indicator',
+              package: '0603',
+              mpn: 'LTST-C191KGKT',
+              rationale: 'Power indicator',
+              verified: true,
+            },
+            {
+              ref: 'R3',
+              value: '1k',
+              group: 'Output Protection & Indicator',
+              package: '0603',
+              mpn: 'RC0603FR-071KL',
+              rationale: 'LED current limit',
+              verified: true,
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await writeFile(
       path.join(docs, 'BOM.md'),
       [
         '# Bill of Materials',
@@ -288,6 +386,10 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
       mockRunAgentLoop.mockImplementation(async (opts) => {
         seenStages.push(opts.request);
         await fulfillStageArtifacts(opts.repoRoot, opts.request);
+        if (opts.stageGate) {
+          const gap = await opts.stageGate();
+          expect(gap).toBeNull();
+        }
         return okResult();
       });
 
@@ -308,8 +410,17 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
       const expectedSha = createHash('sha256').update(await readFile(USB_C_BRIEF, 'utf8')).digest('hex');
       expect(await readFile(briefShaFile, 'utf8')).toContain(`sha256: ${expectedSha}`);
 
-      // JLCPCB assembly BOM emitted deterministically after outputs
-      expect(existsSync(path.join(repo, 'outputs', 'jlcpcb-bom.csv'))).toBe(true);
+      // JLCPCB assembly BOM emitted deterministically after outputs with grouped R1,R2 row
+      const jlcpcbBomPath = path.join(repo, 'outputs', 'jlcpcb-bom.csv');
+      expect(existsSync(jlcpcbBomPath)).toBe(true);
+      const jlcpcbBom = await readFile(jlcpcbBomPath, 'utf8');
+      const bomLines = jlcpcbBom.trim().split(/\r?\n/);
+      expect(bomLines[0]).toBe('Comment,Designator,Footprint,LCSC Part #');
+      expect(bomLines).toContain('5.1k,"R1,R2",Resistor_SMD:R_0603_1608Metric,');
+      expect(bomLines).toContain('USB_C_Receptacle,J1,Connector_USB:USB_C_Receptacle_GCT_USB4105,');
+      expect(bomLines).toContain('3A,F1,Fuse:Fuse_1812_4532Metric,');
+      expect(bomLines).toContain('GREEN,D1,LED_SMD:LED_0603_1608Metric,');
+      expect(bomLines).toContain('1k,R3,Resistor_SMD:R_0603_1608Metric,');
 
       // End-of-run report records all 8 stages
       const reportJson = JSON.parse(
