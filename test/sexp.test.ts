@@ -70,6 +70,31 @@ describe('sexp parser', () => {
     }
   });
 
+  it('keeps competing hidden power names unresolved until an explicit label names the group', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'conflicting-power.kicad_sch');
+    const content = `(kicad_sch
+      (lib_symbols
+        (symbol "Test:HiddenPower"
+          (pin power_in line (at 0 0 0) (hide yes) (name "GND") (number "1"))
+          (pin power_in line (at 0 -2.54 0) (hide yes) (name "VCC") (number "2"))
+          (pin power_in line (at 0 -5.08 0) (hide yes) (name "GND") (number "3"))))
+      (symbol (lib_id "Test:HiddenPower") (at 50.8 50.8 0) (property "Reference" "U1"))
+      (wire (pts (xy 50.8 50.8) (xy 50.8 53.34)))
+      (wire (pts (xy 50.8 53.34) (xy 50.8 55.88)))
+    `;
+    const nets = async () => (await pinNets(sch)).map((pin) => pin.net);
+    try {
+      await writeFile(sch, content + ')');
+      expect(await nets()).toEqual([null, null, null]);
+
+      await writeFile(sch, content + '(label "EXPLICIT" (at 50.8 53.34 0)))');
+      expect(await nets()).toEqual(['EXPLICIT', 'EXPLICIT', 'EXPLICIT']);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('supports custom power symbol libraries dynamically', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
