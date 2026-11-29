@@ -3,12 +3,33 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { checkLegibility } from '../src/kicad/legibility.js';
 import { measureWiringStyle } from '../src/kicad/score.js';
-import { listSymbols, listNets, pinNets, parseSexp, readSheetGeometry } from '../src/kicad/sexp.js';
+import { listSymbols, listNets, pinNets, pinsOfUnit, parseSexp, readSheetGeometry } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
 const SCH = path.join(FIXTURE, 'hardware', 'open-key.kicad_sch');
 
 describe('placed alternate body styles', () => {
+  it('selects shared pins and matching styles only from the placed unit', () => {
+    const pin = (number: string, unit: number, bodyStyle?: number) =>
+      ({ number, name: '~', x: 0, y: 0, unit, bodyStyle });
+    const definitions = [
+      pin('1', 0, 0),
+      pin('2', 0, 2),
+      pin('3', 1),
+      pin('4', 1, 1),
+      pin('5', 1, 2),
+      pin('6', 2, 0),
+      pin('7', 2, 1),
+      pin('8', 2, 2),
+    ];
+    const numbers = (unit: number, style?: number) =>
+      pinsOfUnit(definitions, unit, style).map((pin) => pin.number);
+
+    expect(numbers(1)).toEqual(['1', '3', '4']);
+    expect(numbers(1, 2)).toEqual(['1', '2', '3', '5']);
+    expect(numbers(2, 2)).toEqual(['1', '2', '6', '8']);
+  });
+
   it.each(['convert', 'body_style'])('uses the selected pin and body geometry with %s', async (selector) => {
     const { repo, cleanup } = await tempFixtureRepo();
     const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
