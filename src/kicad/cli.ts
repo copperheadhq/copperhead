@@ -218,13 +218,78 @@ function fallbackAfterMissing(): string {
   throw new KicadCliMissingError();
 }
 
+export class KicadCliTimeoutError extends Error {
+  constructor(readonly command: string, readonly timeoutMs: number) {
+    super(`${command} timed out after ${timeoutMs} ms`);
+    this.name = 'KicadCliTimeoutError';
+  }
+}
+
+function kicadTimeoutMs(args: readonly string[]): number {
+  const configured = process.env.COPPERHEAD_KICAD_TIMEOUT_MS?.trim();
+  if (configured) {
+    const timeoutMs = Number(configured);
+    if (!/^\d+$/.test(configured) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+      throw new Error('COPPERHEAD_KICAD_TIMEOUT_MS must be an integer from 1 to 2147483647');
+    }
+    return timeoutMs;
+  }
+  if (args.includes('--help') || args[0] === 'version') return 30_000;
+  return args.includes('--refill-zones') ? 300_000 : 180_000;
+}
+
+async function killKicadTree(child: ReturnType<typeof execa>): Promise<void> {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform === 'win32') {
+    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    const result = await execa(taskkill, ['/pid', String(pid), '/T', '/F'], {
+      timeout: 5_000, reject: false, windowsHide: true,
+    });
+    if (!result.failed) return;
+  } else {
+    try {
+      // The child heads its own process group, including its descendants.
+      process.kill(-pid, 'SIGKILL');
+      return;
+    } catch {
+      // The process group may have exited at the deadline.
+    }
+  }
+  child.kill('SIGKILL');
+}
+
+async function runKicadProcess(bin: string, args: string[]) {
+  const timeoutMs = kicadTimeoutMs(args);
+  const child = execa(bin, args, { reject: false, detached: process.platform !== 'win32', windowsHide: true });
+  const command = ['kicad-cli', ...args.slice(0, args[1] === 'export' ? 3 : 2)].join(' ');
+  const flag = args.includes('--refill-zones') ? ' --refill-zones' : args.includes('--help') ? ' --help' : '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      const error = new KicadCliTimeoutError(command + flag, timeoutMs);
+      // Give process-tree cleanup a bounded chance before callers remove scratch files.
+      void killKicadTree(child).then(() => reject(error), () => reject(error));
+    }, timeoutMs);
+  });
+  try {
+    const result = await Promise.race([child, deadline]);
+    // A killed child can settle while the cleanup is still in progress.
+    return timedOut ? await deadline : result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runKicad(args: string[], opts?: { reject?: boolean }): Promise<Awaited<ReturnType<typeof execa>>> {
   let bin = resolveKicadCli();
-  let res = await execa(bin, args, { reject: false });
+  let res = await runKicadProcess(bin, args);
   if (res.failed && isNotFoundError(res)) {
     if (bin === 'kicad-cli') {
       bin = fallbackAfterMissing();
-      res = await execa(bin, args, { reject: false });
+      res = await runKicadProcess(bin, args);
     } else {
       throw new KicadCliMissingError();
     }
@@ -386,7 +451,11 @@ export function hasZoneRefillFlags(helpText: string): boolean {
 export function zoneRefillSupported(): Promise<boolean> {
   cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false }).then(
     (res) => hasZoneRefillFlags(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
-    () => false,
+    (err: unknown) => {
+      if (!(err instanceof KicadCliTimeoutError)) return false;
+      cachedRefill = undefined;
+      throw err;
+    },
   );
   return cachedRefill;
 }
@@ -419,7 +488,11 @@ export function hasBoardResaveFlag(helpText: string): boolean {
 export function boardResaveSupported(): Promise<boolean> {
   cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false }).then(
     (res) => hasBoardResaveFlag(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
-    () => false,
+    (err: unknown) => {
+      if (!(err instanceof KicadCliTimeoutError)) return false;
+      cachedResave = undefined;
+      throw err;
+    },
   );
   return cachedResave;
 }

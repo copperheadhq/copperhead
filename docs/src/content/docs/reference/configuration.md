@@ -189,3 +189,7 @@ If `agent` is not on `PATH`, set `COPPERHEAD_CURSOR_PATH`. A rate-limited `curso
 | `.copperhead/constraints.json` | Yes | Constraint registry. |
 | `.copperhead/README.md` | Yes | Self-describing docs for the above. |
 | `.copperhead/runs/<ts>/` | No | JSONL transcript plus a human-readable `summary.md`. Gitignored. |
+
+## KiCad CLI deadlines
+
+Set `COPPERHEAD_KICAD_TIMEOUT_MS` to override each invocation's deadline in milliseconds. Defaults are 30 seconds for help and version, 300 seconds for zone refill, and 180 seconds for other operations.
