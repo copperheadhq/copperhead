@@ -240,7 +240,7 @@ OpenSpec is never user-triggered; copperhead drives it as subprocess tools (same
 | When | copperhead runs | Effect |
 |---|---|---|
 | `init` / `create` start | `openspec init` (once) | Scaffolds `openspec/`; agent seeds `specs/` from the brief |
-| `do` — plan step | agent writes `openspec/changes/<id>/`, then `openspec validate --change <id>` | **Edit tools stay locked until the proposal validates.** The plan step *is* the proposal |
+| `do` — plan step | `propose_change` writes the proposal, tasks, and any capability deltas to `openspec/changes/<id>/`, then `validate_change` runs OpenSpec validation | **Edit tools stay locked until the proposal validates.** The plan step *is* the proposal |
 | `do` — after ERC/DRC pass + commit | `openspec archive <id>` | Deltas merge into `specs/`; change record closed by the same code path that committed |
 | `check` | `openspec validate` | Part of the standard gate set |
 | `--interactive` only | pause after proposal validation | Human y/n before edits unlock — the single manual trigger |

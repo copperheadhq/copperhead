@@ -29,6 +29,15 @@ An empty repository plus the USB-C breakout brief from `examples/simple/`. Tests
 npm run dev -- --repo manual-tests/runs/create create --brief examples/simple/usb-c-breakout.md
 ```
 
+The gated acceptance test creates its own fresh Git repository, uses `examples/medium/esp32-soil-sensor.md`, and retains its CLI log and run summaries. It requires a configured KiCad CLI, OpenSpec CLI, and model provider. Run from the Copperhead checkout:
+
+```bash
+npm run build
+COPPERHEAD_TEST_CREATE_E2E=1 COPPERHEAD_TEST_CREATE_E2E_MODEL=codex npm test -- test/create-live-e2e.test.ts
+```
+
+The test verifies all eight stage commits in order, a populated ERC-clean schematic, and the committed development plan. It times out after 90 minutes. Set `COPPERHEAD_TEST_CREATE_E2E_MODEL` to the model identifier you use with `copperhead create`.
+
 ### edit: task on an existing project
 
 A copy of the known-good `open-key` fixture project (U1, R1, R2, nets 3V3/GND/EN/GPIOx). Tests `init`, `check`, and the core `do` loop on real KiCad files.

@@ -217,7 +217,7 @@ export const STAGES: Stage[] = [
       return realLines.length > 0;
     },
     prompt: (brief) =>
-      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
+      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Include a nonempty Markdown section headed "## Budgets". Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
   },
   {
     name: 'architecture',
@@ -588,6 +588,9 @@ async function layoutDraftGap(root: string, docs: string, opts: { drcFailed?: bo
 
 export async function contractGapDetail(stageName: string, root: string, config: CopperheadConfig): Promise<string> {
   const generic = 'the run finished but the stage completion contract is not met — no usable artifact was produced';
+  if (stageName === 'spec-seed') {
+    return `the spec-seed contract is not met: ${path.posix.join(config.docs, 'SPEC.md')} needs a nonempty Markdown section headed "## Budgets"`;
+  }
   if (stageName === 'part-selection') {
     const check = await checkPartsManifest(root, config);
     const gap = partsStageGap(check);

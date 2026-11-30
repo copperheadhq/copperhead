@@ -60,6 +60,7 @@ describe('spec-seed isComplete', () => {
       await mkdir(path.join(root, DOCS), { recursive: true });
       await writeFile(path.join(root, DOCS, 'SPEC.md'), '# Spec\n\nNo budgets section.\n', 'utf8');
       expect(await stageNamed('spec-seed')(root, DOCS)).toBe(false);
+      expect(await contractGapDetail('spec-seed', root, await loadConfig(root))).toContain('needs a nonempty Markdown section headed "## Budgets"');
     });
   });
 

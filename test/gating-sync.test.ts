@@ -13,6 +13,7 @@ import {
   reopenDeferredAffects,
 } from '../src/memory/constraints.js';
 import { syncVerify } from '../src/commands/sync.js';
+import { openspecInit } from '../src/openspec/cli.js';
 import { tempFixtureRepo } from './helpers.js';
 
 async function makeCtx(repo: string): Promise<RunContext> {
@@ -41,6 +42,36 @@ async function makeCtx(repo: string): Promise<RunContext> {
 }
 
 describe('spec gating: structural edit lock (invariant 1)', () => {
+  it.runIf(process.env.COPPERHEAD_TEST_OPENSPEC === '1')('validates real OpenSpec deltas before exposing edit tools', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const initialized = await openspecInit(repo);
+      expect(initialized.ok, initialized.output).toBe(true);
+      const ctx = await makeCtx(repo);
+      const proposal = { id: 'add-indicator', why: 'Show power', what_changes: '- Add a power indicator', tasks: '- [ ] Draw LED' };
+      await dispatchTool(ctx, 'propose_change', proposal);
+      expect(await dispatchTool(ctx, 'validate_change', {})).toContain('validation FAILED');
+      expect(ctx.editsUnlocked).toBe(false);
+
+      const content = [
+        '## ADDED Requirements',
+        '### Requirement: Power indicator',
+        'The board SHALL show when the output is powered.',
+        '#### Scenario: Power present',
+        '- **WHEN** power is present at the output',
+        '- **THEN** the LED lights',
+        '',
+      ].join('\n');
+      await dispatchTool(ctx, 'propose_change', { ...proposal, specs: [{ capability: 'power', content }] });
+      expect(await readFile(path.join(repo, 'openspec', 'changes', 'add-indicator', 'specs', 'power', 'spec.md'), 'utf8')).toBe(content);
+      expect(ctx.editsUnlocked).toBe(false);
+      expect(await dispatchTool(ctx, 'validate_change', {})).toContain('edit tools are now unlocked');
+      expect(ctx.editsUnlocked).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('edit tools are absent until the proposal validates, then present', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
