@@ -1,5 +1,6 @@
 import type { CopperheadConfig } from '../config.js';
 import type { CheckReport } from '../kicad/report.js';
+import type { StaleFills } from '../kicad/zones.js';
 import type { ObligationsLedger } from './ledger.js';
 import type { Transcript } from './transcript.js';
 
@@ -48,6 +49,22 @@ export interface RunContext {
   boardAtStart?: string | null;
   /** Unrouted connections on `boardAtStart`, computed on the first run_drc. */
   unroutedBaseline?: number;
+  /**
+   * The fill key (board text plus its rule files) last found to hold the
+   * fills KiCad computes, so `run_drc` does not refill an unchanged board
+   * again (refill-zone-fills D6).
+   */
+  fillsCurrent?: string;
+  /** The last stale-fill check `run_drc` made on a board it may not write, by fill key, so an unchanged board is not refilled again to repeat it. */
+  staleFillsAt?: { key: string; found: StaleFills };
+  /** Set while a skill with no mutation tool runs (`generate_report`): `run_drc` then never writes the board. */
+  readOnly?: boolean;
+  /**
+   * The DRC a read-only skill ran on a board this run edited. It checked the stored pour fills,
+   * which the run's own `run_drc` refills first, so it feeds the report only: it never becomes
+   * `lastDrc`, clears the DRC obligation, or counts as a repair cycle. Reset when a sub-run starts.
+   */
+  reportDrc?: CheckReport | null;
   /** The caller's completion contract, checked by `finish` (see RunOptions.stageGate). */
   stageGate?: () => Promise<string | null>;
   /** Last check_legibility counts; feeds the run summary's verification section. */
