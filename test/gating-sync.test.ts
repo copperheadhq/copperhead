@@ -115,6 +115,23 @@ describe('spec gating: structural edit lock (invariant 1)', () => {
     }
   }, 60_000);
 
+  it('finish reports a stage-gate rejection through the tool dispatcher', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      const ctx = await makeCtx(repo);
+      ctx.stageGate = async () => 'the stage contract is not met';
+
+      const result = await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'done' });
+
+      expect(result).toContain('cannot finish yet');
+      expect(result).toContain('the stage contract is not met');
+      expect(ctx.finishRequest).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('refuse outcome needs no gates (AC-3.4 mechanism)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
