@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 const mockRunAgentLoop = vi.hoisted(() => vi.fn<(opts: RunOptions) => Promise<RunResult>>());
 const mockDiagnose = vi.hoisted(() => vi.fn());
 const mockRunCheck = vi.hoisted(() => vi.fn());
+const reconciliationFaults = vi.hoisted(() => ({ writeError: null as Error | null }));
 
 vi.mock('../src/agent/loop.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -28,6 +29,16 @@ vi.mock('../src/agent/recovery.js', async (importOriginal) => ({
 }));
 vi.mock('../src/openspec/cli.js', () => ({ openspecInit: async () => ({ ok: true, output: '' }) }));
 vi.mock('../src/commands/check.js', () => ({ runCheck: mockRunCheck }));
+vi.mock('../src/memory/brief-reconciliation.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/memory/brief-reconciliation.js')>();
+  return {
+    ...actual,
+    writeReconciliationRecord: async (...args: Parameters<typeof actual.writeReconciliationRecord>) => {
+      if (reconciliationFaults.writeError) throw reconciliationFaults.writeError;
+      return actual.writeReconciliationRecord(...args);
+    },
+  };
+});
 
 import { IGNORED_BRIEF_ERROR, resolveCreateBriefPath, runCreate, STAGES, writeBriefHash } from '../src/commands/create.js';
 import { runDemo, scaffoldDemoRepo } from '../src/commands/demo.js';
@@ -81,6 +92,7 @@ beforeEach(() => {
   mockRunAgentLoop.mockReset();
   mockDiagnose.mockReset();
   mockRunCheck.mockReset();
+  reconciliationFaults.writeError = null;
   mockRunCheck.mockResolvedValue({ ok: true });
   mockDiagnose.mockResolvedValue({ verdict: 'abort', reason: 'default: stop' });
   prevKey = process.env.OPENAI_API_KEY;
@@ -566,6 +578,108 @@ describe('create pipeline resilience (review F3)', () => {
       expect(existsSync(path.join(repo, '.copperhead', 'brief-reconciliation.json'))).toBe(false);
       expect(messages).toContain('brief legacy (docs/BRIEF.md): legacy origin has no last-reconciled record');
     } finally {
+      STAGES.forEach((stage, index) => { stage.isComplete = originalChecks[index]!; });
+      await cleanup();
+    }
+  });
+
+  it('reports a legacy brief when another final check fails', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const originalChecks = STAGES.map((stage) => stage.isComplete);
+    try {
+      const briefPath = path.join(repo, 'docs', 'BRIEF.md');
+      await mkdir(path.dirname(briefPath), { recursive: true });
+      const brief = '# Create baseline\n';
+      await writeFile(briefPath, brief, 'utf8');
+      await writeBriefHash(repo, 'docs', { path: 'docs/BRIEF.md', sha256: briefSha256(brief) });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'add tracked brief'], { cwd: repo });
+      STAGES.forEach((stage) => { stage.isComplete = () => true; });
+      mockRunCheck.mockResolvedValueOnce({
+        ok: false,
+        erc: { ok: false, violations: 1 },
+        drc: { ok: true, violations: 0, unrouted: 0, intrinsic: 0 },
+        drift: { ok: true, mismatches: [] },
+        openspec: { ok: true, detail: '' },
+        constraints: { ok: true, violations: [] },
+        brief: { status: 'legacy', ok: true, reasonCode: 'legacy-origin-without-reconciliation', path: 'docs/BRIEF.md', detail: 'legacy origin has no last-reconciled record' },
+      } as never);
+      const messages: string[] = [];
+
+      const result = await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: (message) => messages.push(message) });
+
+      expect(result.ok).toBe(false);
+      expect(messages).toContain('brief legacy (docs/BRIEF.md): legacy origin has no last-reconciled record');
+      expect(messages.filter((message) => message.startsWith('brief '))).toHaveLength(1);
+    } finally {
+      STAGES.forEach((stage, index) => { stage.isComplete = originalChecks[index]!; });
+      await cleanup();
+    }
+  });
+
+  it('removes the initial reconciliation record when its commit fails', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const originalChecks = STAGES.map((stage) => stage.isComplete);
+    try {
+      const briefPath = path.join(repo, 'docs', 'BRIEF.md');
+      await mkdir(path.dirname(briefPath), { recursive: true });
+      const brief = '# Create baseline\n';
+      await writeFile(briefPath, brief, 'utf8');
+      await writeBriefHash(repo, 'docs', { path: 'docs/BRIEF.md', sha256: briefSha256(brief) });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'add tracked brief'], { cwd: repo });
+      await writeFile(path.join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      STAGES.forEach((stage) => { stage.isComplete = () => true; });
+      mockRunCheck.mockResolvedValueOnce({
+        ok: true,
+        erc: { ok: true, violations: 0 },
+        drc: { ok: true, violations: 0, unrouted: 0, intrinsic: 0 },
+        drift: { ok: true, mismatches: [] },
+        openspec: { ok: true, detail: '' },
+        constraints: { ok: true, violations: [] },
+        brief: { status: 'legacy', ok: true, reasonCode: 'legacy-origin-without-reconciliation', path: 'docs/BRIEF.md' },
+      } as never);
+
+      const result = await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: () => {} });
+
+      expect(result.ok).toBe(false);
+      expect(existsSync(path.join(repo, '.copperhead', 'brief-reconciliation.json'))).toBe(false);
+      expect((await execa('git', ['status', '--short'], { cwd: repo })).stdout).not.toContain('brief-reconciliation.json');
+    } finally {
+      STAGES.forEach((stage, index) => { stage.isComplete = originalChecks[index]!; });
+      await cleanup();
+    }
+  });
+
+  it('removes the initial reconciliation record when writing it fails', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const originalChecks = STAGES.map((stage) => stage.isComplete);
+    try {
+      const briefPath = path.join(repo, 'docs', 'BRIEF.md');
+      await mkdir(path.dirname(briefPath), { recursive: true });
+      const brief = '# Create baseline\n';
+      await writeFile(briefPath, brief, 'utf8');
+      await writeBriefHash(repo, 'docs', { path: 'docs/BRIEF.md', sha256: briefSha256(brief) });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'add tracked brief'], { cwd: repo });
+      STAGES.forEach((stage) => { stage.isComplete = () => true; });
+      mockRunCheck.mockResolvedValueOnce({
+        ok: true,
+        erc: { ok: true, violations: 0 },
+        drc: { ok: true, violations: 0, unrouted: 0, intrinsic: 0 },
+        drift: { ok: true, mismatches: [] },
+        openspec: { ok: true, detail: '' },
+        constraints: { ok: true, violations: [] },
+        brief: { status: 'legacy', ok: true, reasonCode: 'legacy-origin-without-reconciliation', path: 'docs/BRIEF.md' },
+      } as never);
+      reconciliationFaults.writeError = new Error('forced reconciliation write failure');
+
+      const result = await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: () => {} });
+
+      expect(result.ok).toBe(false);
+      expect(existsSync(path.join(repo, '.copperhead', 'brief-reconciliation.json'))).toBe(false);
+    } finally {
+      reconciliationFaults.writeError = null;
       STAGES.forEach((stage, index) => { stage.isComplete = originalChecks[index]!; });
       await cleanup();
     }

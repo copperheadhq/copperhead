@@ -346,6 +346,26 @@ describe('brief reconciliation state', () => {
     }
   });
 
+  it('reports unknown when a brief is too large for deterministic comparison', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const original = `${Array.from({ length: 2_000 }, (_, index) => `original ${index}`).join('\n')}\n`;
+      const changed = `${Array.from({ length: 2_000 }, (_, index) => `changed ${index}`).join('\n')}\n`;
+      await installBriefOrigin(repo, original);
+      await recordForCurrentBrief(repo, original);
+      await commit(repo, 'record initial brief reconciliation');
+      await writeFile(path.join(repo, 'docs', 'BRIEF.md'), changed, 'utf8');
+
+      const result = await compareBrief(repo, 'docs');
+
+      expect(result.status).toBe('unknown');
+      expect(result.detail).toBe('brief is too large for a deterministic in-memory comparison');
+      expect(result.items).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('previews a legacy brief diff without calling a provider or changing the worktree', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
@@ -594,6 +614,33 @@ describe('sync --brief with an edited source brief', () => {
       expect(freshness.status).toBe('stale');
       expect(freshness.reconciledSha256).toBe(briefSha256(original));
       expect(freshness.currentSha256).not.toBe(briefSha256(original));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('fails when reconciliation state changes after comparison', async () => {
+    const { repo, cleanup } = await staleBriefRepo();
+    try {
+      const report = await compareBrief(repo, 'docs');
+      const statePath = path.join(repo, '.copperhead', 'brief-reconciliation.json');
+      const state = JSON.parse(await readFile(statePath, 'utf8')) as { gitBlob: string; briefPath: string; refusals: [] };
+      await writeReconciliationRecord(repo, {
+        schemaVersion: 1,
+        briefPath: state.briefPath,
+        sha256: 'a'.repeat(64),
+        gitBlob: state.gitBlob,
+        refusals: state.refusals,
+      });
+      await execa('git', ['add', '.copperhead/brief-reconciliation.json'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'change reconciliation state'], { cwd: repo });
+      const log: string[] = [];
+
+      const result = await syncBriefResolve(repo, report, 'gpt-5', (line) => log.push(line), { provider: new BriefDecisionProvider() });
+
+      expect(result.run.outcome).toBe('failure');
+      expect(result.run.exitPath).toBe('commit-failed');
+      expect(`${result.run.summary}\n${log.join('\n')}`).toContain('brief reconciliation state changed during the run');
     } finally {
       await cleanup();
     }
