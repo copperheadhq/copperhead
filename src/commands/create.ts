@@ -217,7 +217,7 @@ export const STAGES: Stage[] = [
       return realLines.length > 0;
     },
     prompt: (brief) =>
-      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Include a nonempty Markdown section headed "## Budgets". Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
+      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Include a nonempty Markdown section headed "## Budgets". Record every hard budget with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. Subsystem allocations derived from a shared budget are adjustable planning targets: document them as such and record the shared limit, without imposing independent hard limits on each allocation. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
   },
   {
     name: 'architecture',
@@ -318,7 +318,8 @@ export const STAGES: Stage[] = [
         });
         if (!dry.ok) return false;
         const existing = await readFile(p, 'utf8');
-        if (existing.replace(/\r\n?/g, '\n') !== dry.text) return false;
+        // Vendored symbol definitions can carry the installed library's CRLF.
+        if (existing.replace(/\r\n?/g, '\n') !== dry.text.replace(/\r\n?/g, '\n')) return false;
       }
       return true;
     },

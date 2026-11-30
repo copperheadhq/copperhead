@@ -38,6 +38,8 @@ COPPERHEAD_TEST_CREATE_E2E=1 COPPERHEAD_TEST_CREATE_E2E_MODEL=codex npm test -- 
 
 The test verifies all eight stage commits in order, a populated ERC-clean schematic, and the committed development plan. It times out after 90 minutes. Set `COPPERHEAD_TEST_CREATE_E2E_MODEL` to the model identifier you use with `copperhead create`.
 
+To resume an interrupted acceptance run, also set `COPPERHEAD_TEST_CREATE_E2E_RESUME` to the sandbox path printed by the test. The test verifies the commit history and transcripts from both invocations.
+
 ### edit: task on an existing project
 
 A copy of the known-good `open-key` fixture project (U1, R1, R2, nets 3V3/GND/EN/GPIOx). Tests `init`, `check`, and the core `do` loop on real KiCad files.

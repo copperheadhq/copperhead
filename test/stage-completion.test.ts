@@ -8,7 +8,7 @@
  * The STAGES array is imported directly so we always test the live contracts,
  * not a copy.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import path from 'node:path';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -637,10 +637,24 @@ describe('schematic isComplete: legibility gate', () => {
       const isComplete = stageNamed('schematic');
       expect(await isComplete(repo, DOCS)).toBe(true);
 
-      // strip the group box: every symbol becomes ungrouped (error severity),
-      // while symbols, drift, and ERC stay green — only legibility blocks now
       const schPath = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const sch = await readFile(schPath, 'utf8');
+      const draft = await import('../src/kicad/draft/draft.js');
+      const intentPath = path.join(repo, draft.defaultIntentPath('hardware/open-key.kicad_sch'));
+      await wf(intentPath, '{}', 'utf8');
+      const redraft = vi.spyOn(draft, 'draftSchematicToText');
+      try {
+        type DraftOutput = Extract<Awaited<ReturnType<typeof draft.draftSchematicToText>>, { ok: true }>;
+        const result = { ok: true, text: sch.replace(/\r?\n/g, '\r\n') } as DraftOutput;
+        redraft.mockResolvedValue(result);
+        expect(await isComplete(repo, DOCS)).toBe(true);
+        redraft.mockResolvedValue({ ...result, text: result.text + ' ' });
+        expect(await isComplete(repo, DOCS)).toBe(false);
+      } finally {
+        redraft.mockRestore();
+        await rm(intentPath);
+      }
+      // Removing the group box leaves the symbols, drift, and ERC checks green.
       const stripped = sch.replace(/  \(rectangle \(start 76 84\)[\s\S]*?\n  \)\n/, '');
       expect(stripped).not.toBe(sch);
       await wf(schPath, stripped, 'utf8');

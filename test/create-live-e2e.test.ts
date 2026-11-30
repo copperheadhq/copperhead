@@ -15,20 +15,25 @@ const runTimeout = 90 * 60 * 1000;
 // Opt in after building and configuring KiCad, OpenSpec, and a real provider.
 // The sandbox and logs are retained so a stalled run can be inspected.
 it.runIf(process.env.COPPERHEAD_TEST_CREATE_E2E === '1')('commits each create stage on the medium ESP32 soil sensor with real verification', async () => {
-  const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-create-live-'));
+  const resume = process.env.COPPERHEAD_TEST_CREATE_E2E_RESUME;
+  const repo = resume ? path.resolve(resume) : await mkdtemp(path.join(tmpdir(), 'copperhead-create-live-'));
   const git = (args: string[]) => execa('git', args, { cwd: repo });
-  await git(['init', '-q']);
-  await git(['config', 'user.name', 'Copperhead integration test']);
-  await git(['config', 'user.email', 'integration@copperhead.local']);
-  await git(['config', 'core.autocrlf', 'false']);
-  await mkdir(path.join(repo, '.copperhead'));
-  await writeFile(path.join(repo, '.copperhead', 'config.json'), '{"docs":"docs/","maxTurns":100,"maxRepairCycles":5}\n', 'utf8');
-  await writeFile(path.join(repo, '.gitignore'), '.copperhead/runs/\n', 'utf8');
-  await git(['add', '.gitignore', '.copperhead/config.json']);
-  await git(['commit', '-qm', 'Initialize create sandbox']);
-  const initialCommit = (await git(['rev-parse', 'HEAD'])).stdout;
+  if (!resume) {
+    await git(['init', '-q']);
+    await git(['config', 'user.name', 'Copperhead integration test']);
+    await git(['config', 'user.email', 'integration@copperhead.local']);
+    await git(['config', 'core.autocrlf', 'false']);
+    await mkdir(path.join(repo, '.copperhead'));
+    await writeFile(path.join(repo, '.copperhead', 'config.json'), '{"docs":"docs/","maxTurns":100,"maxRepairCycles":5}\n', 'utf8');
+    await writeFile(path.join(repo, '.gitignore'), '.copperhead/runs/\n', 'utf8');
+    await git(['add', '.gitignore', '.copperhead/config.json']);
+    await git(['commit', '-qm', 'Initialize create sandbox']);
+  }
+  const initialCommit = (await git(['rev-list', '--max-parents=0', 'HEAD'])).stdout;
+  const initialSubject = (await git(['show', '-s', '--format=%s', initialCommit])).stdout;
+  expect(initialSubject, 'Resume must use a sandbox created by this test').toBe('Initialize create sandbox');
 
-  const logPath = `${repo}.log`;
+  const logPath = resume ? `${repo}-resume-${Date.now()}.log` : `${repo}.log`;
   console.log(`Create sandbox: ${repo}\nCLI log: ${logPath}`);
   const model = process.env.COPPERHEAD_TEST_CREATE_E2E_MODEL ?? 'codex';
   const run = await execa(process.execPath, [
@@ -45,8 +50,8 @@ it.runIf(process.env.COPPERHEAD_TEST_CREATE_E2E === '1')('commits each create st
     stages: { name: string }[];
   };
   expect(report.stages.map(({ name }) => name)).toEqual(expectedStages);
-  expect(report.ran).toBe(expectedStages.length);
-  expect(report.resumed).toBe(0);
+  expect(report.ran + report.resumed).toBe(expectedStages.length);
+  if (!resume) expect(report.resumed).toBe(0);
 
   const history = (await git(['rev-list', '--reverse', `${initialCommit}..HEAD`])).stdout.split('\n');
   const stageCommits = new Map<string, string>();
