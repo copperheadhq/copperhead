@@ -4,7 +4,7 @@
 
 ### Requirement: `run_drc` fills the pours of a board the run edited
 
-When edits are unlocked and the configured board is already among the run's touched files, `run_drc` SHALL refresh the board's zone fills, write the result to the board when it differs, and then run DRC on the board in place. The write SHALL NOT reopen a sync obligation (drift, ERC) the run had already closed, since it changes only fill data on a board the run already edited; it SHALL invalidate the last DRC result. It SHALL NOT refill again a board whose text and rule files are unchanged since its last refresh in the run. In every other case (edits locked, board not touched, or refill unavailable) `run_drc` SHALL NOT write the board; when its DRC fails there and the refreshed copy's DRC has fewer findings (violations and library-intrinsic findings counted together on both sides, library checks aside), the result SHALL say that the pour fills are stale, how many findings they cause and, when edits are unlocked, that `fill_zones` refreshes them; a failing board whose fills are current SHALL get no such note, and a board unchanged since that check SHALL NOT be refilled again to repeat it. Inside a skill whose tools include no mutation tool, `run_drc` SHALL NOT write the board, even one the run edited. When the refresh fails, `run_drc` SHALL leave the board unwritten, report the refresh failure beside a plain DRC result, and the run's rollback rules apply unchanged.
+When edits are unlocked and the configured board is already among the run's touched files, `run_drc` SHALL refresh the board's zone fills, write the result to the board when it differs, and then run DRC on the board in place. The write SHALL NOT reopen a sync obligation (drift, ERC) the run had already closed, since it changes only fill data on a board the run already edited; it SHALL invalidate the last DRC result. It SHALL NOT refill again a board whose text and rule files are unchanged since its last refresh in the run. In every other case (edits locked, board not touched, or refill unavailable) `run_drc` SHALL NOT write the board; when its DRC fails there and the refreshed copy's DRC has fewer findings (violations and library-intrinsic findings counted together on both sides, library checks aside), the result SHALL say that the pour fills are stale, how many findings they cause and, when edits are unlocked, that `fill_zones` refreshes them; a failing board whose fills are current SHALL get no such note, and a board unchanged since that check SHALL NOT be refilled again to repeat it. Inside a skill whose tools include no mutation tool, `run_drc` SHALL NOT write the board, even one the run edited. When the refresh fails, `run_drc` SHALL leave the board unwritten and report the refresh failure beside a plain DRC result. Only `ZoneRefillUnavailableError` permits a passing stored-fill DRC to clear the obligation. Any other refill failure SHALL keep the obligation open with the refill error as its reason and count as a failed check under the existing repair and rollback rules.
 
 #### Scenario: A move into a pour no longer fails on a stale fill (AC-22.8)
 
@@ -54,6 +54,13 @@ The starting unrouted count that `run_drc` compares against (AC-15.39) SHALL be 
 - **THEN** `run_drc` reports no `unrouted_increase`
 - **WHEN** a run starts from a board whose GND pours were never filled, adds a zone KiCad drops when it loads the board, and calls `run_drc`
 - **THEN** the result says the fills were not refreshed, and reports no `unrouted_increase`
+
+#### Scenario: A stored-fill DRC can satisfy the gate only when refill is unavailable (AC-22.18)
+
+- **WHEN** the run has edited the board and the refill fails for a reason other than unavailable support
+- **THEN** the board is left unwritten and the failure keeps the DRC obligation open even if the stored-fill DRC passes
+- **WHEN** the refill fails with `ZoneRefillUnavailableError`
+- **THEN** the board is left unwritten and a passing stored-fill DRC clears the DRC obligation
 
 ### Requirement: Fab export refuses missing or out-of-date fills
 

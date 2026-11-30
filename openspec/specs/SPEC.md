@@ -810,6 +810,8 @@ Placement, routing, and legibility are computed from the netlist rather than sam
 - **AC-22.16 (`check`, stale)** `check` on a board with a pad moved into a GND pour without a refill exits non-zero on the DRC failure, prints that the pour fills are stale and how many findings they account for, and leaves the board's hash unchanged; `check --json` reports them under `drc.fills` (`stale`, `staleAccountsFor`, `staleZones`).
 - **AC-22.17 (`check`, unfilled)** `check` names each copper pour with an outline, no fill data and no fill flag (KiCad marks a pour it filled to nothing as filled), and lists it under `drc.fills.unfilled`, without changing the exit code DRC and the other checks give. A passing board, or a failing one without pours, costs no extra kicad-cli run.
 
+- **AC-22.18 (DRC gate on refill failure)** When refill on an edited board is unavailable (`ZoneRefillUnavailableError`), a passing stored-fill DRC can clear the DRC obligation. Other refill failures leave the board unwritten and the obligation open with the refill error as its reason, even when the stored-fill DRC passes. The existing repair and rollback rules apply.
+
 ### AC-5 · Viewer (Phase 2 — only if built)
 
 - **AC-5.1** `copperhead watch` serves on localhost; page shows current schematic SVG within 2 s of load.

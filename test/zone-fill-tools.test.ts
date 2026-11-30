@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { runAgentLoop } from '../src/agent/loop.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
 import { Transcript } from '../src/agent/transcript.js';
@@ -19,6 +19,8 @@ import { buildSystemPrompt } from '../src/agent/prompts.js';
 import { loadConfig } from '../src/config.js';
 import { resetKicadCliCache, resolveKicadCli, unroutedCount } from '../src/kicad/cli.js';
 import { listZones, refreshZoneFills, unfilledZones } from '../src/kicad/zones.js';
+import * as kicad from '../src/kicad/cli.js';
+import * as zoneFills from '../src/kicad/zones.js';
 
 /**
  * Pour fills in agent runs (change refill-zone-fills, AC-22.8 to AC-22.15):
@@ -327,6 +329,42 @@ describe('the unrouted baseline counts filled pours (AC-22.14)', { timeout: 300_
     const ctx = await makeCtx(repo, { unlocked: true });
     await dispatchTool(ctx, 'run_drc', {});
     expect(ctx.unroutedBaseline).toBe(1);
+  });
+});
+
+describe('a refill failure and the DRC gate (AC-22.18)', () => {
+  it.each([
+    [new zoneFills.ZoneFillError('KiCad dropped the GND zone'), false],
+    [new zoneFills.ZoneRefillUnavailableError('kicad-cli has no zone refill support'), true],
+  ] as const)('handles %s with a clean stored-fill DRC', async (error, mayFinish) => {
+    const board = await fixture('unfilled');
+    const repo = await zonesRepo(board);
+    const ctx = await makeCtx(repo, { unlocked: true });
+    ctx.filesTouched.add(BOARD);
+    ctx.ledger.add('drc', 'DRC must pass after board edits', BOARD);
+    ctx.lastErc = { ok: true, source: 'erc', violations: [] };
+    const refill = vi.spyOn(zoneFills, 'refreshZoneFills').mockRejectedValueOnce(error);
+    const drc = vi.spyOn(kicad, 'runDrc').mockResolvedValue({ ok: true, source: 'drc', violations: [], unrouted: 1 });
+    try {
+      const result = await dispatchTool(ctx, 'run_drc', {});
+      expect(result).toContain(error.message);
+      expect(result).toContain('DRC: clean');
+      expect(await boardOf(repo)).toBe(board);
+      expect(ctx.lastDrc?.ok).toBe(mayFinish);
+      if (mayFinish) {
+        expect(ctx.ledger.openOfKind('drc')).toEqual([]);
+      } else {
+        expect(ctx.ledger.openOfKind('drc')[0]?.detail).toContain(error.message);
+        expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'checked' })).toContain('DRC has not passed');
+        refill.mockResolvedValueOnce({ text: board, zones: [], changed: false, idsAssigned: false, report: null });
+        await dispatchTool(ctx, 'run_drc', {});
+        expect(ctx.lastDrc?.ok).toBe(true);
+        expect(ctx.ledger.openOfKind('drc')).toEqual([]);
+      }
+    } finally {
+      refill.mockRestore();
+      drc.mockRestore();
+    }
   });
 });
 

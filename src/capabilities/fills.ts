@@ -34,21 +34,25 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
  * affect drift or the changelog, so obligations the agent closed stay
  * closed. A board whose fills and rules are unchanged since the last
  * refresh is not refilled again. Returns a line for the tool result (null
- * when there is nothing to say), and whether the refresh failed: that
- * leaves the board as it was, so the DRC that follows counts its stored
- * fills, and the failure is reported beside it.
+ * when there is nothing to say), and whether DRC will use stored fills.
+ * Only an unavailable refill permits a stored-fill DRC to satisfy the gate.
  */
-export async function refillEditedBoard(ctx: RunContext, boardPath: string): Promise<{ note: string | null; failed: boolean }> {
+export async function refillEditedBoard(
+  ctx: RunContext,
+  boardPath: string,
+): Promise<{ note: string | null; usesStoredFills: boolean; blockingError?: string }> {
   const text = await readFile(boardPath, 'utf8');
   const key = await fillKey(boardPath, text);
-  if (ctx.fillsCurrent === key) return { note: null, failed: false };
+  if (ctx.fillsCurrent === key) return { note: null, usesStoredFills: false };
   let fresh;
   try {
     fresh = await refreshZoneFills(boardPath, text);
   } catch (err) {
+    const reason = (err as Error).message;
     return {
-      note: `pour fills were not refreshed: ${(err as Error).message}. The DRC below checks the fills stored in the board.`,
-      failed: true,
+      note: `pour fills were not refreshed: ${reason}. The DRC below checks the fills stored in the board.`,
+      usesStoredFills: true,
+      ...(!(err instanceof ZoneRefillUnavailableError) && { blockingError: reason }),
     };
   }
   if (fresh.changed) {
@@ -57,11 +61,11 @@ export async function refillEditedBoard(ctx: RunContext, boardPath: string): Pro
   }
   ctx.fillsCurrent = fresh.changed ? await fillKey(boardPath, fresh.text) : key;
   if (!fresh.zones.length) {
-    return { note: fresh.idsAssigned ? 'gave an id to each pour that had none; the fills were already current' : null, failed: false };
+    return { note: fresh.idsAssigned ? 'gave an id to each pour that had none; the fills were already current' : null, usesStoredFills: false };
   }
   return {
     note: `refilled ${plural(fresh.zones.length, 'pour', 'pours')} with KiCad's filler before DRC: ${fresh.zones.join('; ')}`,
-    failed: false,
+    usesStoredFills: false,
   };
 }
 
