@@ -85,6 +85,8 @@ export async function routeBoard(opts: RouteOptions): Promise<RouteRun> {
   const text = await readFile(opts.boardPath, 'utf8');
   const projectPath = opts.projectPath ?? (existsSync(opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro')) ? opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro') : undefined);
   const projectText = projectPath ? await readFile(projectPath, 'utf8') : undefined;
+  const rulesPath = opts.boardPath.replace(/\.kicad_pcb$/i, '.kicad_dru');
+  const rulesText = existsSync(rulesPath) ? await readFile(rulesPath, 'utf8') : undefined;
   let kicadVersion = 'unknown';
   if (!opts.noKicad) {
     try {
@@ -100,7 +102,7 @@ export async function routeBoard(opts: RouteOptions): Promise<RouteRun> {
   const netIds = opts.netNames ? design.nets.filter((n) => opts.netNames!.includes(n.name)).map((n) => n.id) : null;
   const snapshot = makeSnapshot(design, { kind: 'routing', netIds, region: null, preserveExistingRoutes: opts.preserveExistingRoutes ?? false }, { seed: opts.seed ?? 0, limits: { ...DEFAULT_LIMITS, ...opts.limits } });
   await mkdir(opts.runDir, { recursive: true });
-  const run = await writeRunDir(opts.runDir, snapshot, [opts.boardPath, ...(projectPath ? [projectPath] : [])]);
+  const run = await writeRunDir(opts.runDir, snapshot, [opts.boardPath, ...(projectPath ? [projectPath] : []), ...(rulesText !== undefined ? [rulesPath] : [])]);
   const registry = opts.registry ?? defaultRegistry(opts.repoRoot);
   const wanted = opts.routers ?? registry.list('router').map((e) => e.manifest.id);
   const engines = wanted.map((id) => registry.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
@@ -154,7 +156,7 @@ export async function routeBoard(opts: RouteOptions): Promise<RouteRun> {
     const result: RoutingResult = carried ? { ...inv.result, ...dedupeCopper({ segments: [...carried.segments, ...inv.result.segments], arcs: [...carried.arcs, ...inv.result.arcs], vias: [...carried.vias, ...inv.result.vias] }) } : inv.result;
     // staged branches already carry the earlier stages' copper in the composite result; the board's original copper is kept only when asked
     const preserve = opts.preserveExistingRoutes ?? false;
-    const cand = await materialize(inv, candidateFromRouting(result, preserve, design), { sourceText: text, design, ...(projectText ? { projectText } : {}), profile, kicadVersion, ...(opts.noKicad ? { noKicad: true } : {}) });
+    const cand = await materialize(inv, candidateFromRouting(result, preserve, design), { sourceText: text, design, ...(projectText ? { projectText } : {}), profile, kicadVersion, ...(rulesText !== undefined ? { rulesText } : {}), ...(opts.noKicad ? { noKicad: true } : {}) });
     candidates.push(cand);
     const wall = res.invocations.filter((x) => x === inv || (x.stage && x.stage.index < (inv.stage?.index ?? 0))).reduce((a, x) => a + (x.result?.runtime.wallSeconds ?? 0), 0);
     const metrics = routingMetrics({ design: cand.design, verify: cand.verify, baseline: design, runtimeSeconds: wall });

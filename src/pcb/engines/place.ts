@@ -129,6 +129,8 @@ export async function placeBoard(opts: PlaceOptions): Promise<PlaceRun> {
   const log = opts.log ?? (() => {});
   const projectPath = opts.projectPath ?? (existsSync(opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro')) ? opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro') : undefined);
   const projectText = projectPath ? await readFile(projectPath, 'utf8') : undefined;
+  const rulesPath = opts.boardPath.replace(/\.kicad_pcb$/i, '.kicad_dru');
+  const rulesText = existsSync(rulesPath) ? await readFile(rulesPath, 'utf8') : undefined;
   let text = await readFile(opts.boardPath, 'utf8');
   let kicadVersion = 'unknown';
   if (!opts.noKicad) {
@@ -228,7 +230,7 @@ export async function placeBoard(opts: PlaceOptions): Promise<PlaceRun> {
     log(`staged plan: ${anchorIds.size} anchor(s) at their region centroids, ${attachedIds.size} part(s) attached or reused, ${movableIds.length} part(s) left to the placers`);
   }
   const snapshot = makeSnapshot(design, { kind: 'placement', movableComponentIds: movableIds }, { seed: opts.seed ?? 0, limits: { ...DEFAULT_LIMITS, ...opts.limits } });
-  const run = await writeRunDir(opts.runDir, snapshot, [opts.boardPath, ...(projectPath ? [projectPath] : [])]);
+  const run = await writeRunDir(opts.runDir, snapshot, [opts.boardPath, ...(projectPath ? [projectPath] : []), ...(rulesText !== undefined ? [rulesPath] : [])]);
   const registry = opts.registry ?? defaultPlacerRegistry(opts.repoRoot);
   const wanted = opts.placers ?? registry.list('placer').map((e) => e.manifest.id);
   const engines = wanted.map((id) => registry.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
@@ -280,7 +282,7 @@ export async function placeBoard(opts: PlaceOptions): Promise<PlaceRun> {
     });
     // copper routed to the old positions is invalid once a part moves: rip it up, keep the zones
     const candidate = { placement: inv.result.placements, ...(hasCopper && moved ? { routing: { segments: [], arcs: [], vias: [], preserveIds: new Set<string>() } } : {}) };
-    const cand = await materialize(inv, candidate, { sourceText: text, design, ...(projectText ? { projectText } : {}), profile, kicadVersion, ...(opts.noKicad ? { noKicad: true } : {}), ...(Object.keys(constraints).length ? { constraints } : {}) });
+    const cand = await materialize(inv, candidate, { sourceText: text, design, ...(projectText ? { projectText } : {}), profile, kicadVersion, ...(rulesText !== undefined ? { rulesText } : {}), ...(opts.noKicad ? { noKicad: true } : {}), ...(Object.keys(constraints).length ? { constraints } : {}) });
     candidates.push(cand);
     const metrics: Record<string, number> = { ...placementMetrics({ design: cand.design, verify: cand.verify, runtimeSeconds: inv.result.runtime.wallSeconds }), unplaced_count: inv.result.unplacedComponentIds.length, refused_count: cand.refused.length, intent_hard_violations: cand.verify.metrics.intent_hard_violations ?? 0, intent_soft_violations: cand.verify.metrics.intent_soft_violations ?? 0, intent_hard_total: cand.verify.metrics.intent_hard_total ?? 0, intent_compliance: cand.verify.metrics.intent_compliance ?? 1, legalized_moves: legalizeNotes.length,
       // what the tiered profiles rank on (RFC 15 Section 11.1); absent when nothing measured them
