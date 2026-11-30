@@ -640,6 +640,10 @@ describe('substitution chosen: value plus a rating word', () => {
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 6.3v x5r')).toBe(true);
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF c0g')).toBe(true);
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF np0')).toBe(true);
+    expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 50V NPO')).toBe(true);
+    expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 50V COG')).toBe(true);
+    expect(substitutionCarriesChosen({ value: '100nF' }, '100nF COG')).toBe(true);
+    expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 1kV')).toBe(true);
   });
   it('still rejects a different value, libId-only match, SI prefix, or arbitrary trailing text', () => {
     expect(substitutionCarriesChosen({ value: '10k' }, '10k5')).toBe(false);
@@ -651,6 +655,7 @@ describe('substitution chosen: value plus a rating word', () => {
     expect(substitutionCarriesChosen({ value: '100k' }, '0')).toBe(false);
     expect(substitutionCarriesChosen({ value: '10k', libId: 'Device:R' }, 'Device:R')).toBe(false);
     expect(substitutionCarriesChosen({ value: '10k' }, '10k 1% 22k')).toBe(false);
+    expect(substitutionCarriesChosen({ value: '10k' }, '10k 1% 0603')).toBe(false);
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 50V but use 1uF')).toBe(false);
     expect(substitutionCarriesChosen({ value: '10k' }, '10k 1MW')).toBe(false);
     expect(substitutionCarriesChosen({ value: '10k' }, '10k 1% 1MW')).toBe(false);

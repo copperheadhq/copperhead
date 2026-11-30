@@ -107,7 +107,7 @@ export function getSiPrefixM(s: string): 'm' | 'M' | null {
  * checks field consistency, not electrical compatibility or procurement suitability.
  */
 const DESCRIPTOR_RE =
-  /^(?:±?\d+(?:\.\d+)?%|\d+(?:\.\d+)?[Vv]|\d+(?:\.\d+)?m?W|\d+\/\d+W|[XYZxyz]\d[A-Za-z]|[Cc]0[Gg]|[Nn][Pp]0)$/;
+  /^(?:±?\d+(?:\.\d+)?%|\d+(?:\.\d+)?k?[Vv]|\d+(?:\.\d+)?m?W|\d+\/\d+W|[XYZxyz]\d[A-Za-z]|[Cc][0Oo][Gg]|[Nn][Pp][0Oo])$/;
 
 export function substitutionCarriesChosen(
   part: { value: string; mpn?: string | null; libId?: string | null },
