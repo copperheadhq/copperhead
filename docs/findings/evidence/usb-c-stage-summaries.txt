@@ -1,0 +1,421 @@
+========= spec-seed at 5edc3d9255bf5230fdab5e39e497fdccb8ab55fa =========
+# Run summary
+
+- **Request:** create pipeline stage: spec-seed
+- **Outcome:** success
+- **OpenSpec change:** spec-seed-budgets
+- **Tokens:** 949758 in / 15970 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-06-02-983Z · create · started 2026-11-30T04:06:03.115Z · autonomous
+- **Stage:** spec-seed (1/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic null · board null · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@95b26777ee5aa2baa11ff8c87ff6f00330542449 · clean · pre-commit hook absent
+- **Memory:** 19 open constraint(s) · 4 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 7 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 949.8k in / 16.0k out
+- **Duration:** 2m17s
+- **Per turn:** 1: 24339/474 · 2: 53432/1411 · 3: 86160/1448 · 4: 123314/2770 · 5: 166954/2954 · 6: 219076/3371 · 7: 276483/3542
+
+## Plan
+
+The loaded specification already states the budgets, and the constraint registry has corresponding entries. I’ll check the existing OpenSpec requirements, then propose adding the missing `## Budgets` section to `docs/SPEC.md` while preserving the registered limits and their source links.
+
+## Files touched
+
+- docs/SPEC.md
+- openspec/specs/power-output/spec.md
+- docs\DECISIONS.md
+- openspec/changes/spec-seed-budgets/tasks.md
+
+## Verification
+
+- ERC: not run
+- DRC: not run
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Verify the assumed 3 A combined load with both output connectors loaded in addition to the individual connector checks. | why: Simultaneous loading exercises both connector branches while the shared power path carries the full board-rated load.
+
+========= architecture at a4efd6ad08cf508c5d59ec246a94fed00bcfb4b7 =========
+# Run summary
+
+- **Request:** create pipeline stage: architecture
+- **Outcome:** success
+- **OpenSpec change:** breakout-architecture
+- **Tokens:** 692779 in / 24838 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-08-21-833Z · create · started 2026-11-30T04:08:21.975Z · autonomous
+- **Stage:** architecture (2/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic null · board null · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@de2690ded29ab71c349aad2d5bfb86eb61aa0b8b · dirty (1 uncommitted) · pre-commit hook absent
+- **Memory:** 19 open constraint(s) · 5 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 6 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 692.8k in / 24.8k out
+- **Duration:** 2m32s
+- **Per turn:** 1: 24211/1409 · 2: 52526/1486 · 3: 85245/5014 · 4: 126651/5277 · 5: 175154/5746 · 6: 228992/5906
+
+## Plan
+
+I’ll document the USB-C sink, protected power path, output connectors, LED, and mechanical layout in `docs/SUBSYSTEMS.md`. The architecture will account for 6 V survival, 3 A continuous operation and short recovery, strictly under 2 mA at no load, and the package, board size, and cost limits. This stage adds documentation and an OpenSpec delta.
+
+## Files touched
+
+- docs/SUBSYSTEMS.md
+- docs\DECISIONS.md
+- openspec/changes/breakout-architecture/tasks.md
+
+## Verification
+
+- ERC: not run
+- DRC: not run
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Use shared high-side hardware protection on VBUS and prefer an auto-retry device with hard-short detection for 5V_PROTECTED. | why: A shared block protects both connectors while preserving ground continuity, and a resettable fuse alone can stay below its trip current on a current-limited source.
+- Allocate 1.85 mA for preliminary no-load budgeting and start with a high-efficiency LED and 5.1 kΩ ±1% series resistor. | why: The resistor keeps the nominal 5 V indicator branch below 1 mA even at zero forward drop, leaving current for the other standing loads.
+- Check USB-C inrush at the raw VBUS node and prefer controlled start-up for downstream capacitance. | why: Keeping the capacitance seen at attachment within the USB-C sink limit helps prevent the source from cycling during plug-in and recovery.
+- Leave data and sideband contacts unconnected and omit the MCU, firmware, and active Rp decoding. | why: Separate Rd terminations and hardware fault protection cover the board’s functions, while the external load setup enforces the source and cable limits.
+
+========= part-selection at 9548dee70a7df4dd5ee6abd7a50cddb17c54dd8b =========
+# Run summary
+
+- **Request:** create pipeline stage: part-selection
+- **Outcome:** success
+- **OpenSpec change:** breakout-part-selection
+- **Tokens:** 1654085 in / 119815 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-10-54-061Z · create · started 2026-11-30T04:10:54.223Z · autonomous
+- **Stage:** part-selection (3/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic null · board null · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@fd98dfe0f988660ca77dd98264b74b050d42f97b · clean · pre-commit hook absent
+- **Memory:** 22 open constraint(s) · 6 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 8 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 1654.1k in / 119.8k out
+- **Duration:** 7m43s
+- **Per turn:** 1: 26927/2636 · 2: 60138/5243 · 3: 99604/9471 · 4: 150676/12889 · 5: 212079/17114 · 6: 283375/22808 · 7: 365586/24090 · 8: 455700/25564
+
+## Plan
+
+I’ll select parts subsystem by subsystem for docs/parts.intent.json, update docs/SUBSYSTEMS.md and docs/DECISIONS.md, then render docs/BOM.md through Copperhead. I’ll screen the shared protection path first for 3 A continuous load, 6 V survival, automatic short recovery, and quiescent current within the strict <2 mA board budget. I’ll also check USB-C inrush, installed KiCad libraries, hand-solderability, board fit, and the <$3 BOM target.
+
+## Files touched
+
+- docs\parts.intent.json
+- docs\BOM.md
+- docs/parts.intent.json
+- docs/SUBSYSTEMS.md
+- docs\DECISIONS.md
+- docs/DECISIONS.md
+
+## Verification
+
+- ERC: not run
+- DRC: not run
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Use GCT USB4125-GF-A with separate 5.1 kΩ Rd and 2.2 µF raw VBUS bypass, Phoenix PT 1,5/2-3,5-H, and Samtec TSW-102-07-T-D. | why: The installed library representations preserve the power-only attachment, the required output pitches, and the two header contacts per rail.
+- Use TPS2592AADRC as the shared auto-retry eFuse with the installed TPS2592xx symbol and manually reflowed dual-edge VSON package. | why: The selected family provides a settable limit above 3 A, short-circuit protection, controlled ramp, and voltage headroom, and the originally screened TPS2557 lacks an installed symbol.
+- Use a red 0603 LED with an 8.2 kΩ ±1% series resistor and allocate 0.70 mA to protection and bias. | why: R3 caps the indicator at 0.616 mA at nominal 5 V, so the revised allocations sum to 1.82 mA and leave 0.18 mA below the total ceiling.
+
+========= schematic at 4c636afe48d72c98a7b783164d88f97a37450d4d =========
+# Run summary
+
+- **Request:** create pipeline stage: schematic
+- **Outcome:** success
+- **OpenSpec change:** recover-breakout-schematic
+- **Tokens:** 2163404 in / 24365 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-23-58-972Z · create · started 2026-11-30T04:23:59.086Z · autonomous
+- **Stage:** schematic (4/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic usb-c-power-breakout.kicad_sch · board usb-c-power-breakout.kicad_pcb · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@a5892e67d7057784451f05a2590e97335cead200 · clean · pre-commit hook absent
+- **Memory:** 24 open constraint(s) · 9 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 9 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 2163.4k in / 24.4k out
+- **Duration:** 2m44s
+- **Per turn:** 1: 32056/971 · 2: 70310/1172 · 3: 113218/2093 · 4: 162673/2521 · 5: 219567/2997 · 6: 282134/3364 · 7: 351623/3600 · 8: 426178/3701 · 9: 505645/3946
+
+## Plan
+
+I’ll load the recovered intent and confirm the configured schematic path, then validate the proposal before redrafting. I’ll check both USB-C orientations, the shared protected rail, and U1’s explicit no-connect against PINOUT.md, then run ERC, legibility, and drift checks on the fresh draft.
+
+## Files touched
+
+- schematic.intent.json
+- usb-c-power-breakout.kicad_sch
+- openspec/changes/recover-breakout-schematic/tasks.md
+- docs\DECISIONS.md
+
+## Verification
+
+- ERC: clean
+- DRC: not run
+- legibility: 0 error, 0 advisory
+- score: 90.42/100
+
+## Decisions
+
+- Retain the deterministic draft’s four embedded copperhead_power definitions in the recovered schematic. | why: The installed-library verifier flags the generated identifiers, but inspection of the fresh schematic confirms the three rail symbols use power inputs and PWR_FLAG uses a power output. KiCad ERC passes with the flags synthesized on VBUS and GND.
+
+## Pipeline
+
+- cause: other
+- action: stopped (exhausted 2 auto-retries)
+
+========= layout-draft at 4ff3b55b9c1debaf4364a4ba93b3488d9124e96d =========
+# Run summary
+
+- **Request:** create pipeline stage: layout-draft
+- **Outcome:** success
+- **OpenSpec change:** breakout-layout-draft
+- **Tokens:** 3924710 in / 108616 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-27-12-267Z · create · started 2026-11-30T04:27:12.414Z · autonomous
+- **Stage:** layout-draft (5/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic usb-c-power-breakout.kicad_sch · board usb-c-power-breakout.kicad_pcb · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@e547dc72116240b32e2a399da5f86cb23c26e227 · dirty (1 uncommitted) · pre-commit hook absent
+- **Memory:** 24 open constraint(s) · 10 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 11 / 100
+- **Repair cycles:** 1 / 5
+- **Tokens:** 3924.7k in / 108.6k out
+- **Duration:** 6m57s
+- **Per turn:** 1: 31580/748 · 2: 67103/1890 · 3: 112531/3006 · 4: 171145/5535 · 5: 239374/7039 · 6: 314895/10048 · 7: 398915/14261 · 8: 492154/15344 · 9: 591582/16523 · 10: 697221/17007 · 11: 808210/17215
+
+## Plan
+
+I’ll establish the DRC baseline and inspect the current placement. In usb-c-power-breakout.kicad_pcb, I’ll fit the outline within 30 × 20 mm, preserve the 24 mm M3 hole spacing, place the connectors for edge access, and prioritize the 3 A power path and short eFuse connections. I’ll record the verified routing status, library footprint findings, and remaining work in docs/LAYOUT.md.
+
+## Files touched
+
+- usb-c-power-breakout.kicad_pcb
+- docs\DECISIONS.md
+- docs/LAYOUT.md
+- openspec/changes/breakout-layout-draft/tasks.md
+
+## Verification
+
+- ERC: clean
+- DRC: clean
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Use a 30 × 20 mm outline, with J1 on the lower edge, J2 on the upper edge, J3 at the upper-left edge, and the M3 clearance holes 24 mm apart. | why: This leaves space for the USB plug, terminal wiring and header mating while separating the connector courtyards and preserving the mounting pitch.
+- Route J1 VBUS to the south-facing U1 input pads, fan out the north-facing outputs to parallel vias and back-layer branches, and split the return between the front and back layers. | why: This keeps the raw path and eFuse control links short and gives each output a direct protected-rail branch on the two-layer draft.
+- Leave CC1 and CC2 as ratsnest connections in the first layout draft. | why: The power, return and eFuse routes establish the copper that the two low-current CC routes must work around in the next layout pass.
+
+========= outputs at c7bd3827131f30cb644aca80541ef23872cc568f =========
+# Run summary
+
+- **Request:** create pipeline stage: outputs
+- **Outcome:** success
+- **OpenSpec change:** breakout-outputs
+- **Tokens:** 2699284 in / 40535 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-34-14-436Z · create · started 2026-11-30T04:34:14.548Z · autonomous
+- **Stage:** outputs (6/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic usb-c-power-breakout.kicad_sch · board usb-c-power-breakout.kicad_pcb · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@886743e05afe85c509027255b58261314ce878e5 · clean · pre-commit hook absent
+- **Memory:** 26 open constraint(s) · 11 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 10 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 2699.3k in / 40.5k out
+- **Duration:** 3m54s
+- **Per turn:** 1: 32352/1102 · 2: 68501/1258 · 3: 109378/1538 · 4: 155715/2436 · 5: 208292/3184 · 6: 268422/4259 · 7: 337142/5199 · 8: 417659/6860 · 9: 504783/7163 · 10: 597040/7536
+
+## Plan
+
+Package the current KiCad draft under `outputs/` and record the export results in `docs/LAYOUT.md`. Verify ERC, DRC, documentation drift, and each requested artifact before closing the stage. The layout documents two unrouted CC connections, and the BOM lists unverified MPNs. The catalog currently exposes only SVG export, so the other exports depend on the tools available after proposal validation.
+
+## Files touched
+
+- outputs/
+- outputs/BOM.csv
+- docs/LAYOUT.md
+- docs\DECISIONS.md
+- openspec/changes/breakout-outputs/tasks.md
+
+## Verification
+
+- ERC: clean
+- DRC: clean
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Use one ordering CSV row per fitted reference, with a bare candidate MPN and a per-board quantity of one, and omit H1 and H2. | why: A row per fitted reference supports comparison with the source BOM. Bare MPNs keep the CSV fields usable, the source BOM records verification status, and the mounting holes have no parts to order.
+- Package the existing layout as a draft and record that CC1 and CC2 remain unrouted. | why: The stage requests exports of the current design, and the two open CC connections affect attachment in both plug orientations.
+
+========= firmware at e3a2c7452c81690f4e68badf590c432fde980e9e =========
+# Run summary
+
+- **Request:** create pipeline stage: firmware
+- **Outcome:** success
+- **OpenSpec change:** breakout-firmware
+- **Tokens:** 869665 in / 12237 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-41-46-293Z · create · started 2026-11-30T04:41:46.426Z · autonomous
+- **Stage:** firmware (7/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic usb-c-power-breakout.kicad_sch · board usb-c-power-breakout.kicad_pcb · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@dfbd9ca3360d74735abfb383cd6a23bb64ec26f1 · clean · pre-commit hook absent
+- **Memory:** 27 open constraint(s) · 13 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 6 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 869.7k in / 12.2k out
+- **Duration:** 1m59s
+- **Per turn:** 1: 33247/881 · 2: 71101/1196 · 3: 113522/2120 · 4: 161849/2344 · 5: 215507/2751 · 6: 274439/2945
+
+## Plan
+
+The design docs describe a hardware-only board. I’ll check the schematic’s fitted symbols against the Stage 7 gate, then add firmware/README.md explaining how the CC pull-downs and eFuse handle attachment and protection. The only other affected files are the decision log and OpenSpec change records.
+
+## Files touched
+
+- firmware/README.md
+- docs\DECISIONS.md
+- openspec/changes/breakout-firmware/tasks.md
+
+## Verification
+
+- ERC: clean
+- DRC: clean
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Use the hardware-only Stage 7 deliverable in firmware/README.md. | why: The fitted schematic symbols qualify for the hardware-only gate. Separate CC pull-downs implement sink attachment and the TPS2592AA implements output protection and retry directly in hardware.
+
+========= devplan at 662900bc979c73cc1086f3632f661c090ccac9dc =========
+# Run summary
+
+- **Request:** create pipeline stage: devplan
+- **Outcome:** success
+- **OpenSpec change:** breakout-devplan
+- **Tokens:** 604608 in / 21462 out
+
+## Environment
+
+- **Run:** 2026-11-30T04-43-46-261Z · create · started 2026-11-30T04:43:46.391Z · autonomous
+- **Stage:** devplan (8/8)
+- **Brief:** external:usb-c-breakout.md (sha256 c50795e9f1d7…)
+- **Model:** codex:gpt-6.2-sol (codex, via flag)
+- **copperhead:** v0.13.0 at <checkout>
+- **Tooling:** kicad-cli 10.0.8 · node v24.21.0 · win32-x64
+- **Config:** schematic usb-c-power-breakout.kicad_sch · board usb-c-power-breakout.kicad_pcb · docs docs/ · maxTurns 100 · maxRepairCycles 5 · budgets {}
+- **Repo:** master@5eed709b93432a7e4e7104224f0242803e97a3f8 · clean · pre-commit hook absent
+- **Memory:** 28 open constraint(s) · 14 prior run(s)
+
+## Run stats
+
+- **Exit path:** done
+- **Turns:** 5 / 100
+- **Repair cycles:** 0 / 5
+- **Tokens:** 604.6k in / 21.5k out
+- **Duration:** 2m33s
+- **Per turn:** 1: 33341/1337 · 2: 70712/1602 · 3: 113148/5749 · 4: 165047/6291 · 5: 222360/6483
+
+## Plan
+
+I’ll add docs/DEVPLAN.md with a pre-order gate, an ordered bring-up checklist, a meter and scope probe map, and a prototype purchasing plan. The documented layout still has two unrouted CC connections. The plan will also address the 3 A power path, the strict 2 mA no-load ceiling, 6 V survival, short-circuit recovery, and BOM verification.
+
+## Files touched
+
+- docs/DEVPLAN.md
+- docs\DECISIONS.md
+- openspec/changes/breakout-devplan/tasks.md
+
+## Verification
+
+- ERC: clean
+- DRC: clean
+- legibility: not run
+- score: not run
+
+## Decisions
+
+- Propose five bare PCBs and six fitted sets, with three first articles allocated to nominal bring-up, load and thermal tests, and fault and survival tests. | why: Separate first articles keep prior stress from obscuring bring-up results, and spare boards and parts allow rework or an independent failure check.
+- Use existing pads for power-off and first-power checks, then qualify USB-C attachment and idle draw before progressing to sustained load, faults and 6 V survival. | why: Accessible pads give direct coverage of both CC paths and power rails, and the sequence catches assembly and attachment faults before higher-energy testing.

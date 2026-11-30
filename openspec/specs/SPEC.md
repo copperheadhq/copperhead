@@ -231,7 +231,7 @@ An `affects` item that targets an artifact that does not exist yet (schematic, b
 - `copperhead do "<request>"` first generates `openspec/changes/<id>/` (proposal.md, spec deltas, tasks.md), then implements against it; the ERC/DRC-clean commit archives the change. Every hardware change gets a paper trail: *why → what spec changed → what files changed → verification result*
 - `copperhead create` seeds `openspec/specs/` from the brief as stage one — requirements with scenarios ("Given the device sleeps, when idle 1 year, then battery ≥ 20%") become the testable source that SPEC.md budgets derive from
 - In `--interactive` mode, the human approves the proposal; in autonomous mode it's written and auto-approved with an `AUTO` marker — reviewable after the fact, never lost
-- `openspec validate` runs inside `copperhead check`
+- `openspec validate --all` runs inside `copperhead check`
 
 ### Trigger mechanics
 
@@ -242,7 +242,7 @@ OpenSpec is never user-triggered; copperhead drives it as subprocess tools (same
 | `init` / `create` start | `openspec init` (once) | Scaffolds `openspec/`; agent seeds `specs/` from the brief |
 | `do` — plan step | `propose_change` writes the proposal, tasks, and any capability deltas to `openspec/changes/<id>/`, then `validate_change` runs OpenSpec validation | **Edit tools stay locked until the proposal validates.** The plan step *is* the proposal |
 | `do` — after ERC/DRC pass + commit | `openspec archive <id>` | Deltas merge into `specs/`; change record closed by the same code path that committed |
-| `check` | `openspec validate` | Part of the standard gate set |
+| `check` | `openspec validate --all` | Part of the standard gate set |
 | `--interactive` only | pause after proposal validation | Human y/n before edits unlock — the single manual trigger |
 
 This kills the last "docs drift" failure mode: requirements (openspec) → budgets (SPEC.md) → constraints (constraints.json) → design (KiCad) form a chain where every link is checked by tooling, not memory.

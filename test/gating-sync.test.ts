@@ -13,7 +13,7 @@ import {
   reopenDeferredAffects,
 } from '../src/memory/constraints.js';
 import { syncVerify } from '../src/commands/sync.js';
-import { openspecInit } from '../src/openspec/cli.js';
+import { openspecInit, openspecValidate } from '../src/openspec/cli.js';
 import { tempFixtureRepo } from './helpers.js';
 
 async function makeCtx(repo: string): Promise<RunContext> {
@@ -67,6 +67,8 @@ describe('spec gating: structural edit lock (invariant 1)', () => {
       expect(ctx.editsUnlocked).toBe(false);
       expect(await dispatchTool(ctx, 'validate_change', {})).toContain('edit tools are now unlocked');
       expect(ctx.editsUnlocked).toBe(true);
+      const workspace = await openspecValidate(repo);
+      expect(workspace.ok, workspace.output).toBe(true);
     } finally {
       await cleanup();
     }

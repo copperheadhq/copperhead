@@ -29,7 +29,7 @@ Each `do` run SHALL create `openspec/changes/<id>/` (proposal, spec deltas, task
 - **THEN** the run pauses for y/n approval before any edit tool becomes available
 
 ### Requirement: OpenSpec as subprocess
-copperhead SHALL drive the OpenSpec CLI as a subprocess (never user-triggered): `openspec init` once at `init`/`create` start if `openspec/` is absent, and `openspec validate` as part of every `check` run.
+copperhead SHALL drive the OpenSpec CLI as a subprocess (never user-triggered): `openspec init` once at `init`/`create` start if `openspec/` is absent, and `openspec validate --all` to validate the workspace during `check`.
 
 #### Scenario: First-run scaffold
 - **WHEN** `copperhead init` runs in a repo without `openspec/`
