@@ -101,8 +101,11 @@ const DEFAULT_WIN_ROOTS = [
  * On Windows, version-numbered directories (e.g. 10.0, 9.0, 8.0) under the KiCad root
  * are probed in descending numerical order, mirroring symlib.ts.
  */
-export function defaultFallbackBinaries(winRoots: readonly string[] = DEFAULT_WIN_ROOTS): string[] {
-  const candidates: string[] = [...MACOS_FALLBACK_BINARIES];
+export function defaultFallbackBinaries(
+  winRoots: readonly string[] = DEFAULT_WIN_ROOTS,
+  macosBinaries: readonly string[] = MACOS_FALLBACK_BINARIES,
+): string[] {
+  const candidates: string[] = [...macosBinaries];
   const seenRoots = new Set<string>();
 
   for (const winRoot of winRoots) {
@@ -197,8 +200,14 @@ function envOverride(): string | null {
  * override re-check here could never fire.
  */
 function fallbackAfterMissing(): string {
+  // Fixture Windows roots replace the whole probe: a real KiCad.app on the
+  // host must not shadow them.
   const candidates =
-    fallbackBinariesOverride ?? defaultFallbackBinaries(fallbackWinRootsOverride ?? undefined);
+    fallbackBinariesOverride ??
+    defaultFallbackBinaries(
+      fallbackWinRootsOverride ?? undefined,
+      fallbackWinRootsOverride ? [] : undefined,
+    );
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
       cachedBinary = candidate;
@@ -234,6 +243,8 @@ async function runKicad(args: string[], opts?: { reject?: boolean }): Promise<Aw
 export function resetKicadCliCache(): void {
   cachedBinary = undefined;
   cachedMajor = undefined;
+  cachedRefill = undefined;
+  cachedResave = undefined;
 }
 
 /**
@@ -247,7 +258,8 @@ export function setKicadFallbackBinaries(paths?: readonly string[]): void {
 
 /**
  * Test helper: point the Windows installation discovery probe at fixture roots, or call
- * with no argument to restore the default search roots.
+ * with no argument to restore the default search roots. While set, the macOS app-bundle
+ * paths are not probed, so a KiCad.app on the host cannot shadow the fixtures.
  */
 export function setKicadFallbackWinRoots(roots?: readonly string[]): void {
   fallbackWinRootsOverride = roots ?? null;
@@ -281,6 +293,8 @@ async function runCheck(
   kind: 'erc' | 'drc',
   filePath: string,
   extraArgs: string[] = [],
+  /** When set, any other exit code throws, even with a report written. */
+  exitCodes?: readonly number[],
 ): Promise<CheckReport> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-'));
   const out = path.join(dir, `${kind}.json`);
@@ -294,6 +308,10 @@ async function runCheck(
       [...sub, '--format', 'json', '--exit-code-violations', '--output', out, ...extraArgs, filePath],
       { reject: false },
     );
+    if (exitCodes && !exitCodes.includes(res.exitCode ?? -1)) {
+      const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
+      throw new Error(`kicad-cli ${kind} ${extraArgs.join(' ')} failed (exit ${res.exitCode}): ${detail || '(no output)'}`);
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(await readFile(out, 'utf8'));
@@ -363,6 +381,74 @@ export function runDrc(pcbPath: string, opts: DrcOptions = {}): Promise<CheckRep
   if (opts.saveBoard) extra.push('--save-board');
   if (opts.schematicParity) extra.push('--schematic-parity');
   return runCheck('drc', pcbPath, extra);
+}
+
+let cachedRefill: Promise<boolean> | undefined;
+
+/** Whether `pcb drc --help` text offers both flags zone refill needs. */
+export function hasZoneRefillFlags(helpText: string): boolean {
+  return /--refill-zones\b/.test(helpText) && /--save-board\b/.test(helpText);
+}
+
+/**
+ * Whether this kicad-cli can refill zones during DRC and save the result
+ * (`pcb drc --refill-zones --save-board`, KiCad 9 and later). Without both,
+ * callers keep plain DRC. Cached per process; `resetKicadCliCache` clears it.
+ */
+export function zoneRefillSupported(): Promise<boolean> {
+  cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false }).then(
+    (res) => hasZoneRefillFlags(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
+    () => false,
+  );
+  return cachedRefill;
+}
+
+/**
+ * DRC after KiCad refills every zone, then saves the refilled board over
+ * `scratchPath`. kicad-cli saves the whole file in its own format (a KiCad 8
+ * board comes back as a KiCad 10 one), so this is for a scratch copy only:
+ * src/kicad/zones.ts splices the fills from it back into the design file's
+ * own text. Never point it at a design file.
+ */
+export function refillAndSave(scratchPath: string): Promise<CheckReport> {
+  // 0 is a clean DRC and 5 one with violations; a board kicad-cli refilled but
+  // could not save exits 4 with the report written and the old fills on disk,
+  // which would otherwise read as fills already current
+  return runCheck('drc', scratchPath, ['--refill-zones', '--save-board'], [0, 5]);
+}
+
+let cachedResave: Promise<boolean> | undefined;
+
+/** Whether `pcb upgrade --help` text offers `--force`, which resaves a board already in the current format. */
+export function hasBoardResaveFlag(helpText: string): boolean {
+  return /--force\b/.test(helpText);
+}
+
+/**
+ * Whether this kicad-cli can load a board and save it back unchanged
+ * (`pcb upgrade --force`). Cached per process; `resetKicadCliCache` clears it.
+ */
+export function boardResaveSupported(): Promise<boolean> {
+  cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false }).then(
+    (res) => hasBoardResaveFlag(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
+    () => false,
+  );
+  return cachedResave;
+}
+
+/**
+ * Load the board at `scratchPath` and save it over itself in kicad-cli's own
+ * format, without refilling zones: the board exactly as KiCad reads it. The
+ * zone filler compares the fills in this copy with the ones KiCad computed.
+ * It rewrites the whole file, so it is for a scratch copy only. Throws with
+ * kicad-cli's output when the board does not load or save.
+ */
+export async function resaveBoard(scratchPath: string): Promise<void> {
+  const res = await runKicad(['pcb', 'upgrade', '--force', scratchPath], { reject: false });
+  if (res.exitCode !== 0) {
+    const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
+    throw new Error(`kicad-cli could not load and save the board: ${detail || `exit ${res.exitCode}`}`);
+  }
 }
 
 /**
