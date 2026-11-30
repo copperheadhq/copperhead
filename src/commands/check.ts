@@ -29,9 +29,16 @@ export interface FillFindings {
   staleAccountsFor: number;
   /** The pours a refill changes, when the fills are stale. */
   staleZones: string[];
-  /** Pours (zones KiCad fills, on any layer) with an outline and no fill data. */
+  /**
+   * Pours (zones KiCad fills, on any layer) with an outline, no fill data and no
+   * fill flag: KiCad marks a pour it filled to nothing as filled.
+   */
   unfilled: string[];
-  /** Why stale fills could not be checked (refill unavailable, or the refresh failed). */
+  /**
+   * Why the fills could not be checked: refill unavailable, a board that stores
+   * teardrops as zones, a failed refresh, or, with `unfilled` left empty, a
+   * board copperhead's reader rejects.
+   */
   notChecked?: string;
 }
 

@@ -445,6 +445,18 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
     expect(refreshed.report?.unrouted).toBe(0);
   });
 
+  it('refreshes a tab-indented board, as KiCad 8 to 10 write them, in its own indentation (AC-22.1, AC-22.4)', async () => {
+    const tabbed = unfilled.replace(/^(?: {2})+/gm, (s) => '\t'.repeat(s.length / 2));
+    expect(tabbed).not.toMatch(/^ /m);
+    const r = await refreshZoneFills(await project(tabbed));
+    expect(unfilledZones(r.text)).toEqual([]);
+    expect(outsideZones(r.text)).toBe(outsideZones(tabbed));
+    expect(r.text).toMatch(/\n\t\t\(filled_polygon\n\t\t\t\(layer "F\.Cu"\)/);
+    expect(r.text).not.toMatch(/^ +\(/m);
+    expect((await runDrc(await project(r.text))).ok).toBe(true);
+    expect((await refreshZoneFills(await project(r.text))).changed).toBe(false);
+  });
+
   it('fills with the project rules, which a fill made without them breaks (AC-22.2)', async () => {
     const inPlace = await runDrc(await project(refreshed.text));
     expect(inPlace.ok).toBe(true);
@@ -503,8 +515,7 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
     expect(await copperGerbers(await project(await legacyRead()))).not.toEqual(ours);
   });
 
-  it('falls back to comparing DRC when kicad-cli cannot resave a board', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('falls back to comparing DRC when kicad-cli cannot resave a board', async () => {
     const { scratch, ...kicads } = await kicadRefill(refreshed.text);
     const real = resolveKicadCli();
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-wrap-'));
@@ -580,8 +591,7 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
     }
   });
 
-  it('refuses a refill kicad-cli could not save, rather than call the old fills current', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('refuses a refill kicad-cli could not save, rather than call the old fills current', async () => {
     const real = resolveKicadCli();
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-nosave-'));
     dirs.push(dir);
@@ -663,16 +673,14 @@ describe('zone fill refresh without a usable kicad-cli', () => {
     expect(hasBoardResaveFlag('Error: unknown command: upgrade')).toBe(false);
   });
 
-  it('says refill is unavailable when kicad-cli has no refill flags, and refills nothing (AC-22.7)', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('says refill is unavailable when kicad-cli has no refill flags, and refills nothing (AC-22.7)', async () => {
     const { log } = await fakeKicad('Usage: pcb drc [--help] [--output OUTPUT_FILE] [--exit-code-violations] INPUT_FILE');
     expect(await zoneRefillSupported()).toBe(false);
     await expect(refreshZoneFills(await project(await fixture('unfilled')))).rejects.toBeInstanceOf(ZoneRefillUnavailableError);
     expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual(['pcb drc --help']);
   });
 
-  it('runs no kicad-cli for a board without pours', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('runs no kicad-cli for a board without pours', async () => {
     const { log } = await fakeKicad('');
     const text = v8('  (gr_line (start 0 0) (end 1 1) (layer "Edge.Cuts") (uuid "11111111-0000-4000-8000-000000000000"))');
     const r = await refreshZoneFills(await project(text));

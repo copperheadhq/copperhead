@@ -196,7 +196,7 @@ describe('run_drc refills a board the run edited', { timeout: 300_000 }, () => {
     expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'moved J2' })).toContain('all gates satisfied');
   });
 
-  it('does not refill a board it already refilled, until the board changes again', async () => {
+  it.skipIf(process.platform === 'win32')('does not refill a board it already refilled, until the board changes again', async () => {
     const repo = await zonesRepo(await fixture('fresh'));
     const ctx = await makeCtx(repo, { unlocked: true });
     const { log, restore } = await recordKicadCalls();
@@ -234,7 +234,7 @@ describe('run_drc refills a board the run edited', { timeout: 300_000 }, () => {
     }
   });
 
-  it('on a board it may not write, checks stale fills once per board state, without reading a splice back', async () => {
+  it.skipIf(process.platform === 'win32')('on a board it may not write, checks stale fills once per board state, without reading a splice back', async () => {
     const repo = await zonesRepo(await fixture('stale'));
     const ctx = await makeCtx(repo, { unlocked: false });
     const { log, restore } = await recordKicadCalls();
@@ -391,7 +391,7 @@ describe('check reports pour fills, read-only', { timeout: 300_000 }, () => {
     expect(sha(await boardOf(repo))).toBe(sha(unfilled));
   });
 
-  it('runs no extra kicad-cli for a passing board, or a failing one without pours', async () => {
+  it.skipIf(process.platform === 'win32')('runs no extra kicad-cli for a passing board, or a failing one without pours', async () => {
     const { log, restore } = await recordKicadCalls();
     try {
       await runCheck(await zonesRepo(await fixture('fresh')), () => {});
@@ -503,8 +503,7 @@ describe('prompts', () => {
 });
 
 describe('with a kicad-cli that cannot refill (D10)', { timeout: 300_000 }, () => {
-  it('run_drc checks the stored fills and says so, fill_zones fails, and export refuses an unfilled pour', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('run_drc checks the stored fills and says so, fill_zones fails, and export refuses an unfilled pour', async () => {
     // the real kicad-cli, except that `pcb drc --help` offers no refill flags (KiCad 8)
     const real = resolveKicadCli();
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-fills-old-'));

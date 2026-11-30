@@ -220,14 +220,17 @@ interface Edit {
 
 /** Apply non-overlapping edits back to front, so earlier offsets stay valid. */
 function applyEdits(text: string, edits: Edit[]): string {
-  let out = text;
-  let floor = Infinity;
+  // build the output once: splicing into a running string copies the whole
+  // board per edit, which is seconds on a large board with many fill blocks
+  const parts: string[] = [];
+  let at = text.length;
   for (const e of [...edits].sort((a, b) => b.start - a.start || b.end - a.end)) {
-    if (e.end > floor) throw new ZoneFillError('internal: overlapping zone edits');
-    out = out.slice(0, e.start) + e.text + out.slice(e.end);
-    floor = e.start;
+    if (e.end > at) throw new ZoneFillError('internal: overlapping zone edits');
+    parts.push(text.slice(e.end, at), e.text);
+    at = e.start;
   }
-  return out;
+  parts.push(text.slice(0, at));
+  return parts.reverse().join('');
 }
 
 /** Start of the whitespace run that ends at `pos`. */
