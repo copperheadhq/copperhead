@@ -194,6 +194,10 @@ export function placementDiff(before: LayoutInput, after: DiffAfter, options: Di
     }
   } else {
     afterCopper = copperOf(after.input.routing);
+    for (const [oldId, newId] of reassignedZones(before.routing, after.input.routing)) {
+      beforeCopper.delete(oldId);
+      afterCopper.delete(newId);
+    }
   }
   if (afterCopper) {
     const added = [...afterCopper].filter(([id, h]) => beforeCopper.get(id) !== h).map(([id]) => id);
@@ -201,6 +205,40 @@ export function placementDiff(before: LayoutInput, after: DiffAfter, options: Di
     if (added.length || removed.length) diff.copper = { added: added.sort(), removed: removed.sort() };
   }
   return diff;
+}
+
+type Zone = LayoutInput['routing']['zones'][string];
+
+/** A first fill can assign a KiCad ID. Match only unambiguous imported zones
+ * with identical settings and a missing ID on one side. */
+function reassignedZones(
+  before: LayoutInput['routing'],
+  after: LayoutInput['routing'],
+): Array<[string, string]> {
+  const unmatched = (ours: LayoutInput['routing'], theirs: LayoutInput['routing']) => {
+    const byDefinition = new Map<string, Zone[]>();
+    for (const zone of Object.values(ours.zones ?? {})) {
+      if (zone.identity?.origin !== 'imported' || theirs.zones?.[zone.id]) continue;
+      const { id, identity, ...settings } = zone;
+      const key = contentHash(settings);
+      const matches = byDefinition.get(key) ?? [];
+      matches.push(zone);
+      byDefinition.set(key, matches);
+    }
+    return byDefinition;
+  };
+  const later = unmatched(after, before);
+  const pairs: Array<[string, string]> = [];
+  for (const [key, oldZones] of unmatched(before, after)) {
+    const newZones = later.get(key);
+    if (oldZones.length !== 1 || newZones?.length !== 1) continue;
+    const oldZone = oldZones[0]!;
+    const newZone = newZones[0]!;
+    if (Boolean(oldZone.identity?.external_id) !== Boolean(newZone.identity?.external_id)) {
+      pairs.push([oldZone.id, newZone.id]);
+    }
+  }
+  return pairs;
 }
 
 function copperOf(routing: LayoutInput['routing'] | undefined): Map<string, string> {

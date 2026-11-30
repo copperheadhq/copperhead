@@ -349,19 +349,24 @@ function property(fp: List, name: string): string | undefined {
 }
 
 /**
- * A zone's definition as the file writes it, less its fill: the cached
- * `filled_polygon` and `fill_segments` are derived by refilling, never stored
- * (RFC 11 Section 6.6), so a refill alone does not change the board.
+ * Keep the zone settings as written, excluding derived fill state (RFC 11
+ * Section 6.6). The source UUID or tstamp is recorded separately in identity.
  */
 function zoneDefinition(source: string, span: { start: number; end: number }): string {
   let text = source.slice(span.start, span.end);
-  const fills = childSpans(source, span.start).filter((c) => c.tag === 'filled_polygon' || c.tag === 'fill_segments');
-  for (const c of fills.reverse()) {
-    // Take the fill's own line with it: the whitespace before it, back to the line break.
+  for (const c of childSpans(source, span.start).reverse()) {
     let from = c.start - span.start;
-    while (from > 0 && (text[from - 1] === ' ' || text[from - 1] === '\t')) from--;
-    if (from > 0 && text[from - 1] === '\n') from--;
-    text = text.slice(0, from) + text.slice(c.end - span.start);
+    const end = c.end - span.start;
+    if (c.tag === 'fill') {
+      // A first fill adds the yes flag alongside the actual fill settings.
+      const fill = text.slice(from, end).replace(/^(\(\s*fill)\s+yes(?=[\s()])/, '$1');
+      text = text.slice(0, from) + fill + text.slice(end);
+    } else if (['filled_polygon', 'fill_segments', 'filled_areas_thickness', 'uuid', 'tstamp'].includes(c.tag)) {
+      // Include the removed item's indentation and line break when present.
+      const whitespace = /(?:\r?\n)?[ \t]*$/.exec(text.slice(0, from))![0];
+      from -= whitespace.length;
+      text = text.slice(0, from) + text.slice(end);
+    }
   }
   return text;
 }
@@ -476,12 +481,11 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
   // Routed copper and zones, known by their KiCad identifiers, or else by their
   // content, so that the order of the file never decides an identity.
   const seen = new Map<string, number>();
-  const identity = (prefix: string, kind: string, node: List) => {
+  const identity = (prefix: string, kind: string, node: List, definition?: string) => {
     const uuid = sourceId(node);
     let key = uuid;
     if (!key) {
-      // The record's content less any zone fill, which a refill rewrites (RFC 11 Section 6.6).
-      const content = node.filter((c) => !(isList(c) && (c[0] === 'filled_polygon' || c[0] === 'fill_segments')));
+      const content = definition ? parseSexp(definition)[0] : node;
       const digest = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 16);
       const n = seen.get(`${kind}:${digest}`) ?? 0;
       seen.set(`${kind}:${digest}`, n + 1);
@@ -562,7 +566,8 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
     const span = zoneSpans[i];
     const net = atom(child(z, 'net_name'), 1) ? netId(['net', 'x', atom(child(z, 'net_name'), 1)!]) : netId(child(z, 'net'));
     const fill = child(z, 'fill');
-    const { id, identity: ident } = identity('ZONE', 'zone', z);
+    const definition = span ? zoneDefinition(source, span) : '';
+    const { id, identity: ident } = identity('ZONE', 'zone', z, definition);
     const clearance = mmQuantity(atom(child(child(z, 'connect_pads') ?? [], 'clearance'), 1));
     const gap = mmQuantity(atom(child(fill ?? [], 'thermal_gap'), 1));
     const bridge = mmQuantity(atom(child(fill ?? [], 'thermal_bridge_width'), 1));
@@ -576,7 +581,7 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
       priority: Number(atom(child(z, 'priority'), 1) ?? '0'),
       ...(clearance && { clearance }),
       ...((gap || bridge) && { thermal: { ...(gap && { gap }), ...(bridge && { bridge }) } }),
-      definition: span ? zoneDefinition(source, span) : '',
+      definition,
     } as Zone;
   });
 

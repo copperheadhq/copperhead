@@ -143,6 +143,30 @@ describe('importing a KiCad board into a layout input', () => {
     expect(placementDiff(a, { input: b }).copper).toBeUndefined();
   });
 
+  it('ignores a first fill, including the UUID KiCad assigns to a legacy zone', async () => {
+    const zones = path.join(HERE, 'fixtures/zones');
+    const unfilled = path.join(zones, 'unfilled.kicad_pcb');
+    const fresh = path.join(zones, 'fresh.kicad_pcb');
+    for (const [before, after] of [[unfilled, fresh], [fresh, unfilled]] as const) {
+      const { diff } = await pcbDiff(before, after);
+      expect(diff.components).toEqual([]);
+      expect(diff.copper).toBeUndefined();
+    }
+  });
+
+  it('still reports changes to zone settings or existing IDs', () => {
+    const zones = path.join(HERE, 'fixtures/zones');
+    const unfilled = imported(readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8'));
+    const fresh = readFileSync(path.join(zones, 'fresh.kicad_pcb'), 'utf8');
+    const changed = imported(fresh.replaceAll('(thermal_gap 0.5)', '(thermal_gap 0.6)'));
+    expect(placementDiff(unfilled, { input: changed }).copper?.added).toHaveLength(2);
+    expect(placementDiff(unfilled, { input: changed }).copper?.removed).toHaveLength(2);
+
+    const replaced = imported(fresh.replace('e2131c98-9690-5956-ba3c-d8724431a717', '23e8448b-a92e-47ae-bea7-994a25521831'));
+    expect(placementDiff(imported(fresh), { input: replaced }).copper?.added).toHaveLength(1);
+    expect(placementDiff(imported(fresh), { input: replaced }).copper?.removed).toHaveLength(1);
+  });
+
   it('says that it leaves out edge cuts it cannot sample', () => {
     const curve = '\t(gr_curve (pts (xy 5 5) (xy 6 4) (xy 8 4) (xy 9 5)) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))\n';
     const withCurve = imported(board.replace('\t(segment', curve + '\t(segment'));
