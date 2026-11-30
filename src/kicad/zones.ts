@@ -127,13 +127,14 @@ function zoneInfo(text: string, span: Span, footprint: { id: string; ref: string
   const kids = childSpans(text, span.start);
   const idSpan = kids.find((k) => k.tag === 'uuid' || k.tag === 'tstamp');
   const id = idOf(text, idSpan);
+  const written = rawIdOf(text, idSpan);
   const net = netName(text, kids);
   const layer = kids
     .filter((k) => k.tag === 'layer' || k.tag === 'layers')
     .map((k) => [...text.slice(k.start, k.end).matchAll(/"([^"]*)"|(?<=\s)([^\s()"]+)/g)].map((m) => m[1] ?? m[2]).join(', '))
     .join(', ');
   const owner = footprint ? `${footprint.ref ?? 'a footprint'}'s ` : 'the ';
-  const label = `${owner}${net ? `${net} ` : ''}zone on ${layer || 'an unknown layer'} (${id ? id.slice(0, 8) : 'no uuid'})`;
+  const label = `${owner}${net ? `${net} ` : ''}zone on ${layer || 'an unknown layer'} (${written ? written.slice(0, 8) : 'no uuid'})`;
   return {
     key: id ? (footprint ? `${footprint.id}/${id}` : id) : null,
     span,
@@ -167,16 +168,33 @@ function withSpan<K extends string>(key: K, span: Span | undefined): Partial<Rec
   return span ? ({ [key]: span } as Record<K, Span>) : {};
 }
 
-function idOf(text: string, span: Span | undefined): string | null {
+/** The id as written. */
+function rawIdOf(text: string, span: Span | undefined): string | null {
   if (!span) return null;
   return /^\(\s*(?:uuid|tstamp)\s+"?([^\s")]+)"?\s*\)$/.exec(text.slice(span.start, span.end))?.[1] ?? null;
+}
+
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The id as KiCad keeps it through a load and save, which is what a refilled
+ * copy is matched by: a uuid in lower case, and a KiCad 5 eight-digit tstamp
+ * expanded the way KiCad 6 and later expand it. KiCad gives any other id a
+ * random uuid on load, so it could never match: null, as if there were none.
+ */
+function idOf(text: string, span: Span | undefined): string | null {
+  const raw = rawIdOf(text, span)?.toLowerCase();
+  if (!raw) return null;
+  if (CANONICAL_UUID.test(raw)) return raw;
+  if (/^[0-9a-f]{8}$/.test(raw)) return `00000000-0000-0000-0000-0000${raw}`;
+  return null;
 }
 
 /** KiCad 8 writes `(net 1) (net_name "GND")`, KiCad 10 `(net "GND")`. */
 function netName(text: string, kids: Span[]): string | null {
   for (const tag of ['net_name', 'net']) {
     const k = kids.find((s) => s.tag === tag);
-    const name = k && /"([^"]*)"/.exec(text.slice(k.start, k.end))?.[1];
+    const name = k && /"((?:[^"\\]|\\.)*)"/.exec(text.slice(k.start, k.end))?.[1]?.replace(/\\(.)/g, '$1');
     if (name) return name;
   }
   return null;

@@ -59,6 +59,12 @@ export interface RunContext {
   staleFillsAt?: { key: string; found: StaleFills };
   /** Set while a skill with no mutation tool runs (`generate_report`): `run_drc` then never writes the board. */
   readOnly?: boolean;
+  /**
+   * The DRC a read-only skill ran on a board this run edited. It checked the stored pour fills,
+   * which the run's own `run_drc` refills first, so it feeds the report only: it never becomes
+   * `lastDrc`, clears the DRC obligation, or counts as a repair cycle. Reset when a sub-run starts.
+   */
+  reportDrc?: CheckReport | null;
   /** The caller's completion contract, checked by `finish` (see RunOptions.stageGate). */
   stageGate?: () => Promise<string | null>;
   /** Last check_legibility counts; feeds the run summary's verification section. */

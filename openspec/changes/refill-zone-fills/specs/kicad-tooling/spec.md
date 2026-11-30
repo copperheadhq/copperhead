@@ -30,6 +30,10 @@ The system SHALL compute copper zone fills with KiCad's own zone filler on a scr
 
 - **WHEN** a zone with no uuid is refreshed twice
 - **THEN** both refreshes give it the same uuid and fill data, and the second reports no change
+- **WHEN** a zone's id is an upper-case uuid or a KiCad 5 eight-digit tstamp, which KiCad rewrites on load
+- **THEN** the zone is matched by the id as KiCad rewrites it, filled, and keeps its id as written
+- **WHEN** a zone's id is not a uuid at all, which KiCad replaces with a random one
+- **THEN** the zone gets a deterministic uuid in its place and is filled
 - **WHEN** a pour sits inside a footprint that has no uuid
 - **THEN** the footprint gets a deterministic uuid, the pour is refreshed, and a second refresh reports no change
 

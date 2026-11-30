@@ -22,6 +22,8 @@ When edits are unlocked and the configured board is already among the run's touc
 - **THEN** the board's bytes are unchanged, and the result names the stale fills
 - **WHEN** `generate_report` calls `run_drc` on a board the run edited, with edits unlocked
 - **THEN** the board's bytes are unchanged, and the result names the stale fills
+- **WHEN** that DRC passes on a pour the run drew, which has no fill yet
+- **THEN** `finish` still refuses until the run's own `run_drc` has refilled the pour and passed
 
 #### Scenario: A refill reopens no closed obligation (AC-22.11)
 

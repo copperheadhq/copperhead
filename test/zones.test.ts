@@ -169,6 +169,11 @@ describe('zone listing', () => {
     expect(unfilledZones(v8(zone8(ID_A)), v8(zone8(ID_A))).map((z) => z.key)).toEqual([ID_A]);
   });
 
+  it('names a net with escaped quotes in full', () => {
+    const text = v8(zone8(ID_A).replace('(net_name "GND")', '(net_name "Ω-rail (\\"x\\")")'));
+    expect(listZones(text)[0]!.label).toBe('the Ω-rail ("x") zone on F.Cu (aaaaaaaa)');
+  });
+
   it('reads the board format version', () => {
     expect(boardVersion(v8(''))).toBe(20240108);
     expect(boardVersion(v10(''))).toBe(20260206);
@@ -219,6 +224,25 @@ describe('zone ids (AC-22.5)', () => {
     // a footprint without a zone is left as it is
     const plain = v8(fp('R1', '', false));
     expect(assignZoneIds(plain)).toBe(plain);
+  });
+
+  it('matches ids as KiCad keeps them, and gives an id KiCad would replace a uuid of its own', () => {
+    // KiCad lowers a uuid's case and expands a KiCad 5 tstamp when it loads a board,
+    // and gives any other id a random uuid, which no refilled copy could match
+    const upper = 'AAAAAAAA-0000-4000-8000-000000000001';
+    const text = v8(
+      `${zone8(upper)}\n${zone8(null, { layer: 'B.Cu' }).replace('(hatch', '(tstamp 5E1A2B3C) (hatch')}\n` +
+        zone8('gnd-top-pour', { layer: 'In1.Cu' }),
+    );
+    const zones = listZones(text);
+    expect(zones.map((z) => z.key)).toEqual([ID_A, '00000000-0000-0000-0000-00005e1a2b3c', null]);
+    expect(zones[2]!.label).toContain('(gnd-top-');
+    const fixed = assignZoneIds(text);
+    expect(fixed).toContain(`(uuid "${upper}")`);
+    expect(fixed).toContain('(tstamp 5E1A2B3C)');
+    expect(fixed).not.toContain('gnd-top-pour');
+    expect(listZones(fixed)[2]!.key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(assignZoneIds(fixed)).toBe(fixed);
   });
 
   it('uses tstamp in a KiCad 6/7 file', () => {
@@ -536,6 +560,53 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
     expect(inJ2.key).toMatch(/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/);
     const again = await refreshZoneFills(await project(r.text));
     expect(again.changed).toBe(false);
+  });
+
+  it('fills pours whose ids KiCad rewrites on load: upper case, a KiCad 5 tstamp, and an invented one', async () => {
+    const top = '(uuid "3c3c3c3c-0000-4000-8000-000000000001")';
+    const bottom = '(layer "B.Cu") (hatch';
+    expect(unfilled.split(top)).toHaveLength(2);
+    expect(unfilled.split(bottom)).toHaveLength(2);
+    for (const [topId, bottomId] of [
+      ['(uuid "3C3C3C3C-0000-4000-8000-000000000001")', '(uuid "gnd-bottom-pour")'],
+      ['(tstamp 5E1A2B3C)', '(uuid "4d4d4d4d-0000-4000-8000-000000000001")'],
+    ]) {
+      const odd = unfilled.replace(top, topId!).replace(bottom, `(layer "B.Cu") ${bottomId} (hatch`);
+      const r = await refreshZoneFills(await project(odd));
+      expect(unfilledZones(r.text)).toEqual([]);
+      expect(r.text).toContain(topId);
+      expect(r.idsAssigned).toBe(bottomId!.includes('gnd-bottom-pour'));
+      expect((await refreshZoneFills(await project(r.text))).changed).toBe(false);
+    }
+  });
+
+  it('refuses a refill kicad-cli could not save, rather than call the old fills current', async () => {
+    if (process.platform === 'win32') return;
+    const real = resolveKicadCli();
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-nosave-'));
+    dirs.push(dir);
+    const bin = path.join(dir, 'kicad-cli');
+    // the real kicad-cli, except that a refill's save fails as kicad-cli reports it:
+    // the DRC report is written, the board keeps its old fills, and the exit code is 4
+    await writeFile(
+      bin,
+      '#!/bin/sh\nsave=0\n' +
+        'for a in "$@"; do shift; if [ "$a" = "--save-board" ]; then save=1; else set -- "$@" "$a"; fi; done\n' +
+        `"${real}" "$@"\ns=$?\n` +
+        'if [ $save = 1 ]; then echo "Failed to save board." >&2; exit 4; fi\nexit $s\n',
+      'utf8',
+    );
+    await chmod(bin, 0o755);
+    const saved = process.env.COPPERHEAD_KICAD_CLI;
+    process.env.COPPERHEAD_KICAD_CLI = bin;
+    resetKicadCliCache();
+    try {
+      await expect(refreshZoneFills(await project(unfilled))).rejects.toThrow(/failed \(exit 4\):[\s\S]*Failed to save board/);
+    } finally {
+      if (saved === undefined) delete process.env.COPPERHEAD_KICAD_CLI;
+      else process.env.COPPERHEAD_KICAD_CLI = saved;
+      resetKicadCliCache();
+    }
   });
 
   it('refuses a board that stores teardrops as zones, whose refill would cut into them, and runs no refill', async () => {

@@ -441,6 +441,43 @@ describe('a read-only skill never writes fills', { timeout: 300_000 }, () => {
     expect(ctx.readOnly).toBeUndefined();
     expect(await dispatchTool(ctx, 'run_drc', {})).toContain('refilled 2 pours');
   });
+
+  it("a report's DRC of a board the run edited satisfies no gate: an unfilled pour waits for the run's own run_drc", async () => {
+    const repo = await zonesRepo(bare(await fixture('fresh')));
+    const ctx = await makeCtx(repo, { unlocked: true });
+    const anchor = '    (uuid "1a1a1a1a-0000-4000-8000-000000000001")\n  )\n';
+    await dispatchTool(ctx, 'edit_file', { path: BOARD, old_string: anchor, new_string: `${anchor}${await fcuPour()}\n` });
+    const drawn = await boardOf(repo);
+    const skill = registry.get('generate_report');
+    if (skill?.kind !== 'skill') throw new Error('generate_report is not a skill');
+    const provider = scriptedProvider([{ toolCalls: [{ id: '', name: 'run_drc', args: {} }] }, { text: 'done' }]);
+    const report = flatten(await runSkillSubRun({ ctx, skill, args: {}, provider }));
+    // the outline alone passes DRC, so had this DRC counted, finish would commit a pour with no copper
+    expect(ctx.lastDrc).toBeNull();
+    expect(ctx.ledger.openObligations.map((o) => o.kind)).toContain('drc');
+    expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'drew a pour' })).toContain(
+      'DRC has not passed since the last board edit',
+    );
+    expect(ctx.reportDrc?.ok).toBe(true);
+    expect(report).toContain('only that DRC counts toward finishing');
+    expect(await boardOf(repo)).toBe(drawn);
+    expect(await dispatchTool(ctx, 'run_drc', {})).toContain('refilled 1 pour');
+    expect(ctx.lastDrc?.ok).toBe(true);
+    expect(unfilledZones(await boardOf(repo))).toEqual([]);
+  });
+
+  it("a report's DRC holds the stored fills' unrouted count to the starting board's stored fills, not to filled pours", async () => {
+    const repo = await zonesRepo(await fixture('unfilled'));
+    const ctx = await makeCtx(repo, { unlocked: true });
+    await dispatchTool(ctx, 'move_footprint', { ref: 'J1', x: 110, y: 112 });
+    const skill = registry.get('generate_report');
+    if (skill?.kind !== 'skill') throw new Error('generate_report is not a skill');
+    const provider = scriptedProvider([{ toolCalls: [{ id: '', name: 'run_drc', args: {} }] }, { text: 'done' }]);
+    const report = flatten(await runSkillSubRun({ ctx, skill, args: {}, provider }));
+    // the empty pours join nothing on either board; a filled starting board would blame the move
+    expect(report).toContain('DRC');
+    expect(report).not.toContain('unrouted_increase');
+  });
 });
 
 describe('which board counts as edited', () => {

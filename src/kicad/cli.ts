@@ -283,6 +283,8 @@ async function runCheck(
   kind: 'erc' | 'drc',
   filePath: string,
   extraArgs: string[] = [],
+  /** When set, any other exit code throws, even with a report written. */
+  exitCodes?: readonly number[],
 ): Promise<CheckReport> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-'));
   const out = path.join(dir, `${kind}.json`);
@@ -296,6 +298,10 @@ async function runCheck(
       [...sub, '--format', 'json', '--exit-code-violations', '--output', out, ...extraArgs, filePath],
       { reject: false },
     );
+    if (exitCodes && !exitCodes.includes(res.exitCode ?? -1)) {
+      const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
+      throw new Error(`kicad-cli ${kind} ${extraArgs.join(' ')} failed (exit ${res.exitCode}): ${detail || '(no output)'}`);
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(await readFile(out, 'utf8'));
@@ -383,7 +389,10 @@ export function zoneRefillSupported(): Promise<boolean> {
  * own text. Never point it at a design file.
  */
 export function refillAndSave(scratchPath: string): Promise<CheckReport> {
-  return runCheck('drc', scratchPath, ['--refill-zones', '--save-board']);
+  // 0 is a clean DRC and 5 one with violations; a board kicad-cli refilled but
+  // could not save exits 4 with the report written and the old fills on disk,
+  // which would otherwise read as fills already current
+  return runCheck('drc', scratchPath, ['--refill-zones', '--save-board'], [0, 5]);
 }
 
 let cachedResave: Promise<boolean> | undefined;

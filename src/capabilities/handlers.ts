@@ -782,14 +782,26 @@ export const HANDLERS: HandlerDef[] = [
         return 'no board configured; DRC does not apply yet — skip it until a board exists and is set in .copperhead/config.json';
       const boardPath = path.join(ctx.repoRoot, ctx.config.board);
       // a read-only skill (generate_report) never writes, even on a board the run edited
-      const writable = ctx.editsUnlocked && !ctx.readOnly && boardTouched(ctx, boardPath);
+      const edited = ctx.editsUnlocked && boardTouched(ctx, boardPath);
+      const writable = edited && !ctx.readOnly;
+      // the same board in a read-only skill: its stored fills are checked as they are,
+      // against the starting board's stored fills, and that DRC satisfies no gate,
+      // since the run's own run_drc refills before it counts
+      const deferred = edited && ctx.readOnly === true;
       const refill = writable ? await refillEditedBoard(ctx, boardPath) : null;
-      const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), { storedFills: refill?.failed ?? false });
-      countRepairCycle(ctx, 'drc', report);
-      ctx.lastDrc = report;
-      if (report.ok) ctx.ledger.clear('drc');
+      const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), { storedFills: refill?.failed ?? deferred });
+      if (deferred) {
+        ctx.reportDrc = report;
+      } else {
+        countRepairCycle(ctx, 'drc', report);
+        ctx.lastDrc = report;
+        if (report.ok) ctx.ledger.clear('drc');
+      }
       const stale = writable ? null : await staleFillNote(ctx, boardPath, report);
-      const text = [refill?.note, formatViolations(report), stale].filter((s): s is string => Boolean(s)).join('\n');
+      const owed = deferred
+        ? "This DRC checked the pour fills stored in the board. The run's own run_drc refills them first, and only that DRC counts toward finishing."
+        : null;
+      const text = [refill?.note, formatViolations(report), stale, owed].filter((s): s is string => Boolean(s)).join('\n');
       return { ok: report.ok, text };
     },
   },

@@ -69,6 +69,8 @@ export async function runSkillSubRun(opts: {
   // in it never writes refilled pours, even on a board the parent run edited
   const catalogHint = new Map(registry.all().map((e) => [e.name, e.viewHint]));
   if (![...only].some((n) => catalogHint.get(n) === 'mutation')) ctx.readOnly = true;
+  // a report DRC from an earlier sub-run may predate edits since: each sub-run runs its own
+  ctx.reportDrc = null;
   const results: { name: string; result: ToolResult }[] = [];
   const messages: Msg[] = [
     { role: 'system', content: skill.prompt(ctx, args) },
