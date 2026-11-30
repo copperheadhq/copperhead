@@ -38,4 +38,4 @@
 
 - [x] 5.1 Create OpenSpec change `add-run-protocol-handshake` with proposal, design, tasks, and delta specs
 - [x] 5.2 Validate OpenSpec change using `openspec validate add-run-protocol-handshake`
-- [x] 5.3 Document AC-17 acceptance criteria in `openspec/specs/SPEC.md`
+- [x] 5.3 Document AC-22 acceptance criteria in `openspec/specs/SPEC.md`
