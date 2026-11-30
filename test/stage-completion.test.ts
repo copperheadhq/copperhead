@@ -488,6 +488,19 @@ describe('firmware isComplete: no programmable part', () => {
     expect(firmwarePrompt()).toContain('# No firmware');
   });
 
+  it('recognizes the TPS2592 hardware eFuse and keeps other power-management symbols gated', async () => {
+    await withTmpDir(async (root) => {
+      await project(root, [...PASSIVE, 'Power_Management:TPS2592xx']);
+      await readme(root, NO_FW);
+      const isComplete = stageNamed('firmware');
+      expect(await isComplete(root, DOCS)).toBe(true);
+      const schematic = path.join(root, 'board.kicad_sch');
+      await writeFile(schematic, (await readFile(schematic, 'utf8')).replace('TPS2592xx', 'Unclassified'), 'utf8');
+      expect(await isComplete(root, DOCS)).toBe(false);
+    });
+    expect(firmwarePrompt()).toContain('Power_Management:TPS2592xx');
+  });
+
   it('returns false for a real-time clock, which Timer does not cover', async () => {
     await withTmpDir(async (root) => {
       await project(root, [...PASSIVE, 'Timer_RTC:DS3231M']);

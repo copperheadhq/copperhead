@@ -9,6 +9,10 @@ The agent SHALL NOT have `edit_file` or `write_file` in its tool list until an O
 - **WHEN** a `do` run is in its plan step, before validation passes
 - **THEN** the tool list sent to the provider contains no `edit_file` or `write_file`
 
+#### Scenario: Write proposal deltas before validation
+- **WHEN** `propose_change` is called with capability deltas in an OpenSpec workspace
+- **THEN** the deltas are written inside the proposed change for OpenSpec to validate, while general edit tools remain locked
+
 #### Scenario: Unlock after validation
 - **WHEN** `openspec validate --change <id>` exits 0
 - **THEN** subsequent turns include the edit tools, and the transcript records the unlock event
