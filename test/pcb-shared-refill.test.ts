@@ -5,6 +5,7 @@ import { execa } from 'execa';
 import { afterAll, describe, expect, it } from 'vitest';
 import { listZones, refreshZoneFills, ZoneRefillUnavailableError } from '../src/kicad/zones.js';
 import { kicadMajorVersion, zoneRefillSupported } from '../src/kicad/cli.js';
+import { copyScratchFootprintTable, FP_LIB_TABLE } from '../src/kicad/libtable.js';
 import { materialize, readCandidateRules } from '../src/pcb/engines/candidates.js';
 import type { PlacementResult } from '../src/pcb/engines/contracts.js';
 import type { Invocation } from '../src/pcb/engines/runner.js';
@@ -14,6 +15,7 @@ import { loadProfile } from '../src/pcb/verify/profiles/index.js';
 
 const fixtures = path.join(import.meta.dirname, 'fixtures', 'zones');
 const canRefill = await zoneRefillSupported();
+const hasKicad = (await kicadMajorVersion()) !== null;
 const dirs: string[] = [];
 afterAll(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
@@ -36,6 +38,35 @@ async function project(subdir = '.') {
 }
 
 describe('PCB verification and candidate refill (AC-23.6)', { timeout: 180_000 }, () => {
+  it('keeps disabled and URI-based library table rows byte-identical', async () => {
+    const { boardDir, inv } = await project('hardware');
+    const table = [
+      '(fp_lib_table (version 7)',
+      '  (lib (name "disabled") (type "KiCad") (uri "${KIPRJMOD}/../disabled.pretty") (disabled))',
+      '  (lib (name "remote") (type "Table") (uri "file:///shared/fp-lib-table")))',
+    ].join('\n');
+    await writeFile(path.join(boardDir, FP_LIB_TABLE), table);
+    await copyScratchFootprintTable(boardDir, inv.workDir);
+    expect(await readFile(path.join(inv.workDir, FP_LIB_TABLE), 'utf8')).toBe(table);
+  });
+
+  it('retains the original absolute location of a missing nested table', async () => {
+    const { repo, boardDir, inv } = await project('hardware');
+    const table = '(fp_lib_table (lib (name "missing") (type "Table") (uri "../missing-table")))';
+    const missing = path.join(repo, 'missing-table').split(path.sep).join('/');
+    await writeFile(path.join(boardDir, FP_LIB_TABLE), table);
+    await copyScratchFootprintTable(boardDir, inv.workDir);
+    expect(await readFile(path.join(inv.workDir, FP_LIB_TABLE), 'utf8')).toBe(table.replace('../missing-table', missing));
+  });
+
+  it('leaves a malformed library table for KiCad to diagnose', async () => {
+    const { boardDir, inv } = await project();
+    const table = '(fp_lib_table (lib (name "unfinished") (uri "${KIPRJMOD}/source.pretty")';
+    await writeFile(path.join(boardDir, FP_LIB_TABLE), table);
+    await copyScratchFootprintTable(boardDir, inv.workDir);
+    expect(await readFile(path.join(inv.workDir, FP_LIB_TABLE), 'utf8')).toBe(table);
+  });
+
   it.skipIf(!canRefill)('materializes the shared filler result under the custom rules', async () => {
     const { repo, sourceText, projectText, boardPath, inv } = await project();
     const rulesText = '(version 1)\n(rule "Fixture clearance" (constraint clearance (min 1.5mm)))\n';
@@ -130,5 +161,17 @@ describe('PCB verification and candidate refill (AC-23.6)', { timeout: 180_000 }
     expect(check.report?.source).toBe('drc');
     expect(check.text).toBe(captured);
     expect(await readFile(boardPath, 'utf8')).toBe(edited);
+  });
+
+  it.skipIf(!hasKicad)('runs DRC on a candidate that has no pours to refill', async () => {
+    const { sourceText, boardPath, projectText, inv } = await project();
+    let withoutPours = sourceText;
+    for (const { span } of listZones(sourceText).reverse()) {
+      withoutPours = withoutPours.slice(0, span.start) + withoutPours.slice(span.end);
+    }
+    const { design } = importBoard({ boardText: withoutPours, boardPath, projectText });
+    const candidate = await materialize(inv, {}, { sourceText: withoutPours, design, projectText, profile: loadProfile('jlcpcb-2layer') });
+    expect(candidate.fills).toHaveLength(0);
+    expect(candidate.drc?.source).toBe('drc');
   });
 });
