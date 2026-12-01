@@ -296,6 +296,34 @@ describe('CachingProvider', () => {
     }
   });
 
+  it.each([
+    { name: 'claude-code', inputTokens: 0, evict: true },
+    { name: 'claude-code', inputTokens: 10, evict: false },
+    { name: 'cursor', inputTokens: 0, evict: false },
+  ])('only evicts a synthetic Claude Code API error ($name, $inputTokens input tokens)', async ({ name, inputTokens, evict }) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-cache-'));
+    try {
+      const key = createHash('sha256')
+        .update(JSON.stringify({ model: name, toolProtocol: 2, messages: msgs, tools: [] }))
+        .digest('hex');
+      const file = path.join(dir, `${key}.json`);
+      const text = 'API Error: 400 Claude Code does not support this model';
+      await writeFile(file, JSON.stringify({ ...turn(text), usage: { inputTokens, outputTokens: 0 } }));
+      const provider = new CachingProvider({ name, chat: async () => { throw new Error('fresh request failed'); } }, dir);
+      if (evict) {
+        await expect(provider.chat(msgs, tools)).rejects.toThrow('fresh request failed');
+        expect(existsSync(file)).toBe(false);
+        expect(provider.cacheHits).toBe(0);
+      } else {
+        await expect(provider.chat(msgs, tools)).resolves.toMatchObject({ text });
+        expect(existsSync(file)).toBe(true);
+        expect(provider.cacheHits).toBe(1);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('hits a pre-upgrade cache entry for a non-compat model (key shape unchanged)', async () => {
     // Before baseURL existed in the key, a non-compat entry hashed exactly
     // {model, messages, tools}. Writing a file under that same hash and

@@ -463,6 +463,7 @@ interface Provider {
 - Nested skill provider turns use the same bounded timeout (inactivity deadline and hard cap) and 429 backoff policy. A provider error inside a skill becomes a failed tool envelope, so it cannot escape the parent loop and bypass its failure/rollback path.
 - The Anthropic provider marks `cache_control` breakpoints (system prompt, last tool, last message block) so the resent conversation prefix is cached; reported input tokens include cache reads/writes
 - The `claude-code` provider reports input tokens the same way: uncached input plus cache reads and cache writes (AC-18.4, AC-18.5). The create cost table's `Replayed` column and its `N% turns replayed` line count turns answered from copperhead's own response cache, never provider cache hits (AC-18.13)
+- A `claude-code` result marked `is_error` is a provider failure even if the SDK stream exits cleanly. The provider rejects the turn before it can enter the response cache. The cache discards legacy Claude Code replies with the synthetic `API Error:` prefix, no tool calls, and zero input and output tokens when it encounters them.
 
 ---
 

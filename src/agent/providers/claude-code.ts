@@ -76,6 +76,11 @@ export interface QueryMessage {
   type: string;
   subtype?: string;
   session_id?: string;
+  error?: string;
+  is_error?: boolean;
+  api_error_status?: number | null;
+  result?: string;
+  errors?: string[];
   message?: { content?: Array<{ type: string; text?: string }> };
   usage?: {
     input_tokens?: number;
@@ -170,6 +175,7 @@ export class ClaudeCodeProvider implements Provider {
     let outputTokens = 0;
     let cachedInputTokens: number | undefined;
     let cacheWriteTokens: number | undefined;
+    let assistantFailure: { detail: string; status?: number } | undefined;
     // Visible text streamed so far, for the heartbeat's count (see stream_event).
     let streamedChars = 0;
     // One aborter per turn: close() aborts it to kill a hung subprocess.
@@ -221,8 +227,18 @@ export class ClaudeCodeProvider implements Provider {
           if (delta?.type === 'text_delta' && delta.text) streamedChars += delta.text.length;
           opts.onStream?.(streamedChars);
         } else if (msg.type === 'assistant') {
-          for (const block of msg.message?.content ?? []) {
-            if (block.type === 'text' && block.text) {
+          const blocks = msg.message?.content ?? [];
+          // An output cap can accompany real partial text. The final result
+          // still decides whether that partial reply can be used.
+          const error = msg.error === 'max_output_tokens' ? undefined : msg.error;
+          if (error) {
+            assistantFailure = {
+              detail: blocks.filter((block) => block.type === 'text').map((block) => block.text).join('').trim() || error,
+              status: assistantErrorStatus(error),
+            };
+          }
+          for (const block of blocks) {
+            if (block.type === 'text' && block.text && !error) {
               text = (text ?? '') + block.text;
               // Report progress so the loop's heartbeat shows this turn is alive
               // and streaming, not hung, during a multi-minute large-output turn.
@@ -240,6 +256,15 @@ export class ClaudeCodeProvider implements Provider {
             }
           }
         } else if (msg.type === 'result') {
+          // Claude Code can exit 0 after an API failure, even when the SDK
+          // labels the final message's subtype 'success'.
+          if (msg.is_error === true) {
+            const detail = msg.subtype === 'success' ? msg.result : msg.errors?.join('\n');
+            throw replyError(
+              detail?.trim() || assistantFailure?.detail || msg.subtype || 'the SDK reported a failed turn',
+              msg.api_error_status ?? assistantFailure?.status,
+            );
+          }
           // Cache reads and writes are context the model processed, so they count as
           // input, as the Anthropic provider counts them (AC-15.15, AC-18.4). Without
           // them a cached run reports "2 in" for a 40k-token turn.
@@ -257,13 +282,15 @@ export class ClaudeCodeProvider implements Provider {
         // latest so the next turn can resume it (1.1). No-op unless resume is on.
         if (this.sessionResume && generation === this.generation && typeof msg.session_id === 'string') this.sessionId = msg.session_id;
       }
+      if (assistantFailure) throw replyError(assistantFailure.detail, assistantFailure.status);
     } catch (err) {
-      // Auth failures get an actionable message (non-retryable); everything else
-      // — crucially a 429 — is re-thrown untouched so its status survives for
-      // withRetry/isRateLimit (D4). We never fall back to a keyed provider: the
-      // distinct `name` makes otherProvider() return null for us.
-      if (isAuthError(err)) throw new Error(authHint((err as Error).message));
-      throw err;
+      // A later SDK exit can throw without an HTTP status. Retain the auth or
+      // retry signal from the structured assistant error when that happens.
+      const failure = assistantFailure?.status !== undefined && errorStatus(err) === undefined
+        ? replyError(assistantFailure.detail, assistantFailure.status, err)
+        : err;
+      if (isAuthError(failure)) throw new Error(authHint((failure as Error).message));
+      throw failure;
     } finally {
       this.inFlight.delete(aborter);
     }
@@ -369,9 +396,24 @@ export class ClaudeCodeProvider implements Provider {
   }
 }
 
-function isAuthError(err: unknown): boolean {
-  const status = (err as { status?: number; statusCode?: number })?.status
+function assistantErrorStatus(kind: string): number | undefined {
+  if (kind === 'rate_limit') return 429;
+  if (kind === 'authentication_failed') return 401;
+  if (kind === 'oauth_org_not_allowed') return 403;
+  return undefined;
+}
+
+function replyError(detail: string, status?: number, cause?: unknown): Error {
+  return Object.assign(new Error(`claude-code: ${detail}`, { cause }), { status });
+}
+
+function errorStatus(err: unknown): number | undefined {
+  return (err as { status?: number; statusCode?: number })?.status
     ?? (err as { statusCode?: number })?.statusCode;
+}
+
+function isAuthError(err: unknown): boolean {
+  const status = errorStatus(err);
   // A present status is authoritative: only 401/403 are auth failures, so a 429
   // (or anything else) is NOT treated as auth and is re-thrown untouched — its
   // status must survive for withRetry/isRateLimit even if the message mentions

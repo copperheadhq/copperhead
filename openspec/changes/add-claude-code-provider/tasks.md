@@ -44,3 +44,8 @@
 - [x] 7.5 Validate parsed tool-call names against the turn's `availableTools` catalog: an unknown/locked name is left as prose, not dispatched
 - [x] 7.6 Docs nit: describe the reused login (not a "locally-installed Claude Code" binary) in README, the config reference, and `.env.example`
 - [x] 7.7 New offline tests: `close()` removes the cwd, deny-all `canUseTool` present, empty `tools` + wildcard `disallowedTools`, unknown tool name left as prose; update routing tests for the async `makeProvider`
+
+## 8. SDK error results (#533)
+
+- [x] 8.1 Reject SDK failure results, preserve retry and auth handling, and keep partial text on successful output-capped turns.
+- [x] 8.2 Discard legacy synthetic Claude Code errors on cache lookup and cover the clean-exit failure and recovery with offline tests.
