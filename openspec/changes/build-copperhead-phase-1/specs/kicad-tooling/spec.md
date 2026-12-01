@@ -15,7 +15,7 @@ The system SHALL wrap `kicad-cli` as a subprocess for ERC (`sch erc`), DRC (`pcb
 
 ### Requirement: KiCad subprocess deadlines
 
-Each KiCad CLI invocation SHALL have a finite deadline. The timeout SHALL terminate the process tree and report the command and time limit. The default limits SHALL be 30 seconds for version and help, 300 seconds for refill DRC, and 180 seconds for other work, with a millisecond override through `COPPERHEAD_KICAD_TIMEOUT_MS`.
+Each KiCad CLI invocation SHALL have a finite deadline. The timeout SHALL terminate the process tree and report the command and time limit. The default limits SHALL be 30 seconds for version and help, 300 seconds for refill DRC, 600 seconds for STEP exports, and 180 seconds for other work, with a millisecond override through `COPPERHEAD_KICAD_TIMEOUT_MS`.
 
 #### Scenario: A KiCad check stalls
 

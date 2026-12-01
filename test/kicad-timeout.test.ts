@@ -9,7 +9,7 @@ import type { RunContext } from '../src/agent/context.js';
 import { Transcript } from '../src/agent/transcript.js';
 import { loadConfig } from '../src/config.js';
 import {
-  KicadCliTimeoutError, resetKicadCliCache, runDrc, zoneRefillSupported,
+  boardResaveSupported, KicadCliTimeoutError, kicadTimeoutMs, resetKicadCliCache, runDrc, zoneRefillSupported,
 } from '../src/kicad/cli.js';
 import { execa } from 'execa';
 
@@ -27,7 +27,7 @@ describe('KiCad CLI deadline', () => {
       "const { spawn } = require('node:child_process');",
       "const { copyFileSync, writeFileSync } = require('node:fs');",
       "if (process.argv[2] === 'version') { console.log('10.0.8'); process.exit(0); }",
-      "if (process.env.COPPERHEAD_TEST_KICAD_RECOVERED) { console.log('--refill-zones --save-board'); process.exit(0); }",
+      "if (process.env.COPPERHEAD_TEST_KICAD_RECOVERED) { console.log('--refill-zones --save-board --force'); process.exit(0); }",
       "const args = process.argv.slice(2);",
       "const refilledBoard = process.env.COPPERHEAD_TEST_KICAD_REFILLED;",
       "if (refilledBoard && args.includes('--help')) {",
@@ -114,6 +114,26 @@ describe('KiCad CLI deadline', () => {
     await expect(zoneRefillSupported()).resolves.toBe(true);
   });
 
+  it('lets the board resave capability probe recover after a timeout', async () => {
+    await expect(boardResaveSupported()).rejects.toMatchObject({ command: 'kicad-cli pcb upgrade --help' });
+    vi.stubEnv('COPPERHEAD_TEST_KICAD_RECOVERED', '1');
+    await expect(boardResaveSupported()).resolves.toBe(true);
+  });
+
+  it.each(['180s', '0'])('rejects an invalid timeout override (%s)', (override) => {
+    vi.stubEnv('COPPERHEAD_KICAD_TIMEOUT_MS', override);
+    expect(() => kicadTimeoutMs(['version'])).toThrow(/must be an integer/);
+  });
+
+  it('uses the default deadline for each command class', () => {
+    vi.stubEnv('COPPERHEAD_KICAD_TIMEOUT_MS', undefined);
+    expect(kicadTimeoutMs(['version'])).toBe(30_000);
+    expect(kicadTimeoutMs(['pcb', 'export', 'step', '--help'])).toBe(30_000);
+    expect(kicadTimeoutMs(['pcb', 'drc'])).toBe(180_000);
+    expect(kicadTimeoutMs(['pcb', 'drc', '--refill-zones'])).toBe(300_000);
+    expect(kicadTimeoutMs(['pcb', 'export', 'step'])).toBe(600_000);
+  });
+
   async function editedContext(): Promise<RunContext> {
     const ledger = new ObligationsLedger();
     ledger.onKicadEdit('board.kicad_sch');
@@ -138,6 +158,19 @@ describe('KiCad CLI deadline', () => {
     expect(ctx.lastErc?.violations[0]?.description).toMatch(/sch erc timed out after 800 ms/);
     expect(ctx.lastDrc?.violations[0]?.description).toMatch(/pcb drc timed out after 800 ms/);
     expect((await dispatchToolResult(ctx, 'finish', { outcome: 'done', summary: 'timeout' })).ok).toBe(false);
+  });
+
+  it('restores the original schematic when the edit load probe times out', async () => {
+    const ctx = await editedContext();
+    const schematic = 'board.kicad_sch';
+    const target = path.join(repo, schematic);
+    const original = await readFile(target, 'utf8');
+    const result = await dispatchToolResult(ctx, 'edit_file', {
+      path: schematic, old_string: original, new_string: '(kicad_sch (version 20250114))',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error?.message).toMatch(/sch export netlist timed out after 800 ms/);
+    expect(await readFile(target, 'utf8')).toBe(original);
   });
 
   it('keeps DRC gated when the refill resave times out and stored-fill DRC passes', async () => {

@@ -226,7 +226,7 @@ export class KicadCliTimeoutError extends Error {
   }
 }
 
-function kicadTimeoutMs(args: readonly string[]): number {
+export function kicadTimeoutMs(args: readonly string[]): number {
   const configured = process.env.COPPERHEAD_KICAD_TIMEOUT_MS?.trim();
   if (configured) {
     const timeoutMs = Number(configured);
@@ -236,6 +236,7 @@ function kicadTimeoutMs(args: readonly string[]): number {
     return timeoutMs;
   }
   if (args.includes('--help') || args[0] === 'version') return 30_000;
+  if (args[0] === 'pcb' && args[1] === 'export' && args[2] === 'step') return 600_000;
   return args.includes('--refill-zones') ? 300_000 : 180_000;
 }
 
