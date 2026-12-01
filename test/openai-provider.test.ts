@@ -141,6 +141,33 @@ describe('OpenAIProvider — wire contract', () => {
     }
   });
 
+  it('handles a reply cut off at max_completion_tokens instead of stalling (AC-3.24 rule)', async () => {
+    const usage = { prompt_tokens: 100, completion_tokens: 8192, total_tokens: 8292 };
+    const call = (id: string, name: string, args: string) => ({ id, type: 'function', function: { name, arguments: args } });
+    const cut = (tool_calls: unknown[] | undefined, content: string | null) => ({
+      id: 'x', object: 'chat.completion', created: 0, model: 'm', usage,
+      choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content, ...(tool_calls ? { tool_calls } : {}) } }],
+    });
+    // Thinking or prose used the whole cap: no call, so the model is told why.
+    await withStubApi(cut(undefined, null), async (p) => {
+      const t = await p.chat([{ role: 'user', content: 'go' }], tools);
+      expect(t.toolCalls).toEqual([]);
+      expect(t.nudge).toMatch(/cut off at the output token limit/);
+    });
+    // A finished call runs; the one the cap interrupted does not, and is named.
+    await withStubApi(cut([call('a', 'read_file', '{"path":"a"}'), call('b', 'write_file', '{"path":"docs/SP')], null), async (p) => {
+      const t = await p.chat([{ role: 'user', content: 'go' }], tools);
+      expect(t.toolCalls.map((c) => c.id)).toEqual(['a']);
+      expect(t.undispatched).toEqual({ unavailable: [], malformed: [], truncated: ['write_file'] });
+    });
+    // A reply that finished normally is read as before.
+    await withStubApi(completion({ role: 'assistant', content: 'ok' }), async (p) => {
+      const t = await p.chat([{ role: 'user', content: 'hi' }], tools);
+      expect(t).not.toHaveProperty('nudge');
+      expect(t).not.toHaveProperty('undispatched');
+    });
+  });
+
   it('refuses to construct without a key rather than failing mid-run', () => {
     expect(() => new OpenAIProvider('gpt-5', undefined)).toThrow('OPENAI_API_KEY is not set');
   });

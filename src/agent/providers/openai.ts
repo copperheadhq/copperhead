@@ -99,7 +99,15 @@ export class OpenAIProvider implements Provider {
     // Capture any non-standard properties returned by the API (e.g. Gemini thought
     // signatures) so they can be echoed back on subsequent turns. Dropping them
     // causes reasoning-model backends to reject the follow-up request with 400.
-    const toolCalls = ((choice?.message?.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    const parsed = ((choice?.message?.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    // A reply stopped at max_completion_tokens was cut off (AC-3.24's rule): a
+    // call it was still writing, its last, has arguments that do not parse and
+    // never runs. A finish beside it is held back (#296), and a turn left with
+    // no call says it was cut off rather than stalling the run.
+    const cutOff = choice?.finish_reason === 'length';
+    const lastCall = parsed[parsed.length - 1];
+    const truncated = cutOff && lastCall !== undefined && '_raw' in lastCall.args ? lastCall : undefined;
+    const toolCalls = truncated ? parsed.slice(0, -1) : parsed;
     // Cached prompt tokens are a subset of prompt_tokens, billed at a fraction of
     // the input price (OpenAI, Azure OpenAI); Azure also reports the tokens a
     // request wrote to the cache, which it bills above the input price. Each is
@@ -113,6 +121,9 @@ export class OpenAIProvider implements Provider {
     return {
       text: choice?.message?.content ?? null,
       toolCalls,
+      ...(cutOff && !toolCalls.length ? { nudge: CUT_OFF_NUDGE } : {}),
+      ...(cutOff && toolCalls.length && truncated ? { undispatched: { unavailable: [], malformed: [], truncated: [truncated.name] } } : {}),
+      ...(cutOff && toolCalls.length && !truncated ? { notice: CUT_OFF_NOTICE } : {}),
       usage: {
         inputTokens: res.usage?.prompt_tokens ?? 0,
         outputTokens: outputTokensOf(res.usage),
