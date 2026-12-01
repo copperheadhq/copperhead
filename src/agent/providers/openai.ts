@@ -92,11 +92,14 @@ export class OpenAIProvider implements Provider {
           }
         : {}),
     }, opts.signal ? { signal: opts.signal } : undefined);
-    const choice = res.choices[0];
+    // Vertex AI can answer with a choice that carries no message (a stop it
+    // filtered, say), or with no choices at all: that is an empty turn, which
+    // the loop nudges, not a crash that ends the run as a provider error.
+    const choice = res.choices?.[0];
     // Capture any non-standard properties returned by the API (e.g. Gemini thought
     // signatures) so they can be echoed back on subsequent turns. Dropping them
     // causes reasoning-model backends to reject the follow-up request with 400.
-    const toolCalls = ((choice?.message.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    const toolCalls = ((choice?.message?.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
     // Cached prompt tokens are a subset of prompt_tokens, billed at a fraction of
     // the input price (OpenAI, Azure OpenAI); Azure also reports the tokens a
     // request wrote to the cache, which it bills above the input price. Each is
@@ -108,7 +111,7 @@ export class OpenAIProvider implements Provider {
     const cached = details?.cached_tokens;
     const written = details?.cache_write_tokens;
     return {
-      text: choice?.message.content ?? null,
+      text: choice?.message?.content ?? null,
       toolCalls,
       usage: {
         inputTokens: res.usage?.prompt_tokens ?? 0,

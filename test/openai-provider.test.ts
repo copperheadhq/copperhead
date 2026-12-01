@@ -127,6 +127,20 @@ describe('OpenAIProvider — wire contract', () => {
     });
   });
 
+  it('reads a choice with no message, or no choices, as an empty turn rather than crashing', async () => {
+    // gemini-3.8-flash on Vertex AI once answered a turn with a choice that had
+    // no message; reading message.tool_calls threw and ended the run.
+    for (const choices of [[{ index: 0, finish_reason: 'stop' }], []]) {
+      const reply = { id: 'x', object: 'chat.completion', created: 0, model: 'm', choices, usage: { prompt_tokens: 9, completion_tokens: 0, total_tokens: 9 } };
+      await withStubApi(reply, async (p) => {
+        const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
+        expect(turn.text).toBeNull();
+        expect(turn.toolCalls).toEqual([]);
+        expect(turn.usage).toEqual({ inputTokens: 9, outputTokens: 0 });
+      });
+    }
+  });
+
   it('refuses to construct without a key rather than failing mid-run', () => {
     expect(() => new OpenAIProvider('gpt-5', undefined)).toThrow('OPENAI_API_KEY is not set');
   });
