@@ -1,16 +1,17 @@
 import { existsSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
 import { kicadMajorVersion } from './cli.js';
+import { childSpans, type Span } from './spans.js';
 
 /**
  * KiCad library tables (`fp-lib-table`, `sym-lib-table`), read the way KiCad
  * reads them: the project table next to the `.kicad_pro` first, then the
  * user's global table, with `${VAR}` URIs expanded and nested `Table` rows
  * followed (KiCad 10's global table is a single row pointing at the stock
- * template table). Read-only: nothing here writes a table.
+ * template table). Only the scratch copy helper writes library tables.
  */
 
 export type LibKind = 'fp' | 'sym';
@@ -24,7 +25,8 @@ export interface LibTableRow {
   source: string;
 }
 
-const TABLE_FILE: Record<LibKind, string> = { fp: 'fp-lib-table', sym: 'sym-lib-table' };
+export const FP_LIB_TABLE = 'fp-lib-table';
+const TABLE_FILE: Record<LibKind, string> = { fp: FP_LIB_TABLE, sym: 'sym-lib-table' };
 const MAX_TABLE_DEPTH = 4;
 
 const atom = (node: SexpNode[] | undefined, idx: number): string | undefined => {
@@ -48,6 +50,74 @@ export function expandUri(uri: string, vars: Record<string, string | undefined>)
     return v;
   });
   return missing ? null : out;
+}
+
+/** Keep the original footprint library paths when KiCad opens a relocated board. */
+export async function copyScratchFootprintTable(projectDir: string, scratchDir: string): Promise<void> {
+  const projectPath = path.resolve(projectDir);
+  const projectUri = projectPath.split(path.sep).join('/');
+  const copies = new Map<string, string>();
+  const env = { ...process.env, KIPRJMOD: projectPath };
+  let configuredPaths: Promise<Record<string, string>> | undefined;
+  let nestedDir: string | undefined;
+
+  async function copy(source: string, destination?: string): Promise<string | undefined> {
+    let contents: string;
+    try {
+      source = await realpath(source);
+      if (copies.has(source)) return copies.get(source);
+      contents = await readFile(source, 'utf8');
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined;
+      throw error;
+    }
+    if (!destination) {
+      nestedDir ??= await mkdtemp(path.join(scratchDir, 'footprint-tables-'));
+      destination = path.join(nestedDir, `table-${copies.size}`);
+    }
+    copies.set(source, destination); // register before following nested tables, which can reference each other
+
+    const root = /^\s*\(\s*fp_lib_table(?=[\s()])/.exec(contents);
+    let rows: Span[] = [];
+    if (root) {
+      try {
+        rows = childSpans(contents, contents.indexOf('(')).filter((span) => span.tag === 'lib');
+      } catch {
+        // Let KiCad report a malformed table from the original text.
+      }
+    }
+    const value = (field: Span) => {
+      const node = parseSexp(contents.slice(field.start, field.end))[0];
+      return atom(Array.isArray(node) ? node : undefined, 1);
+    };
+    for (const row of rows.reverse()) {
+      const fields = childSpans(contents, row.start);
+      const uri = fields.find((span) => span.tag === 'uri');
+      if (!uri || fields.some((span) => span.tag === 'disabled')) continue;
+      const original = value(uri);
+      if (!original) continue;
+      let relocated = original.replace(/\$\{KIPRJMOD\}|\$\(KIPRJMOD\)/g, () => projectUri);
+      const type = fields.find((span) => span.tag === 'type');
+      if (type && value(type) === 'Table') {
+        let expanded = expandUri(original, env);
+        if (expanded === null) {
+          configuredPaths ??= kicadMajorVersion().then((major) => kicadPathVars(process.env, process.platform, major));
+          expanded = expandUri(original, { ...(await configuredPaths), ...env });
+        }
+        if (expanded && !/^[a-z][\w+.-]*:\/\//i.test(expanded)) {
+          const nested = path.resolve(path.dirname(source), expanded);
+          relocated = (await copy(nested) ?? nested).split(path.sep).join('/');
+        }
+      }
+      if (relocated !== original) {
+        contents = contents.slice(0, uri.start) + `(uri ${JSON.stringify(relocated)})` + contents.slice(uri.end);
+      }
+    }
+    await writeFile(destination, contents, 'utf8');
+    return destination;
+  }
+
+  await copy(path.join(projectPath, FP_LIB_TABLE), path.join(scratchDir, FP_LIB_TABLE));
 }
 
 /**

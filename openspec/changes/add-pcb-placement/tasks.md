@@ -40,6 +40,9 @@ Implements copperhead RFC 15 on the records of RFC 11 version 1.4.
       the RFC 11 schemas.
 - [x] 4.2 `pcb diff` reads paths and revisions in the `--repo` it is
       given, not the shell's directory.
+- [x] 4.3 KiCad-enabled verification and candidate scoring use the shared
+      zone filler. Check custom rules on a candidate, refusal of legacy
+      teardrops, and byte-identical input after verification (AC-23.6).
 
 ## 5. Review
 

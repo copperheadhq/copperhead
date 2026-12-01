@@ -1,21 +1,8 @@
-/**
- * Zone refill and fill extraction (RFC 11 §6.6, implementation spec §4.5).
- * Refill goes through `kicad-cli pcb drc --refill-zones --save-board`, so one
- * process both regenerates the fills on disk and produces the DRC report the
- * KiCad DRC checker consumes.
- */
 import { readFile } from 'node:fs/promises';
-import { runDrc } from '../../../kicad/cli.js';
-import type { CheckReport } from '../../../kicad/report.js';
 import { parseSexp, children, child, isList, type SexpNode } from '../../../kicad/sexp.js';
 import { mmToNm } from '../units.js';
 import type { Point, ZoneFill } from '../types.js';
 import { topLevelBlocks } from './blocks.js';
-
-/** Refill zones in place and return KiCad's DRC report for the refilled board. */
-export async function refillZones(pcbPath: string, opts: { schematicParity?: boolean } = {}): Promise<CheckReport> {
-  return runDrc(pcbPath, { refillZones: true, saveBoard: true, ...(opts.schematicParity ? { schematicParity: true } : {}) });
-}
 
 const atom = (n: SexpNode[] | undefined, i: number): string | undefined => (typeof n?.[i] === 'string' ? (n![i] as string) : undefined);
 

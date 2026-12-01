@@ -95,4 +95,4 @@ placement diff, no placement.md, no ownership or approval.
   `src/commands/check.ts` (the layout track).
 - **Dependencies:** `@flatten-js/core`, `polygon-clipping`, `yaml`, and
   `ts-json-schema-generator` for development.
-- **SPEC.md:** AC-22, and the `pcb reuse` and `pcb place` surface.
+- **SPEC.md:** AC-23, and the `pcb reuse` and `pcb place` surface.

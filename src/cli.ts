@@ -812,11 +812,11 @@ pcbGroup
     try {
       const { boardPath, config } = await pcbBoard(repo, board);
       const path = await import('node:path');
-      const { readFile, mkdtemp, cp, rm } = await import('node:fs/promises');
+      const { readFile } = await import('node:fs/promises');
       const { existsSync } = await import('node:fs');
-      const { tmpdir } = await import('node:os');
       const { importBoard } = await import('./pcb/ir/kicad/import.js');
-      const { refillZones, extractFills } = await import('./pcb/ir/kicad/zones.js');
+      const { extractFills } = await import('./pcb/ir/kicad/zones.js');
+      const { refreshZoneFills } = await import('./kicad/zones.js');
       const { verifyDesign } = await import('./pcb/verify/index.js');
       const { EXIT_CODE } = await import('./pcb/ir/status.js');
       const proPath = boardPath.replace(/\.kicad_pcb$/, '.kicad_pro');
@@ -824,16 +824,9 @@ pcbGroup
       let text = await readFile(boardPath, 'utf8');
       let drc;
       if (opts.kicad) {
-        // refill on a copy so verify never mutates the user's file
-        const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-verify-'));
-        try {
-          await cp(path.dirname(boardPath), dir, { recursive: true });
-          const copy = path.join(dir, path.basename(boardPath));
-          drc = await refillZones(copy);
-          text = await readFile(copy, 'utf8');
-        } finally {
-          await rm(dir, { recursive: true, force: true });
-        }
+        const fresh = await refreshZoneFills(boardPath, text, { fullProject: true });
+        text = fresh.text;
+        drc = fresh.report;
       }
       const { design } = importBoard({ boardText: text, boardPath, ...(projectText ? { projectText } : {}) });
       const { loadConstraints } = await import('./pcb/intent/load.js');
