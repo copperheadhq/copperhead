@@ -99,6 +99,7 @@ export interface SchematicSymbol {
 export interface PinDef {
   number: string;
   name: string;
+  alternates?: string[];
   x: number;
   y: number;
   /** Unit the pin belongs to (from the `_<unit>_<style>` child it sits in);
@@ -164,6 +165,8 @@ function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
           pins.push({
             number: num,
             name: pinName ?? '~',
+            alternates: children(n, 'alternate').map((alternate) => atomAt(alternate, 1))
+              .filter((name): name is string => name !== undefined),
             x: parseFloat(atomAt(at, 1) ?? '0'),
             y: parseFloat(atomAt(at, 2) ?? '0'),
             unit,
@@ -675,7 +678,9 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         if (isPowerSymbol(sym.libId, powerSyms)) {
           netNameAt.set(k, sym.value);
         } else {
-          symPins.push({ sym, pin, k, pinName: alternateNames.get(pin.number) ?? pin.name });
+          const alternate = alternateNames.get(pin.number);
+          const pinName = alternate && pin.alternates?.includes(alternate) ? alternate : pin.name;
+          symPins.push({ sym, pin, k, pinName });
         }
       }
     }

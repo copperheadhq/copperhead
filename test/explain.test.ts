@@ -183,6 +183,18 @@ describe('explainQuery (schematic lookup)', () => {
         hit: { kind: 'pin', name: 'GPIO18' },
       });
       expect(await explainQuery(repo, 'U1.UART_RX')).toMatchObject({ ok: false });
+
+      // A library update can remove a function while the placed pin still selects it.
+      await writeFile(sch, source.replace(' (alternate "UART_TX" output line)', ''));
+      expect(await explainQuery(repo, 'U1.5')).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', name: 'GPIO14', net: 'KEY_DAH' },
+      });
+      expect(await explainQuery(repo, 'U1.UART_TX')).toMatchObject({ ok: false });
+      const afterLibraryUpdate = await runCheck(repo, () => {});
+      expect(afterLibraryUpdate.constraints.violations.map((violation) => violation.key)).toEqual([
+        'pins.forbidden_gpio14',
+      ]);
     } finally {
       erc.mockRestore();
       await cleanup();
