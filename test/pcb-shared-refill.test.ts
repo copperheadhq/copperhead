@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { afterAll, describe, expect, it } from 'vitest';
 import { listZones, refreshZoneFills, ZoneRefillUnavailableError } from '../src/kicad/zones.js';
-import { zoneRefillSupported } from '../src/kicad/cli.js';
+import { kicadMajorVersion, zoneRefillSupported } from '../src/kicad/cli.js';
 import { materialize, readCandidateRules } from '../src/pcb/engines/candidates.js';
 import type { PlacementResult } from '../src/pcb/engines/contracts.js';
 import type { Invocation } from '../src/pcb/engines/runner.js';
@@ -19,18 +19,20 @@ afterAll(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function project() {
+async function project(subdir = '.') {
   const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-shared-refill-'));
   dirs.push(repo);
   const sourceText = await readFile(path.join(fixtures, 'unfilled.kicad_pcb'), 'utf8');
   const projectText = await readFile(path.join(fixtures, 'zones.kicad_pro'), 'utf8');
-  const boardPath = path.join(repo, 'board.kicad_pcb');
+  const boardDir = path.join(repo, subdir);
+  await mkdir(boardDir, { recursive: true });
+  const boardPath = path.join(boardDir, 'board.kicad_pcb');
   await writeFile(boardPath, sourceText);
-  await writeFile(path.join(repo, 'board.kicad_pro'), projectText);
+  await writeFile(path.join(boardDir, 'board.kicad_pro'), projectText);
   const workDir = path.join(repo, 'candidate');
   await mkdir(workDir);
   const inv = { workDir, engineId: 'fixture' } as Invocation<PlacementResult>;
-  return { repo, sourceText, projectText, boardPath, inv };
+  return { repo, boardDir, sourceText, projectText, boardPath, inv };
 }
 
 describe('PCB verification and candidate refill (AC-23.6)', { timeout: 180_000 }, () => {
@@ -81,14 +83,24 @@ describe('PCB verification and candidate refill (AC-23.6)', { timeout: 180_000 }
     await expect(readFile(path.join(inv.workDir, 'candidate.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it.skipIf(!canRefill)('verifies refreshed pours with local footprints without changing the input bytes', async () => {
-    const { repo, sourceText, boardPath } = await project();
-    const library = path.join(repo, 'local.pretty');
+  it.skipIf(!canRefill).for(['local', 'sibling', 'nested'] as const)('verifies refreshed pours with %s library paths', async (location, { skip }) => {
+    if (location === 'nested' && (await kicadMajorVersion() ?? 0) < 10) return skip();
+    const { repo, boardDir, sourceText, projectText, boardPath } = await project('hardware');
+    await writeFile(path.join(boardDir, 'board.kicad_pro'),
+      projectText.replace('"lib_footprint_issues": "ignore"', '"lib_footprint_issues": "error"'));
+    const library = path.join(location === 'local' ? boardDir : repo, 'shared footprints.pretty');
     await mkdir(library);
-    await writeFile(path.join(repo, 'fp-lib-table'), [
-      '(fp_lib_table (version 7)',
-      '  (lib (name "test") (type "KiCad") (uri "${KIPRJMOD}/local.pretty") (options "") (descr "")))',
-    ].join('\n'));
+    const table = (name: string, type: string, uri: string) =>
+      `(fp_lib_table (version 7)\n  (lib (name "${name}") (type "${type}") (uri "${uri}") (options "") (descr "")))`;
+    const footprintUri = location === 'local' ? '${KIPRJMOD}/shared footprints.pretty' : '${KIPRJMOD}/../shared footprints.pretty';
+    const originalTable = location === 'nested'
+      ? table('external', 'Table', '../shared-fp-lib-table')
+      : table('test', 'KiCad', footprintUri);
+    const tablePath = path.join(boardDir, 'fp-lib-table');
+    await writeFile(tablePath, originalTable);
+    const nestedTablePath = path.join(repo, 'shared-fp-lib-table');
+    const nestedTable = table('test', 'KiCad', footprintUri);
+    if (location === 'nested') await writeFile(nestedTablePath, nestedTable);
     await writeFile(path.join(library, 'Conn_1x02.kicad_mod'), [
       '(footprint "Conn_1x02" (version 20240108) (generator pcbnew) (layer "F.Cu") (attr through_hole)',
       '  (pad "1" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))',
@@ -102,6 +114,8 @@ describe('PCB verification and candidate refill (AC-23.6)', { timeout: 180_000 }
     expect(verification.metrics.unrouted_count).toBe(0);
     expect(verification.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).not.toContain('drc.lib_footprint_issues');
     expect(await readFile(boardPath, 'utf8')).toBe(sourceText);
+    expect(await readFile(tablePath, 'utf8')).toBe(originalTable);
+    if (location === 'nested') expect(await readFile(nestedTablePath, 'utf8')).toBe(nestedTable);
   });
 
   it.skipIf(!canRefill)('checks captured board text when there are no pours to refill', async () => {

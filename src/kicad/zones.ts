@@ -21,6 +21,7 @@ import { copyFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
+import { copyScratchFootprintTable, FP_LIB_TABLE } from './libtable.js';
 import type { CheckReport } from './report.js';
 import { childSpans, type Span } from './spans.js';
 
@@ -544,15 +545,17 @@ async function inScratchProject<T>(
     const stem = path.basename(boardPath).replace(/\.kicad_pcb$/i, '');
     const sourceDir = path.dirname(boardPath);
     if (fullProject) {
-      // The board snapshot is written below. Exclude the live board even if
-      // the path is a symlink or the board changes during the directory copy.
-      const boardFile = path.resolve(boardPath);
+      // Write both files separately, without following any copied symlinks.
+      const fileKey = (file: string) => {
+        const resolved = path.resolve(file);
+        return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      };
+      const rewritten = new Set([fileKey(boardPath), fileKey(path.join(sourceDir, FP_LIB_TABLE))]);
       await cp(sourceDir, dir, {
         recursive: true,
-        filter: (file) => process.platform === 'win32'
-          ? path.resolve(file).toLowerCase() !== boardFile.toLowerCase()
-          : path.resolve(file) !== boardFile,
+        filter: (file) => !rewritten.has(fileKey(file)),
       });
+      await copyScratchFootprintTable(sourceDir, dir);
     } else {
       for (const ext of PROJECT_RULE_FILES) {
         const src = path.join(sourceDir, stem + ext);
