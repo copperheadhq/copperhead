@@ -817,7 +817,6 @@ pcbGroup
       const { importBoard } = await import('./pcb/ir/kicad/import.js');
       const { extractFills } = await import('./pcb/ir/kicad/zones.js');
       const { refreshZoneFills } = await import('./kicad/zones.js');
-      const { runDrc } = await import('./kicad/cli.js');
       const { verifyDesign } = await import('./pcb/verify/index.js');
       const { EXIT_CODE } = await import('./pcb/ir/status.js');
       const proPath = boardPath.replace(/\.kicad_pcb$/, '.kicad_pro');
@@ -825,9 +824,9 @@ pcbGroup
       let text = await readFile(boardPath, 'utf8');
       let drc;
       if (opts.kicad) {
-        const fresh = await refreshZoneFills(boardPath, text);
+        const fresh = await refreshZoneFills(boardPath, text, { fullProject: true });
         text = fresh.text;
-        drc = fresh.report ?? await runDrc(boardPath);
+        drc = fresh.report;
       }
       const { design } = importBoard({ boardText: text, boardPath, ...(projectText ? { projectText } : {}) });
       const { loadConstraints } = await import('./pcb/intent/load.js');

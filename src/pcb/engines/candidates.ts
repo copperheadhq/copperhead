@@ -4,7 +4,7 @@
  * and run KiCad DRC through kicad-cli, re-import, verify, and collect metrics.
  * The DRC report returned always describes the file on disk.
  */
-import { writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PcbDesign, ZoneFill } from '../ir/types.js';
 import { importBoard } from '../ir/kicad/import.js';
@@ -54,11 +54,24 @@ export function candidateFromPlacement(result: PlacementResult): Candidate {
   return { placement: result.placements };
 }
 
+export async function readCandidateRules(boardPath: string, projectPath?: string): Promise<{ file: string; text: string | undefined }> {
+  const { dir, name } = path.parse(projectPath ?? boardPath);
+  const file = path.join(dir, name + '.kicad_dru');
+  const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  return { file, text };
+}
+
 export async function materialize(inv: Invocation<RoutingResult | PlacementResult>, candidate: Candidate, opts: MaterializeOptions): Promise<MaterializedCandidate> {
   const out = applyCandidate(opts.sourceText, opts.design, candidate);
   const pcbPath = path.join(inv.workDir, 'candidate.kicad_pcb');
-  if (opts.projectText) await writeFile(path.join(inv.workDir, 'candidate.kicad_pro'), opts.projectText, 'utf8');
-  if (opts.rulesText !== undefined) await writeFile(path.join(inv.workDir, 'candidate.kicad_dru'), opts.rulesText, 'utf8');
+  for (const [name, contents] of [['candidate.kicad_pro', opts.projectText], ['candidate.kicad_dru', opts.rulesText]] as const) {
+    const sidecar = path.join(inv.workDir, name);
+    if (contents === undefined) await rm(sidecar, { force: true });
+    else await writeFile(sidecar, contents, 'utf8');
+  }
   const fresh = opts.noKicad ? null : await refreshZoneFills(pcbPath, out.text);
   const text = fresh?.text ?? out.text;
   await writeFile(pcbPath, text, 'utf8');

@@ -13,15 +13,16 @@ import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
 import { importBoard } from '../src/pcb/ir/kicad/import.js';
 import { applyCandidate } from '../src/pcb/ir/kicad/export.js';
-import { refillZones, extractFills } from '../src/pcb/ir/kicad/zones.js';
+import { extractFills } from '../src/pcb/ir/kicad/zones.js';
+import { refreshZoneFills } from '../src/kicad/zones.js';
+import { runDrc, zoneRefillSupported } from '../src/kicad/cli.js';
 import { verifyDesign } from '../src/pcb/verify/index.js';
 import { loadConstraints } from '../src/pcb/intent/load.js';
 import { JLCPCB_2LAYER } from '../src/pcb/verify/profiles/index.js';
-import { runDrc } from '../src/kicad/cli.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GOLDEN = path.join(HERE, 'fixtures', 'microboards');
-const STICKHUB = '/usr/share/kicad/demos/stickhub/StickHub.kicad_pcb';
+const STICKHUB = process.env.COPPERHEAD_TEST_STICKHUB ?? '/usr/share/kicad/demos/stickhub/StickHub.kicad_pcb';
 const IMPLEMENTED = /^(geom|conn|drc|preflight|intent)\./;
 
 interface Expected {
@@ -116,7 +117,7 @@ describe('courtyard overlap without a courtyard', () => {
 
 describe('a real routed board verifies clean', () => {
   it('StickHub after a live zone refill: no shorts, no opens, completion 1.0', async () => {
-    if (!existsSync(STICKHUB) || !(await haveKicad())) return;
+    if (!existsSync(STICKHUB) || !(await zoneRefillSupported())) return;
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-verify-'));
     try {
       await cp(path.dirname(STICKHUB), dir, { recursive: true });
@@ -124,8 +125,8 @@ describe('a real routed board verifies clean', () => {
       const text = await readFile(STICKHUB, 'utf8');
       const { design: original } = importBoard({ boardText: text, boardPath: p, now: 't' });
       await writeFile(p, applyCandidate(text, original, {}).text, 'utf8');
-      const drc = await refillZones(p);
-      const refilled = await readFile(p, 'utf8');
+      const { report: drc, text: refilled } = await refreshZoneFills(p, undefined, { fullProject: true });
+      if (!drc) throw new Error('Expected a KiCad DRC report');
       const { design } = importBoard({ boardText: refilled, boardPath: p, projectText: await readFile(path.join(dir, 'StickHub.kicad_pro'), 'utf8'), now: 't' });
       const fills = extractFills(refilled);
       expect(fills.length).toBeGreaterThan(0);

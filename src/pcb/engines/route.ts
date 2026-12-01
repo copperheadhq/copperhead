@@ -23,7 +23,7 @@ import type { Diagnostic } from '../verify/diagnostic.js';
 import { EngineRegistry, DEFAULT_POLICY, type EnginePolicy } from './registry.js';
 import { runRouting, dedupeCopper, type ExecutionMode, type Invocation } from './runner.js';
 import { Budget } from './budget.js';
-import { materialize, candidateFromRouting, type MaterializedCandidate } from './candidates.js';
+import { materialize, candidateFromRouting, readCandidateRules, type MaterializedCandidate } from './candidates.js';
 import { defaultStagedPlan, type LayerPreference, type StagedPlan } from './plan.js';
 import type { RoutingResult, RoutingStrategy } from './contracts.js';
 import { ReferenceRouter, REFERENCE_ROUTER_MANIFEST } from './routers/reference/adapter.js';
@@ -85,8 +85,7 @@ export async function routeBoard(opts: RouteOptions): Promise<RouteRun> {
   const text = await readFile(opts.boardPath, 'utf8');
   const projectPath = opts.projectPath ?? (existsSync(opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro')) ? opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro') : undefined);
   const projectText = projectPath ? await readFile(projectPath, 'utf8') : undefined;
-  const rulesPath = opts.boardPath.replace(/\.kicad_pcb$/i, '.kicad_dru');
-  const rulesText = existsSync(rulesPath) ? await readFile(rulesPath, 'utf8') : undefined;
+  const { file: rulesPath, text: rulesText } = await readCandidateRules(opts.boardPath, projectPath);
   let kicadVersion = 'unknown';
   if (!opts.noKicad) {
     try {

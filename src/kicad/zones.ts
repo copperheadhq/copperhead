@@ -17,7 +17,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
@@ -533,16 +533,31 @@ export async function verifySplice(scratchPath: string, spliced: string, refille
 
 /**
  * Run `fn` on a scratch copy of the board text, written under the board's own
- * file name beside copies of the project's rule files, so KiCad applies the
- * project's net classes and custom rules. The directory is removed after.
+ * file name beside copies of the project's rule files. A full project check
+ * also needs local libraries and their tables. The directory is removed after.
  */
-async function inScratchProject<T>(boardPath: string, text: string, fn: (scratch: string) => Promise<T>): Promise<T> {
+async function inScratchProject<T>(
+  boardPath: string, text: string, fn: (scratch: string) => Promise<T>, fullProject = false,
+): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-'));
   try {
     const stem = path.basename(boardPath).replace(/\.kicad_pcb$/i, '');
-    for (const ext of PROJECT_RULE_FILES) {
-      const src = path.join(path.dirname(boardPath), stem + ext);
-      if (existsSync(src)) await copyFile(src, path.join(dir, stem + ext));
+    const sourceDir = path.dirname(boardPath);
+    if (fullProject) {
+      // The board snapshot is written below. Exclude the live board even if
+      // the path is a symlink or the board changes during the directory copy.
+      const boardFile = path.resolve(boardPath);
+      await cp(sourceDir, dir, {
+        recursive: true,
+        filter: (file) => process.platform === 'win32'
+          ? path.resolve(file).toLowerCase() !== boardFile.toLowerCase()
+          : path.resolve(file) !== boardFile,
+      });
+    } else {
+      for (const ext of PROJECT_RULE_FILES) {
+        const src = path.join(sourceDir, stem + ext);
+        if (existsSync(src)) await copyFile(src, path.join(dir, stem + ext));
+      }
     }
     const scratch = path.join(dir, `${stem}.kicad_pcb`);
     await writeFile(scratch, text, 'utf8');
@@ -625,8 +640,8 @@ export interface ZoneFillRefresh {
   /**
    * KiCad's DRC of the refilled scratch copy: geometry and connectivity as
    * filled, under the project's rules. Library findings can differ from an
-   * in-place run (the copy has no library tables beside it). Null when the
-   * board has no fillable zone and kicad-cli was not run.
+   * in-place run when only rule files are copied. Null when the board has no
+   * fillable zone and kicad-cli was not run.
    */
   report: CheckReport | null;
 }
@@ -639,16 +654,19 @@ export interface ZoneFillRefresh {
  * when a zone cannot be matched or KiCad reads the spliced fills differently.
  * `verify: false` skips that read-back, for a caller that only reads which
  * pours change and the refilled DRC, and never writes the text.
+ * `fullProject` includes project-local libraries and returns a plain DRC
+ * report on the captured board even if there are no pours to refill.
  */
 export async function refreshZoneFills(
   boardPath: string,
   text?: string,
-  opts: { verify?: boolean } = {},
+  opts: { verify?: boolean; fullProject?: boolean } = {},
 ): Promise<ZoneFillRefresh> {
   const original = text ?? (await readFile(boardPath, 'utf8'));
   const zones = listZones(original);
   if (!zones.some((z) => z.fillable)) {
-    return { text: original, changed: false, zones: [], idsAssigned: false, report: null };
+    const report = opts.fullProject ? await inScratchProject(boardPath, original, runDrc, true) : null;
+    return { text: original, changed: false, zones: [], idsAssigned: false, report };
   }
   if (zones.some((z) => z.teardrop)) throw new ZoneRefillUnavailableError(TEARDROP_ZONES);
   if (!(await zoneRefillSupported())) throw new ZoneRefillUnavailableError();
@@ -666,5 +684,5 @@ export async function refreshZoneFills(
       idsAssigned: withIds !== original,
       report,
     };
-  });
+  }, opts.fullProject);
 }

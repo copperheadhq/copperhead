@@ -13,15 +13,16 @@ import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
 import { importBoard } from '../src/pcb/ir/kicad/import.js';
 import { applyCandidate, EXPORT_GENERATOR } from '../src/pcb/ir/kicad/export.js';
-import { refillZones, extractFills } from '../src/pcb/ir/kicad/zones.js';
+import { extractFills } from '../src/pcb/ir/kicad/zones.js';
+import { refreshZoneFills } from '../src/kicad/zones.js';
+import { kicadLoadError, zoneRefillSupported } from '../src/kicad/cli.js';
 import { hashDesign } from '../src/pcb/ir/canonical.js';
 import { mmToNm } from '../src/pcb/ir/units.js';
 import { rotatePoint } from '../src/pcb/ir/geometry.js';
-import { kicadLoadError } from '../src/kicad/cli.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GOLDEN = path.join(HERE, 'fixtures', 'microboards');
-const STICKHUB = '/usr/share/kicad/demos/stickhub/StickHub.kicad_pcb';
+const STICKHUB = process.env.COPPERHEAD_TEST_STICKHUB ?? '/usr/share/kicad/demos/stickhub/StickHub.kicad_pcb';
 const mm = mmToNm;
 
 async function haveKicad(): Promise<boolean> {
@@ -144,7 +145,7 @@ describe('export', () => {
   });
 
   it('refills zones through kicad-cli and reads the fills back', async () => {
-    if (!existsSync(STICKHUB) || !(await haveKicad())) return;
+    if (!existsSync(STICKHUB) || !(await zoneRefillSupported())) return;
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-refill-'));
     try {
       const text = await readFile(STICKHUB, 'utf8');
@@ -153,9 +154,9 @@ describe('export', () => {
       await cp(path.dirname(STICKHUB), dir, { recursive: true });
       await writeFile(p, applyCandidate(text, design, {}).text, 'utf8');
       expect(extractFills(await readFile(p, 'utf8'))).toEqual([]);
-      const report = await refillZones(p);
-      expect(report.source).toBe('drc');
-      const fills = extractFills(await readFile(p, 'utf8'));
+      const { report, text: refilled } = await refreshZoneFills(p, undefined, { fullProject: true });
+      expect(report?.source).toBe('drc');
+      const fills = extractFills(refilled);
       expect(fills.length).toBeGreaterThan(0);
       expect(fills.every((f) => f.polygons.every((poly) => poly.outer.length >= 3))).toBe(true);
     } finally {

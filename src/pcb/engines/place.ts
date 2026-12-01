@@ -21,7 +21,7 @@ import type { Diagnostic } from '../verify/diagnostic.js';
 import { EngineRegistry, DEFAULT_POLICY, type EnginePolicy } from './registry.js';
 import { runPlacement, type ExecutionMode, type Invocation } from './runner.js';
 import { Budget } from './budget.js';
-import { materialize, type MaterializedCandidate } from './candidates.js';
+import { materialize, readCandidateRules, type MaterializedCandidate } from './candidates.js';
 import type { PlacementResult } from './contracts.js';
 import { routabilityProbe } from './probe.js';
 import { defaultRegistry as defaultRouterRegistry } from './route.js';
@@ -129,8 +129,7 @@ export async function placeBoard(opts: PlaceOptions): Promise<PlaceRun> {
   const log = opts.log ?? (() => {});
   const projectPath = opts.projectPath ?? (existsSync(opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro')) ? opts.boardPath.replace(/\.kicad_pcb$/, '.kicad_pro') : undefined);
   const projectText = projectPath ? await readFile(projectPath, 'utf8') : undefined;
-  const rulesPath = opts.boardPath.replace(/\.kicad_pcb$/i, '.kicad_dru');
-  const rulesText = existsSync(rulesPath) ? await readFile(rulesPath, 'utf8') : undefined;
+  const { file: rulesPath, text: rulesText } = await readCandidateRules(opts.boardPath, projectPath);
   let text = await readFile(opts.boardPath, 'utf8');
   let kicadVersion = 'unknown';
   if (!opts.noKicad) {
