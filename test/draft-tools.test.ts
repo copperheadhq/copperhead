@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, cp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -7,6 +7,8 @@ import { dispatchTool, type RunContext } from '../src/agent/tools.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
 import { draftSchematic } from '../src/kicad/draft/draft.js';
 import { STAGES } from '../src/commands/create.js';
+import { footprintSearchDirs } from '../src/kicad/footprints.js';
+import { seededKicadConfig } from './helpers.js';
 
 /**
  * Agent-tool and pipeline wiring for the drafting engine: draft_schematic,
@@ -176,12 +178,39 @@ describe('score_schematic tool', () => {
 });
 
 describe('stage-4 drafting contract (AC-16.20)', () => {
+  let seeded: { dir: string; cleanup: () => Promise<void> };
+  beforeAll(async () => {
+    try {
+      seeded = await seededKicadConfig((await footprintSearchDirs())[0]!);
+    } catch {
+      // no kicad-cli on PATH: run unseeded, as before
+    }
+  });
+  afterAll(async () => {
+    await seeded?.cleanup();
+  });
+  beforeEach(() => {
+    if (seeded?.dir) vi.stubEnv('KICAD_CONFIG_HOME', seeded.dir);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   it('a stale draft keeps the stage active; a re-draft completes it', async () => {
     const { repo, cleanup } = await draftedRepo();
     try {
       const isComplete = STAGES.find((s) => s.name === 'schematic')!.isComplete;
       expect(await isComplete(repo, 'docs/')).toBe(true);
-
+      const sheetPath = path.join(repo, 'board.kicad_sch');
+      const sheet = await readFile(sheetPath, 'utf8');
+      await writeFile(sheetPath, sheet.replace(/\n/g, '\r\n'), 'utf8');
+      expect(await isComplete(repo, 'docs/')).toBe(true);
+      await writeFile(sheetPath, sheet.replace(/\n/g, '\r'), 'utf8');
+      expect(await isComplete(repo, 'docs/')).toBe(true);
+      let eol = 0;
+      const mixed = sheet.replace(/\n/g, () => ['\r\n', '\r', '\n'][eol++ % 3]!);
+      await writeFile(sheetPath, mixed, 'utf8');
+      expect(await isComplete(repo, 'docs/')).toBe(true);
+      await writeFile(sheetPath, sheet, 'utf8');
       // change the intent without re-drafting: the sheet on disk is now stale
       const intentPath = path.join(repo, 'schematic.intent.json');
       const intent = JSON.parse(await readFile(intentPath, 'utf8'));
