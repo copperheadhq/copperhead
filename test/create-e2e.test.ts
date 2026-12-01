@@ -6,23 +6,23 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
-import type { RunOptions, RunResult } from '../src/agent/loop.js';
-import type { Provider } from '../src/agent/types.js';
+import type { ChatMessage, Provider, ProviderResponse, ToolCall } from '../src/agent/types.js';
 import { CachingProvider } from '../src/agent/response-cache.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USB_C_BRIEF = path.join(ROOT, 'examples', 'simple', 'usb-c-breakout.md');
 
 /**
- * End-to-end coverage for the 8-stage `copperhead create` pipeline (#66):
- * - Drives all 8 stages (`spec-seed` -> `architecture` -> `part-selection` ->
- *   `schematic` -> `layout-draft` -> `outputs` -> `firmware` -> `devplan`)
- *   against `examples/simple/usb-c-breakout.md` and verifies exit/completion,
- *   provenance (`BRIEF.sha256`), JLCPCB BOM emission, `# No firmware` waiver,
- *   and `.copperhead/runs/REPORT.md` + `report.json`.
+ * Offline end-to-end orchestration & loop coverage for the 8-stage `copperhead create` pipeline (#66):
+ * - Drives the real `runAgentLoop` with a scripted `Provider` through all 8 stages
+ *   (`spec-seed` -> `architecture` -> `part-selection` -> `schematic` ->
+ *   `layout-draft` -> `outputs` -> `firmware` -> `devplan`) against
+ *   `examples/simple/usb-c-breakout.md`, verifying real `finish` gates, 8 git
+ *   stage commits, provenance (`BRIEF.sha256`), JLCPCB BOM emission,
+ *   `# No firmware` waiver, and `.copperhead/runs/REPORT.md` + `report.json`.
  * - Verifies `CachingProvider` deterministic replay from `.copperhead/llm-cache/`.
  * - Fails loudly when a stage wedges, when ERC false-greens on a zero-symbol
- *   schematic, or when the final stage is not reached.
+ *   schematic, or when the final stage is not reached, with `isComplete` guard checks.
  */
 
 const state = vi.hoisted(() => ({
@@ -32,17 +32,28 @@ const state = vi.hoisted(() => ({
   legibilityErrors: 0,
   driftCount: 0,
   boardMatches: true,
-  stageHandler: null as null | ((opts: RunOptions) => Promise<void>),
+  stageToolOverride: null as null | ((stage: string) => ToolCall[] | null),
 }));
 
-const mockRunAgentLoop = vi.hoisted(() => vi.fn<(opts: RunOptions) => Promise<RunResult>>());
+const mockMakeProvider = vi.hoisted(() => vi.fn<() => Provider>());
 const mockDiagnose = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/agent/loop.js', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  makeProvider: async () => ({ name: 'mock', close: async () => {} }),
-  runAgentLoop: mockRunAgentLoop,
-}));
+vi.mock('../src/agent/providers/openai.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agent/providers/openai.js')>();
+  return {
+    ...actual,
+    OpenAIProvider: class MockOpenAIProvider implements Provider {
+      name = 'openai';
+      private readonly inner: Provider;
+      constructor() {
+        this.inner = mockMakeProvider();
+      }
+      chat(messages: ChatMessage[], tools: Parameters<Provider['chat']>[1], signal?: AbortSignal) {
+        return this.inner.chat(messages, tools, signal);
+      }
+    },
+  };
+});
 
 vi.mock('../src/agent/recovery.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -184,34 +195,107 @@ vi.mock('../src/kicad/populate.js', async (importOriginal) => {
 
 import { runCreate, STAGES } from '../src/commands/create.js';
 
-function okResult(): RunResult {
-  return {
-    outcome: 'success',
-    exitPath: 'done',
-    summary: 'stage completed',
-    transcriptDir: '',
-    filesTouched: [],
-    commit: null,
-    stats: {
-      exitPath: 'done',
-      turnsUsed: 2,
-      maxTurns: 40,
-      repairCyclesUsed: 0,
-      maxRepairCycles: 5,
-      tokensIn: 500,
-      tokensOut: 150,
-      perTurn: [],
-      durationMs: 250,
-    },
-    cacheHits: 0,
-  };
-}
+const PARTS_INTENT_JSON = JSON.stringify(
+  {
+    version: 1,
+    parts: [
+      {
+        ref: 'J1',
+        value: 'USB_C_Receptacle',
+        group: 'Power Input & CC Termination',
+        libId: 'Connector:USB_C_Receptacle_USB2.0_16P',
+        footprint: 'Connector_USB:USB_C_Receptacle_GCT_USB4105',
+        mpn: 'USB4105-GF-A',
+        rationale: '5V 3A sink receptacle',
+        verified: true,
+      },
+      {
+        ref: 'R1',
+        value: '5.1k',
+        group: 'Power Input & CC Termination',
+        package: '0603',
+        mpn: 'RC0603FR-075K1L',
+        rationale: 'CC1 Rd pull-down',
+        verified: true,
+      },
+      {
+        ref: 'R2',
+        value: '5.1k',
+        group: 'Power Input & CC Termination',
+        package: '0603',
+        mpn: 'RC0603FR-075K1L',
+        rationale: 'CC2 Rd pull-down',
+        verified: true,
+      },
+      {
+        ref: 'F1',
+        value: '3A',
+        group: 'Output Protection & Indicator',
+        libId: 'Device:Polyfuse',
+        footprint: 'Fuse:Fuse_1812_4532Metric',
+        mpn: 'MF-MSMF300/24X-2',
+        rationale: 'Output short protection',
+        verified: true,
+      },
+      {
+        ref: 'D1',
+        value: 'GREEN',
+        group: 'Output Protection & Indicator',
+        package: '0603',
+        mpn: 'LTST-C191KGKT',
+        rationale: 'Power indicator',
+        verified: true,
+      },
+      {
+        ref: 'R3',
+        value: '1k',
+        group: 'Output Protection & Indicator',
+        package: '0603',
+        mpn: 'RC0603FR-071KL',
+        rationale: 'LED current limit',
+        verified: true,
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+const BOM_MD = [
+  '# Bill of Materials',
+  '',
+  '| Refdes | Value | Footprint | MPN | Rationale |',
+  '|---|---|---|---|---|',
+  '| J1 | USB_C_Receptacle | Connector_USB:USB_C_Receptacle_GCT_USB4105 | USB4105-GF-A | 5V 3A sink receptacle |',
+  '| R1 | 5.1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-075K1L | CC1 Rd pull-down |',
+  '| R2 | 5.1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-075K1L | CC2 Rd pull-down |',
+  '| F1 | 3A | Fuse:Fuse_1812_4532Metric | MF-MSMF300/24X-2 | Output short protection |',
+  '| D1 | GREEN | LED_SMD:LED_0603_1608Metric | LTST-C191KGKT | Power indicator |',
+  '| R3 | 1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-071KL | LED current limit |',
+  '',
+].join('\n');
 
 async function createTempGitRepo(): Promise<{ repo: string; cleanup: () => Promise<void> }> {
   const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-e2e-'));
   await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+  await mkdir(path.join(repo, 'hardware'), { recursive: true });
   await writeFile(path.join(repo, '.gitignore'), '.env\n.copperhead/runs/\n.copperhead/llm-cache/\n', 'utf8');
   await writeFile(path.join(repo, 'README.md'), '# USB-C Power Breakout\n', 'utf8');
+  await writeFile(
+    path.join(repo, 'hardware', 'board.kicad_sch'),
+    '(kicad_sch (version 20231120) (generator "copperhead-e2e"))\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(repo, 'hardware', 'board.kicad_pcb'),
+    '(kicad_pcb (version 20231014) (generator "copperhead-e2e"))\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(repo, '.copperhead', 'config.json'),
+    JSON.stringify({ docs: 'docs', schematic: 'hardware/board.kicad_sch', board: 'hardware/board.kicad_pcb' }, null, 2),
+    'utf8',
+  );
   await execa('git', ['init', '-q'], { cwd: repo });
   await execa('git', ['config', 'user.email', 'e2e@copperhead.local'], { cwd: repo });
   await execa('git', ['config', 'user.name', 'copperhead-e2e'], { cwd: repo });
@@ -220,143 +304,172 @@ async function createTempGitRepo(): Promise<{ repo: string; cleanup: () => Promi
   return { repo, cleanup: () => rm(repo, { recursive: true, force: true }) };
 }
 
-async function fulfillStageArtifacts(repoRoot: string, stageRequest: string): Promise<void> {
-  const docs = path.join(repoRoot, 'docs');
-  await mkdir(docs, { recursive: true });
-
-  if (stageRequest.includes('spec-seed')) {
-    await writeFile(
-      path.join(docs, 'SPEC.md'),
-      '# USB-C Power Breakout Spec\n\n## Budgets\n\n- Output current: 3A continuous\n- Quiescent current: < 2mA\n- Board area: 30mm x 20mm\n',
-      'utf8',
-    );
-  } else if (stageRequest.includes('architecture')) {
-    await writeFile(
-      path.join(docs, 'SUBSYSTEMS.md'),
-      '# Subsystems\n\n## Power Input & CC Termination\n\nUSB-C receptacle with 5.1k Rd resistors on CC1 and CC2.\n\n## Output Protection & Indicator\n\n3A polyfuse and 1k-limited green power LED.\n',
-      'utf8',
-    );
-  } else if (stageRequest.includes('part-selection')) {
-    await writeFile(
-      path.join(docs, 'parts.intent.json'),
-      JSON.stringify(
-        {
-          version: 1,
-          parts: [
-            {
-              ref: 'J1',
-              value: 'USB_C_Receptacle',
-              group: 'Power Input & CC Termination',
-              libId: 'Connector:USB_C_Receptacle_USB2.0_16P',
-              footprint: 'Connector_USB:USB_C_Receptacle_GCT_USB4105',
-              mpn: 'USB4105-GF-A',
-              rationale: '5V 3A sink receptacle',
-              verified: true,
-            },
-            {
-              ref: 'R1',
-              value: '5.1k',
-              group: 'Power Input & CC Termination',
-              package: '0603',
-              mpn: 'RC0603FR-075K1L',
-              rationale: 'CC1 Rd pull-down',
-              verified: true,
-            },
-            {
-              ref: 'R2',
-              value: '5.1k',
-              group: 'Power Input & CC Termination',
-              package: '0603',
-              mpn: 'RC0603FR-075K1L',
-              rationale: 'CC2 Rd pull-down',
-              verified: true,
-            },
-            {
-              ref: 'F1',
-              value: '3A',
-              group: 'Output Protection & Indicator',
-              libId: 'Device:Polyfuse',
-              footprint: 'Fuse:Fuse_1812_4532Metric',
-              mpn: 'MF-MSMF300/24X-2',
-              rationale: 'Output short protection',
-              verified: true,
-            },
-            {
-              ref: 'D1',
-              value: 'GREEN',
-              group: 'Output Protection & Indicator',
-              package: '0603',
-              mpn: 'LTST-C191KGKT',
-              rationale: 'Power indicator',
-              verified: true,
-            },
-            {
-              ref: 'R3',
-              value: '1k',
-              group: 'Output Protection & Indicator',
-              package: '0603',
-              mpn: 'RC0603FR-071KL',
-              rationale: 'LED current limit',
-              verified: true,
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    );
-    await writeFile(
-      path.join(docs, 'BOM.md'),
-      [
-        '# Bill of Materials',
-        '',
-        '| Refdes | Value | Footprint | MPN | Rationale |',
-        '|---|---|---|---|---|',
-        '| J1 | USB_C_Receptacle | Connector_USB:USB_C_Receptacle_GCT_USB4105 | USB4105-GF-A | 5V 3A sink receptacle |',
-        '| R1 | 5.1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-075K1L | CC1 Rd pull-down |',
-        '| R2 | 5.1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-075K1L | CC2 Rd pull-down |',
-        '| F1 | 3A | Fuse:Fuse_1812_4532Metric | MF-MSMF300/24X-2 | Output short protection |',
-        '| D1 | GREEN | LED_SMD:LED_0603_1608Metric | LTST-C191KGKT | Power indicator |',
-        '| R3 | 1k | Resistor_SMD:R_0603_1608Metric | RC0603FR-071KL | LED current limit |',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
-  } else if (stageRequest.includes('schematic')) {
-    const cfg = JSON.parse(await readFile(path.join(repoRoot, '.copperhead', 'config.json'), 'utf8')) as {
-      schematic?: string;
-    };
-    const schPath = path.join(repoRoot, cfg.schematic ?? 'hardware/board.kicad_sch');
-    await mkdir(path.dirname(schPath), { recursive: true });
-    await writeFile(schPath, '(kicad_sch (version 20231120) (generator "copperhead-e2e"))\n', 'utf8');
-    state.schematicHasSymbols = true;
-  } else if (stageRequest.includes('layout-draft')) {
-    await writeFile(
-      path.join(docs, 'LAYOUT.md'),
-      '# Layout\n\n## Draft quality\n\nAll 6 footprints placed inside 30mm x 20mm outline; 0 unrouted connections.\n',
-      'utf8',
-    );
-  } else if (stageRequest.includes('outputs')) {
-    const outDir = path.join(repoRoot, 'outputs');
-    await mkdir(outDir, { recursive: true });
-    await writeFile(path.join(outDir, 'board-F_Cu.gbr'), 'G04 copperhead e2e gerber*\nM02*\n', 'utf8');
-    await writeFile(path.join(outDir, 'BOM.csv'), 'Refdes,Value,MPN\nR1,5.1k,RC0603FR-075K1L\n', 'utf8');
-  } else if (stageRequest.includes('firmware')) {
-    const fwDir = path.join(repoRoot, 'firmware');
-    await mkdir(fwDir, { recursive: true });
-    await writeFile(
-      path.join(fwDir, 'README.md'),
-      '# No firmware\n\nThis USB-C 5V power breakout contains only passive and non-programmable components per SPEC.md and SUBSYSTEMS.md.\n',
-      'utf8',
-    );
-  } else if (stageRequest.includes('devplan')) {
-    await writeFile(
-      path.join(docs, 'DEVPLAN.md'),
-      '# Bring-up & Verification Plan\n\n## Bring-up Steps\n\n1. Inspect solder joints on J1, R1, R2.\n2. Measure VBUS to GND resistance before plugging in.\n3. Connect 5V USB-C charger and verify 5.0V on screw terminal.\n',
-      'utf8',
-    );
+function detectStage(messages: ChatMessage[]): string {
+  const userText = messages
+    .filter((m) => m.role === 'user')
+    .map((m) => (typeof m.content === 'string' ? m.content : ''))
+    .join('\n');
+  for (const s of STAGES) {
+    if (userText.includes(`Request: create pipeline stage: ${s.name}`)) return s.name;
   }
+  return 'unknown';
+}
+
+function defaultStageEdits(stage: string): ToolCall[] {
+  switch (stage) {
+    case 'spec-seed':
+      return [
+        {
+          id: 'w1',
+          name: 'write_file',
+          args: {
+            path: 'docs/SPEC.md',
+            content:
+              '# USB-C Power Breakout Spec\n\n## Budgets\n\n- Output current: 3A continuous\n- Quiescent current: < 2mA\n- Board area: 30mm x 20mm\n',
+          },
+        },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'architecture':
+      return [
+        {
+          id: 'w1',
+          name: 'write_file',
+          args: {
+            path: 'docs/SUBSYSTEMS.md',
+            content:
+              '# Subsystems\n\n## Power Input & CC Termination\n\nUSB-C receptacle with 5.1k Rd resistors on CC1 and CC2.\n\n## Output Protection & Indicator\n\n3A polyfuse and 1k-limited green power LED.\n',
+          },
+        },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'part-selection':
+      return [
+        { id: 'w1', name: 'write_file', args: { path: 'docs/parts.intent.json', content: PARTS_INTENT_JSON } },
+        { id: 'w2', name: 'write_file', args: { path: 'docs/BOM.md', content: BOM_MD } },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'schematic':
+      state.schematicHasSymbols = true;
+      return [
+        {
+          id: 'e1',
+          name: 'edit_file',
+          args: {
+            path: 'hardware/board.kicad_sch',
+            old_string: '(generator "copperhead-e2e")',
+            new_string: '(generator "copperhead-e2e")\n  (symbol (lib_id "Device:R"))',
+          },
+        },
+        { id: 'erc1', name: 'run_erc', args: {} },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'layout-draft':
+      return [
+        {
+          id: 'w1',
+          name: 'write_file',
+          args: {
+            path: 'docs/LAYOUT.md',
+            content:
+              '# Layout\n\n## Draft quality\n\nAll 6 footprints placed inside 30mm x 20mm outline; 0 unrouted connections.\n',
+          },
+        },
+        { id: 'drc1', name: 'run_drc', args: {} },
+        { id: 'erc1', name: 'run_erc', args: {} },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'outputs':
+      return [
+        { id: 'w1', name: 'write_file', args: { path: 'outputs/board-F_Cu.gbr', content: 'G04 copperhead e2e gerber*\nM02*\n' } },
+        { id: 'w2', name: 'write_file', args: { path: 'outputs/BOM.csv', content: 'Refdes,Value,MPN\nR1,5.1k,RC0603FR-075K1L\n' } },
+      ];
+    case 'firmware':
+      return [
+        {
+          id: 'w1',
+          name: 'write_file',
+          args: {
+            path: 'firmware/README.md',
+            content:
+              '# No firmware\n\nThis USB-C 5V power breakout contains only passive and non-programmable components per SPEC.md and SUBSYSTEMS.md.\n',
+          },
+        },
+        { id: 'erc1', name: 'run_erc', args: {} },
+        { id: 'drc1', name: 'run_drc', args: {} },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    case 'devplan':
+      return [
+        {
+          id: 'w1',
+          name: 'write_file',
+          args: {
+            path: 'docs/DEVPLAN.md',
+            content:
+              '# Bring-up & Verification Plan\n\n## Bring-up Steps\n\n1. Inspect solder joints on J1, R1, R2.\n2. Measure VBUS to GND resistance before plugging in.\n3. Connect 5V USB-C charger and verify 5.0V on screw terminal.\n',
+          },
+        },
+        { id: 'erc1', name: 'run_erc', args: {} },
+        { id: 'drc1', name: 'run_drc', args: {} },
+        { id: 'd1', name: 'check_drift', args: {} },
+      ];
+    default:
+      return [];
+  }
+}
+
+function makeScriptedProvider(seenStages: string[]): Provider {
+  let turn = 0;
+  let stageName = 'unknown';
+
+  return {
+    name: 'scripted-e2e',
+    chat: async (messages: ChatMessage[]): Promise<ProviderResponse> => {
+      turn++;
+      if (turn === 1) {
+        stageName = detectStage(messages);
+        seenStages.push(`create pipeline stage: ${stageName}`);
+        return {
+          text: `Proposing change for ${stageName}`,
+          toolCalls: [
+            {
+              id: 'p1',
+              name: 'propose_change',
+              args: {
+                id: `e2e-${stageName}`,
+                why: `Execute ${stageName} stage`,
+                what_changes: `- Complete ${stageName}`,
+                tasks: `- [x] ${stageName}`,
+              },
+            },
+            { id: 'v1', name: 'validate_change', args: {} },
+          ],
+          usage: { inputTokens: 100, outputTokens: 40 },
+        };
+      }
+      if (turn === 2) {
+        const overridden = state.stageToolOverride?.(stageName);
+        const toolCalls = overridden ?? defaultStageEdits(stageName);
+        return {
+          text: `Applying artifacts for ${stageName}`,
+          toolCalls,
+          usage: { inputTokens: 120, outputTokens: 50 },
+        };
+      }
+      return {
+        text: `Finishing ${stageName}`,
+        toolCalls: [
+          {
+            id: 'f1',
+            name: 'finish',
+            args: { outcome: 'done', summary: `${stageName} complete` },
+          },
+        ],
+        usage: { inputTokens: 80, outputTokens: 20 },
+      };
+    },
+  };
 }
 
 beforeEach(() => {
@@ -366,8 +479,8 @@ beforeEach(() => {
   state.legibilityErrors = 0;
   state.driftCount = 0;
   state.boardMatches = true;
-  state.stageHandler = null;
-  mockRunAgentLoop.mockReset();
+  state.stageToolOverride = null;
+  mockMakeProvider.mockReset();
   mockDiagnose.mockReset();
   mockDiagnose.mockResolvedValue({ verdict: 'abort', reason: 'e2e stop' });
 });
@@ -376,22 +489,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('copperhead create 8-stage E2E pipeline (#66)', () => {
-  it('completes all 8 stages on examples/simple/usb-c-breakout.md, writes provenance, JLCPCB BOM, and run report', async () => {
+describe('copperhead create 8-stage E2E orchestration (#66)', () => {
+  it('completes all 8 stages via real runAgentLoop, writes provenance, JLCPCB BOM, 8 stage commits, and run report', async () => {
     const { repo, cleanup } = await createTempGitRepo();
     const logs: string[] = [];
     const seenStages: string[] = [];
 
     try {
-      mockRunAgentLoop.mockImplementation(async (opts) => {
-        seenStages.push(opts.request);
-        await fulfillStageArtifacts(opts.repoRoot, opts.request);
-        if (opts.stageGate) {
-          const gap = await opts.stageGate();
-          expect(gap).toBeNull();
-        }
-        return okResult();
-      });
+      mockMakeProvider.mockImplementation(() => makeScriptedProvider(seenStages));
 
       const res = await runCreate({
         repoRoot: repo,
@@ -400,9 +505,17 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
         log: (line) => logs.push(line),
       });
 
-      expect(res.ok).toBe(true);
+      expect(res.ok, logs.slice(-45).join('\n')).toBe(true);
       expect(res.completed).toEqual(STAGES.map((s) => s.name));
       expect(seenStages).toEqual(STAGES.map((s) => `create pipeline stage: ${s.name}`));
+
+      // Real runAgentLoop commits each stage cleanly to git (init + 8 stage commits = 9)
+      const { stdout: gitLogOut } = await execa('git', ['log', '--oneline'], { cwd: repo });
+      const commitLines = gitLogOut.trim().split(/\r?\n/);
+      expect(commitLines).toHaveLength(9);
+      for (const s of STAGES) {
+        expect(commitLines.some((l) => l.includes(`copperhead: create pipeline stage: ${s.name}`))).toBe(true);
+      }
 
       // Brief provenance recorded
       const briefShaFile = path.join(repo, 'docs', 'BRIEF.sha256');
@@ -481,12 +594,25 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
       state.driftCount = 0;
       state.legibilityErrors = 0;
 
-      mockRunAgentLoop.mockImplementation(async (opts) => {
-        await fulfillStageArtifacts(opts.repoRoot, opts.request);
-        // Simulate an agent that leaves the schematic empty despite ERC reporting clean
-        if (opts.request.includes('schematic')) state.schematicHasSymbols = false;
-        return okResult();
-      });
+      state.stageToolOverride = (stage) => {
+        if (stage !== 'schematic') return null;
+        state.schematicHasSymbols = false;
+        return [
+          {
+            id: 'e1',
+            name: 'edit_file',
+            args: {
+              path: 'hardware/board.kicad_sch',
+              old_string: '(generator "copperhead-e2e")',
+              new_string: '(generator "copperhead-e2e-empty")',
+            },
+          },
+          { id: 'erc1', name: 'run_erc', args: {} },
+          { id: 'd1', name: 'check_drift', args: {} },
+        ];
+      };
+
+      mockMakeProvider.mockImplementation(() => makeScriptedProvider([]));
 
       const res = await runCreate({
         repoRoot: repo,
@@ -499,25 +625,32 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
       expect(res.completed).toEqual(['spec-seed', 'architecture', 'part-selection']);
       expect(res.completed).not.toContain('schematic');
       expect(res.completed).not.toContain('devplan');
+      const schematicStage = STAGES.find((s) => s.name === 'schematic')!;
+      expect(await schematicStage.isComplete(repo, 'docs')).toBe(false);
     } finally {
       await cleanup();
     }
   });
 
-  it('fails loudly when a stage wedges with outcome=success but unmet contract', async () => {
+  it('fails loudly when a stage wedges with outcome=done but unmet contract', async () => {
     const { repo, cleanup } = await createTempGitRepo();
     try {
-      mockRunAgentLoop.mockImplementation(async (opts) => {
-        if (opts.request.includes('spec-seed')) {
-          const docs = path.join(opts.repoRoot, 'docs');
-          await mkdir(docs, { recursive: true });
-          // Placeholder-only Budgets section must NOT satisfy spec-seed
-          await writeFile(path.join(docs, 'SPEC.md'), '# Spec\n\n## Budgets\n\n<!-- TODO -->\n', 'utf8');
-          return okResult();
-        }
-        await fulfillStageArtifacts(opts.repoRoot, opts.request);
-        return okResult();
-      });
+      state.stageToolOverride = (stage) => {
+        if (stage !== 'spec-seed') return null;
+        return [
+          {
+            id: 'w1',
+            name: 'write_file',
+            args: {
+              path: 'docs/SPEC.md',
+              content: '# Spec\n\n## Budgets\n\n<!-- TODO -->\n',
+            },
+          },
+          { id: 'd1', name: 'check_drift', args: {} },
+        ];
+      };
+
+      mockMakeProvider.mockImplementation(() => makeScriptedProvider([]));
 
       const res = await runCreate({
         repoRoot: repo,
@@ -528,22 +661,38 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
 
       expect(res.ok).toBe(false);
       expect(res.completed).toEqual([]);
+      // Control check: isComplete rejects placeholder Budgets and accepts valid SPEC.md
+      const specSeed = STAGES.find((s) => s.name === 'spec-seed')!;
+      expect(await specSeed.isComplete(repo, 'docs')).toBe(false);
+      await writeFile(
+        path.join(repo, 'docs', 'SPEC.md'),
+        '# USB-C Power Breakout Spec\n\n## Budgets\n\n- Output current: 3A continuous\n',
+        'utf8',
+      );
+      expect(await specSeed.isComplete(repo, 'docs')).toBe(true);
     } finally {
       await cleanup();
     }
   });
 
-  it('fails loudly when outputs stage creates an empty outputs directory and never reaches devplan', async () => {
+  it('fails loudly when outputs stage writes no gerbers and never reaches devplan', async () => {
     const { repo, cleanup } = await createTempGitRepo();
     try {
-      mockRunAgentLoop.mockImplementation(async (opts) => {
-        if (opts.request.includes('outputs')) {
-          await mkdir(path.join(opts.repoRoot, 'outputs'), { recursive: true });
-          return okResult();
-        }
-        await fulfillStageArtifacts(opts.repoRoot, opts.request);
-        return okResult();
-      });
+      state.stageToolOverride = (stage) => {
+        if (stage !== 'outputs') return null;
+        return [
+          {
+            id: 'w1',
+            name: 'write_file',
+            args: {
+              path: 'outputs/README.txt',
+              content: 'placeholder without gerbers',
+            },
+          },
+        ];
+      };
+
+      mockMakeProvider.mockImplementation(() => makeScriptedProvider([]));
 
       const res = await runCreate({
         repoRoot: repo,
@@ -556,6 +705,8 @@ describe('copperhead create 8-stage E2E pipeline (#66)', () => {
       expect(res.completed).toEqual(['spec-seed', 'architecture', 'part-selection', 'schematic', 'layout-draft']);
       expect(res.completed).not.toContain('outputs');
       expect(res.completed).not.toContain('devplan');
+      const outputsStage = STAGES.find((s) => s.name === 'outputs')!;
+      expect(await outputsStage.isComplete(repo, 'docs')).toBe(false);
     } finally {
       await cleanup();
     }
