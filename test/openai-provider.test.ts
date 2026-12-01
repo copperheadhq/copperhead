@@ -79,6 +79,21 @@ describe('OpenAIProvider — wire contract', () => {
       const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
       expect(turn.usage).toEqual({ inputTokens: 200, outputTokens: 7, cachedInputTokens: 128 });
     });
+    // Azure OpenAI also reports what a request wrote to the cache, the shape
+    // a live gpt-5.6-sol call returned on a cold 2,417-token prompt.
+    const written = {
+      ...completion({ role: 'assistant', content: 'ok' }),
+      usage: {
+        prompt_tokens: 2417,
+        completion_tokens: 4,
+        total_tokens: 2421,
+        prompt_tokens_details: { audio_tokens: 0, cache_write_tokens: 2414, cached_tokens: 0 },
+      },
+    };
+    await withStubApi(written, async (p) => {
+      const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
+      expect(turn.usage).toEqual({ inputTokens: 2417, outputTokens: 4, cachedInputTokens: 0, cacheWriteTokens: 2414 });
+    });
     await withStubApi(completion({ role: 'assistant', content: 'ok' }), async (p) => {
       const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
       expect(turn.usage).not.toHaveProperty('cachedInputTokens');

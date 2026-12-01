@@ -30,7 +30,11 @@ export interface Turn {
      * is not the same as zero: a cost computed without it can only be a bound.
      */
     cachedInputTokens?: number;
-    /** Of `inputTokens`, how many the provider wrote to its prompt cache (Anthropic's `cache_creation_input_tokens`), when it says. */
+    /**
+     * Of `inputTokens`, how many the provider wrote to its prompt cache, when it
+     * says: Anthropic's `cache_creation_input_tokens`, Azure OpenAI's
+     * `prompt_tokens_details.cache_write_tokens`.
+     */
     cacheWriteTokens?: number;
   };
   /**

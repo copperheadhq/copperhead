@@ -125,16 +125,16 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
   it('run-end totals the cached share of input when the provider reports it (AC-8.5)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
-      const cachedSpin = (id: string, cached: number): Turn => ({ ...spin(id), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: cached } });
-      const res = await runAgentLoop(
-        loopOpts(repo, new ScriptedProvider([cachedSpin('a', 0), cachedSpin('b', 800)]), [], { maxTurns: 2 }),
-      );
+      // Turn 1 writes the prompt to the cache; turn 2 reads it back.
+      const cold: Turn = { ...spin('a'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0, cacheWriteTokens: 950 } };
+      const warm: Turn = { ...spin('b'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 800 } };
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([cold, warm]), [], { maxTurns: 2 }));
       const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
       expect(end.tokensIn).toBe(2000);
       expect(end.cachedTokensIn).toBe(800);
-      expect(end).not.toHaveProperty('cacheWriteTokensIn');
+      expect(end.cacheWriteTokensIn).toBe(950);
       expect(end.perTurn).toEqual([
-        { turn: 1, in: 1000, out: 200, cached: 0 },
+        { turn: 1, in: 1000, out: 200, cached: 0, written: 950 },
         { turn: 2, in: 1000, out: 200, cached: 800 },
       ]);
       const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
