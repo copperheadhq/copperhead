@@ -159,6 +159,7 @@ export async function makeProvider(
     return new OpenAIProvider(compatModel, {
       baseURL: settings.baseURL,
       apiKeyEnv: settings.apiKeyEnv,
+      ...(settings.api ? { api: settings.api } : {}),
     });
   }
   if (model === 'codex' || model.startsWith('codex:')) {
@@ -364,7 +365,11 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       path.join(repoRoot, CONFIG_DIR, 'llm-cache'),
       log,
       opts.model,
-      isCompatModel(opts.model) ? compatSettings.baseURL : undefined,
+      // The Responses API at the same base URL is a different endpoint, with a
+      // different reply shape; a Chat Completions key stays byte-identical.
+      isCompatModel(opts.model) && compatSettings.baseURL
+        ? `${compatSettings.baseURL}${compatSettings.api === 'responses' ? ' (responses)' : ''}`
+        : undefined,
     );
   }
   providers.add(provider);

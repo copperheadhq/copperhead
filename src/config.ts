@@ -72,6 +72,12 @@ export interface CopperheadConfig {
    * environment (AC-4.1).
    */
   apiKeyEnv?: string;
+  /**
+   * Which OpenAI API the `compat` route speaks: `chat` (Chat Completions, the
+   * default) or `responses`. Some reasoning models accept function tools only
+   * on the Responses API (Azure OpenAI's gpt-6-astra, for one).
+   */
+  compatApi?: CompatApi;
   /** Content hashes of generated docs, for init idempotency (AC-1.4). */
   generatedHashes?: Record<string, string>;
   /**
@@ -151,6 +157,7 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     llmCache: raw.llmCache !== false,
     ...(typeof raw.baseURL === 'string' && raw.baseURL.trim() ? { baseURL: raw.baseURL.trim() } : {}),
     ...(typeof raw.apiKeyEnv === 'string' && raw.apiKeyEnv.trim() ? { apiKeyEnv: raw.apiKeyEnv.trim() } : {}),
+    ...(typeof raw.compatApi === 'string' && raw.compatApi.trim() ? { compatApi: raw.compatApi.trim() as CompatApi } : {}),
     ...(raw.generatedHashes ? { generatedHashes: raw.generatedHashes } : {}),
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
@@ -226,12 +233,18 @@ export function resolveModel(flag: string | undefined, config: CopperheadConfig,
   );
 }
 
+/** The OpenAI API a `compat` route speaks. */
+export type CompatApi = 'chat' | 'responses';
+const COMPAT_APIS: readonly CompatApi[] = ['chat', 'responses'];
+
 /** Where an OpenAI-compatible run points, and which variable holds its key. */
 export interface CompatSettings {
   /** Endpoint base URL; undefined means the client's own default (OpenAI). */
   baseURL?: string;
   /** Name of the env var holding the key. Never the key itself. */
   apiKeyEnv: string;
+  /** Set only for the Responses API; absent means Chat Completions. */
+  api?: 'responses';
 }
 
 /** The credential variable used when nothing else is configured. */
@@ -246,7 +259,11 @@ export const DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY';
 export function resolveCompatSettings(config: CopperheadConfig, env = process.env): CompatSettings {
   const baseURL = env.COPPERHEAD_BASE_URL?.trim() || config.baseURL?.trim();
   const apiKeyEnv = env.COPPERHEAD_API_KEY_ENV?.trim() || config.apiKeyEnv?.trim() || DEFAULT_API_KEY_ENV;
-  return { ...(baseURL ? { baseURL } : {}), apiKeyEnv };
+  const api = (env.COPPERHEAD_COMPAT_API?.trim() || config.compatApi?.trim() || 'chat') as CompatApi;
+  if (!COMPAT_APIS.includes(api)) {
+    throw new Error(`compat API "${api}" is not one of ${COMPAT_APIS.join(', ')} (COPPERHEAD_COMPAT_API or "compatApi" in .copperhead/config.json)`);
+  }
+  return { ...(baseURL ? { baseURL } : {}), apiKeyEnv, ...(api === 'responses' ? { api } : {}) };
 }
 
 /**

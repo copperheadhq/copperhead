@@ -56,3 +56,22 @@ The response cache SHALL key a `compat:<model-id>` turn on its resolved `baseURL
 - **GIVEN** a cached turn for `gpt-5` from before this endpoint-scoping existed
 - **WHEN** the same conversation is re-run as `gpt-5`, regardless of any `COPPERHEAD_BASE_URL` set in the environment
 - **THEN** the cache hits exactly as it did before, since a non-`compat` model's key never includes `baseURL`
+
+### Requirement: A compat endpoint can be reached over the Responses API
+
+The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (or `compatApi` in config) is `responses`, and Chat Completions otherwise. A Responses request SHALL be stateless and SHALL carry the reasoning a previous turn returned back to the endpoint ahead of that turn's tool calls. A client SHALL retry a compat request that is rate-limited, honouring the endpoint's retry-after, before failing the turn.
+
+#### Scenario: a model that takes tools only on /responses
+
+- **WHEN** `COPPERHEAD_COMPAT_API=responses` and the model is `compat:gpt-6-astra` on an Azure OpenAI endpoint that refuses function tools with reasoning on Chat Completions
+- **THEN** each turn posts to `/responses` with `store: false`, function tools and `include: ["reasoning.encrypted_content"]`, and the next turn's input holds the previous turn's reasoning items before its `function_call` items and their `function_call_output` results
+
+#### Scenario: an unknown compat API is refused
+
+- **WHEN** `COPPERHEAD_COMPAT_API` is set to a value other than `chat` or `responses`
+- **THEN** settings resolution fails naming both choices, before any request
+
+#### Scenario: a per-deployment token limit is waited out
+
+- **WHEN** a compat endpoint answers a turn with 429 and a retry-after
+- **THEN** the client retries after that interval, for up to eight attempts, rather than ending the run with `provider-error`

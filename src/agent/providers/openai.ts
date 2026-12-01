@@ -7,12 +7,25 @@ export interface OpenAIProviderOptions {
   baseURL?: string | undefined;
   /** Name of the env var holding the key. Never the key itself. */
   apiKeyEnv?: string | undefined;
+  /** `responses` speaks the Responses API instead of Chat Completions. */
+  api?: 'responses' | undefined;
 }
+
+/**
+ * SDK retries on a compatible endpoint. A hosted endpoint's per-deployment
+ * token limit is routinely smaller than copperhead's per-turn context (Azure
+ * OpenAI defaults to 200k tokens a minute for some deployments), so a 429 is
+ * an ordinary wait rather than a failure. The SDK honours the endpoint's
+ * retry-after; eight attempts outlast a minute's window. The direct OpenAI
+ * route keeps the SDK default.
+ */
+export const COMPAT_MAX_RETRIES = 8;
 
 export class OpenAIProvider implements Provider {
   readonly name: string;
   private readonly apiKey: string | undefined;
   private readonly baseURL: string | undefined;
+  private readonly api: 'responses' | undefined;
 
   constructor(
     private readonly model = 'gpt-5',
@@ -25,6 +38,7 @@ export class OpenAIProvider implements Provider {
     // fake values through the `env` argument, not through opts.
     const keyEnv = opts.apiKeyEnv ?? DEFAULT_API_KEY_ENV;
     this.baseURL = opts.baseURL;
+    this.api = opts.api;
     // A compat endpoint must be structurally ineligible for the paid
     // OpenAI/Anthropic failover in otherProvider() (loop.ts) — it is not
     // OpenAI, and a rate limit there must never silently redirect a run the
@@ -45,8 +59,9 @@ export class OpenAIProvider implements Provider {
       // A local endpoint may legitimately have no key, but the client still
       // wants a non-empty string, so send a placeholder it will never check.
       apiKey: this.apiKey ?? 'no-key-required',
-      ...(this.baseURL ? { baseURL: this.baseURL } : {}),
+      ...(this.baseURL ? { baseURL: this.baseURL, maxRetries: COMPAT_MAX_RETRIES } : {}),
     });
+    if (this.api === 'responses') return chatResponses(client, this.model, messages, tools, opts);
     const res = await client.chat.completions.create({
       model: this.model,
       max_completion_tokens: opts.maxTokens ?? 8192,
@@ -140,4 +155,103 @@ export function parseToolCall(t: Record<string, unknown>): ToolCall {
     args: safeParse(fn.arguments),
     ...(Object.keys(extra).length ? { extra } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// The Responses API (compat route, `api: 'responses'`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Reasoning items a Responses turn produced, kept on the first tool call so
+ * the next turn can hand them back: a reasoning model that calls tools expects
+ * its reasoning before its calls. Requests are stateless (`store: false`), so
+ * the items carry their reasoning encrypted, which the endpoint can read back
+ * and no one else can.
+ */
+const REASONING_KEY = 'responsesReasoning';
+
+type ResponsesClient = { responses: { create: (body: Record<string, unknown>, opts?: { signal?: AbortSignal }) => Promise<unknown> } };
+
+/** copperhead's message history as Responses input items. */
+export function toResponsesInput(messages: Msg[]): Array<Record<string, unknown>> {
+  const items: Array<Record<string, unknown>> = [];
+  for (const m of messages) {
+    switch (m.role) {
+      case 'system':
+      case 'user':
+        items.push({ role: m.role, content: m.content });
+        break;
+      case 'assistant': {
+        if (m.content) items.push({ role: 'assistant', content: m.content });
+        for (const [i, t] of (m.toolCalls ?? []).entries()) {
+          const reasoning = i === 0 ? t.extra?.[REASONING_KEY] : undefined;
+          if (Array.isArray(reasoning)) items.push(...(reasoning as Array<Record<string, unknown>>));
+          items.push({ type: 'function_call', call_id: t.id, name: t.name, arguments: JSON.stringify(t.args) });
+        }
+        break;
+      }
+      case 'tool':
+        items.push({ type: 'function_call_output', call_id: m.toolCallId, output: m.content });
+        break;
+    }
+  }
+  return items;
+}
+
+/** A Responses reply as a copperhead Turn. */
+export function fromResponsesOutput(res: Record<string, unknown>): Turn {
+  const output = Array.isArray(res['output']) ? (res['output'] as Array<Record<string, unknown>>) : [];
+  const reasoning = output.filter((o) => o['type'] === 'reasoning');
+  const texts: string[] = [];
+  const toolCalls: ToolCall[] = [];
+  for (const o of output) {
+    if (o['type'] === 'message' && Array.isArray(o['content'])) {
+      for (const c of o['content'] as Array<Record<string, unknown>>) {
+        if (c['type'] === 'output_text' && typeof c['text'] === 'string') texts.push(c['text']);
+      }
+    } else if (o['type'] === 'function_call') {
+      toolCalls.push({
+        id: String(o['call_id'] ?? o['id']),
+        name: String(o['name']),
+        args: safeParse(String(o['arguments'] ?? '{}')),
+        ...(toolCalls.length === 0 && reasoning.length > 0 ? { extra: { [REASONING_KEY]: reasoning } } : {}),
+      });
+    }
+  }
+  const usage = (res['usage'] ?? {}) as {
+    input_tokens?: number;
+    output_tokens?: number;
+    input_tokens_details?: { cached_tokens?: number | null; cache_write_tokens?: number | null } | null;
+  };
+  const cached = usage.input_tokens_details?.cached_tokens;
+  const written = usage.input_tokens_details?.cache_write_tokens;
+  return {
+    text: texts.length ? texts.join('\n') : null,
+    toolCalls,
+    usage: {
+      inputTokens: usage.input_tokens ?? 0,
+      outputTokens: usage.output_tokens ?? 0,
+      ...(typeof cached === 'number' ? { cachedInputTokens: cached } : {}),
+      ...(typeof written === 'number' ? { cacheWriteTokens: written } : {}),
+    },
+  };
+}
+
+async function chatResponses(client: unknown, model: string, messages: Msg[], tools: ToolSchema[], opts: ChatOpts): Promise<Turn> {
+  const res = await (client as ResponsesClient).responses.create(
+    {
+      model,
+      input: toResponsesInput(messages),
+      max_output_tokens: opts.maxTokens ?? 8192,
+      // Stateless: the endpoint keeps nothing, and the reasoning comes back
+      // encrypted so the next turn can replay it (REASONING_KEY).
+      store: false,
+      include: ['reasoning.encrypted_content'],
+      ...(tools.length
+        ? { tools: tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })) }
+        : {}),
+    },
+    opts.signal ? { signal: opts.signal } : undefined,
+  );
+  return fromResponsesOutput(res as Record<string, unknown>);
 }
