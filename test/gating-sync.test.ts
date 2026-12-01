@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
-import { writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { runInit } from '../src/memory/scaffold.js';
 import { loadConfig } from '../src/config.js';
 import { availableTools, dispatchTool, dispatchToolResult, registry, type RunContext } from '../src/agent/tools.js';
@@ -42,33 +42,59 @@ async function makeCtx(repo: string): Promise<RunContext> {
 }
 
 describe('spec gating: structural edit lock (invariant 1)', () => {
-  it.runIf(process.env.COPPERHEAD_TEST_OPENSPEC === '1')('validates real OpenSpec deltas before exposing edit tools', async () => {
+  it.runIf(process.env.COPPERHEAD_TEST_OPENSPEC === '1').each(['add-indicator', 'add-power-indicator'])(
+    'validates a corrected OpenSpec proposal as %s before exposing edit tools',
+    async (correctedId) => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        const initialized = await openspecInit(repo);
+        expect(initialized.ok, initialized.output).toBe(true);
+        const ctx = await makeCtx(repo);
+        const proposal = { id: 'add-indicator', why: 'Show power', what_changes: '- Add a power indicator', tasks: '- [ ] Draw LED' };
+        await dispatchTool(ctx, 'propose_change', {
+          ...proposal,
+          specs: [{ capability: 'invalid-power', content: '# Missing requirement delta' }],
+        });
+        expect(await dispatchTool(ctx, 'validate_change', {})).toContain('validation FAILED');
+        expect(ctx.editsUnlocked).toBe(false);
+
+        const content = [
+          '## ADDED Requirements',
+          '### Requirement: Power indicator',
+          'The board SHALL show when the output is powered.',
+          '#### Scenario: Power present',
+          '- **WHEN** power is present at the output',
+          '- **THEN** the LED lights',
+          '',
+        ].join('\n');
+        await dispatchTool(ctx, 'propose_change', { ...proposal, id: correctedId, specs: [{ capability: 'power', content }] });
+        expect(await readFile(path.join(repo, 'openspec', 'changes', correctedId, 'specs', 'power', 'spec.md'), 'utf8')).toBe(content);
+        expect(ctx.editsUnlocked).toBe(false);
+        expect(await dispatchTool(ctx, 'validate_change', {})).toContain('edit tools are now unlocked');
+        expect(ctx.editsUnlocked).toBe(true);
+        const workspace = await openspecValidate(repo);
+        expect(workspace.ok, workspace.output).toBe(true);
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it('replaces only delta files created by this run in a pre-existing proposal', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
-      const initialized = await openspecInit(repo);
-      expect(initialized.ok, initialized.output).toBe(true);
       const ctx = await makeCtx(repo);
-      const proposal = { id: 'add-indicator', why: 'Show power', what_changes: '- Add a power indicator', tasks: '- [ ] Draw LED' };
-      await dispatchTool(ctx, 'propose_change', proposal);
-      expect(await dispatchTool(ctx, 'validate_change', {})).toContain('validation FAILED');
-      expect(ctx.editsUnlocked).toBe(false);
-
-      const content = [
-        '## ADDED Requirements',
-        '### Requirement: Power indicator',
-        'The board SHALL show when the output is powered.',
-        '#### Scenario: Power present',
-        '- **WHEN** power is present at the output',
-        '- **THEN** the LED lights',
-        '',
-      ].join('\n');
-      await dispatchTool(ctx, 'propose_change', { ...proposal, specs: [{ capability: 'power', content }] });
-      expect(await readFile(path.join(repo, 'openspec', 'changes', 'add-indicator', 'specs', 'power', 'spec.md'), 'utf8')).toBe(content);
-      expect(ctx.editsUnlocked).toBe(false);
-      expect(await dispatchTool(ctx, 'validate_change', {})).toContain('edit tools are now unlocked');
-      expect(ctx.editsUnlocked).toBe(true);
-      const workspace = await openspecValidate(repo);
-      expect(workspace.ok, workspace.output).toBe(true);
+      const proposal = { id: 'power-plan', why: 'Show power', what_changes: '- Add LED', tasks: '- [ ] Draw LED' };
+      const specs = path.join(repo, 'openspec', 'changes', proposal.id, 'specs');
+      const existing = path.join(specs, 'keep', 'spec.md');
+      await mkdir(path.dirname(existing), { recursive: true });
+      await writeFile(existing, 'Existing delta\n');
+      await dispatchTool(ctx, 'propose_change', { ...proposal, specs: [{ capability: 'previous', content: 'Previous draft' }] });
+      await dispatchTool(ctx, 'propose_change', { ...proposal, specs: [{ capability: 'next', content: 'Next draft' }] });
+      await expect(readFile(path.join(specs, 'previous', 'spec.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(existing, 'utf8')).toBe('Existing delta\n');
+      await dispatchTool(ctx, 'propose_change', { ...proposal, id: 'another-plan' });
+      expect(await readFile(existing, 'utf8')).toBe('Existing delta\n');
     } finally {
       await cleanup();
     }

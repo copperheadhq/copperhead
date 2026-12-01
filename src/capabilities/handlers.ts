@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { writeFile, mkdir, appendFile, readFile } from 'node:fs/promises';
+import { writeFile, mkdir, appendFile, readFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../agent/filetools.js';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
 import { runErc, runDrc, unroutedCount, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile } from '../kicad/cli.js';
@@ -247,7 +247,9 @@ export const HANDLERS: HandlerDef[] = [
         }
       }
       const dir = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id));
-      await mkdir(dir, { recursive: true });
+      const currentDraft = ctx.changeId === id ? ctx.proposalDraft : undefined;
+      const createdDirectory = (await mkdir(dir, { recursive: true })) !== undefined;
+      const draft = currentDraft ?? { createdDirectory, createdSpecs: new Set<string>() };
       const auto = ctx.interactive ? '' : '\n> Marker: AUTO (autonomous mode; auto-approved, reviewable after the fact)\n';
       await writeFile(
         path.join(dir, 'proposal.md'),
@@ -258,9 +260,29 @@ export const HANDLERS: HandlerDef[] = [
       for (const [capability, content] of specs) {
         const specDir = path.join(dir, 'specs', capability);
         await mkdir(specDir, { recursive: true });
-        await writeFile(path.join(specDir, 'spec.md'), `${content.trimEnd()}\n`, 'utf8');
+        const specPath = path.join(specDir, 'spec.md');
+        const existed = existsSync(specPath);
+        await writeFile(specPath, `${content.trimEnd()}\n`, 'utf8');
+        if (!existed) draft.createdSpecs.add(capability);
+      }
+      if (Array.isArray(args.specs)) {
+        for (const capability of draft.createdSpecs) {
+          if (specs.has(capability)) continue;
+          await rm(path.join(dir, 'specs', capability, 'spec.md'), { force: true });
+          draft.createdSpecs.delete(capability);
+        }
+      }
+      if (ctx.changeId && ctx.changeId !== id && ctx.proposalDraft?.createdDirectory && !ctx.proposalValidated) {
+        const previous = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', ctx.changeId));
+        if (existsSync(previous)) {
+          const retained = await mkdtemp(path.join(ctx.transcript.dir, 'superseded-'));
+          await rename(previous, path.join(retained, ctx.changeId));
+        }
       }
       ctx.changeId = id;
+      ctx.proposalDraft = draft;
+      ctx.proposalValidated = false;
+      ctx.editsUnlocked = false;
       return `proposal written to openspec/changes/${id}/ — now call validate_change`;
     },
   },

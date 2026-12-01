@@ -36,6 +36,8 @@ export interface RunContext {
   editsUnlocked: boolean;
   changeId: string | null;
   proposalValidated: boolean;
+  /** Files and directory ownership for the current proposal in this run. */
+  proposalDraft?: { createdDirectory: boolean; createdSpecs: Set<string> };
   filesTouched: Set<string>;
   decisions: string[];
   lastErc: CheckReport | null;

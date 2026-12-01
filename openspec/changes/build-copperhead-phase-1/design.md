@@ -55,6 +55,8 @@ Tools are defined once as `{ name, description, jsonSchema, handler }` in `src/a
 
 ### D7 — Spec-gating: OpenSpec as subprocess, proposal-as-plan
 
+During proposal retries, the run tracks ownership of each delta file it creates. An explicit replacement list removes omitted files it owns. A different change ID moves a superseded, unvalidated directory created by the run into the transcript directory for inspection.
+
 The plan step of `do` *is* the OpenSpec proposal: the agent (with only read/search/openspec tools available) writes `openspec/changes/<id>/`, then the loop runs `openspec validate --change <id>`. On pass, the tool registry unlocks edit tools (D2); in `--interactive` mode a y/n prompt sits between validation and unlock. Archive runs in the same code path as the commit. OpenSpec is invoked via execa exactly like kicad-cli — no library coupling. If the target repo lacks `openspec/`, `init`/`create` run `openspec init` once.
 
 ### D8 — Constraint registry: same-turn dual write

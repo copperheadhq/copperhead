@@ -245,6 +245,8 @@ OpenSpec is never user-triggered; copperhead drives it as subprocess tools (same
 | `check` | `openspec validate --all` | Part of the standard gate set |
 | `--interactive` only | pause after proposal validation | Human y/n before edits unlock — the single manual trigger |
 
+An explicit replacement delta list removes omitted delta files created by the current run. Switching proposal IDs moves an unvalidated change created by this run to the run transcript directory. Pre-existing changes stay in the workspace.
+
 This kills the last "docs drift" failure mode: requirements (openspec) → budgets (SPEC.md) → constraints (constraints.json) → design (KiCad) form a chain where every link is checked by tooling, not memory.
 
 ## 3. CLI surface (Phase 1)
