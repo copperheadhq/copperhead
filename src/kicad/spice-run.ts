@@ -278,11 +278,11 @@ export async function spiceDeckProblems(
 
 export function spiceScopeProblems(block: SimulationBlock, nets: string[], sheets: string[]): string[] {
   const netSet = new Set(nets.map((n) => n.toLowerCase()));
-  const sheetSet = new Set(sheets.map((s) => s.toLowerCase()));
   if (block.scope.kind === 'sheet') {
-    const want = block.scope.sheet.toLowerCase();
-    const hit = [...sheetSet].some((s) => s === want || s.endsWith(want) || want.endsWith(s));
-    if (!hit) {
+    // Bare names: KiCad writes `/Power/`, listSymbols gives the sheet's own name
+    // (`Reference` for `/Power/Reference`), and `/` is the root.
+    const sheetSet = new Set(sheets.map(bareSheetName));
+    if (!sheetSet.has(bareSheetName(block.scope.sheet))) {
       return [`Simulation block line ${block.line}: sheet "${block.scope.sheet}" is not in the schematic`];
     }
     return [];
@@ -290,6 +290,12 @@ export function spiceScopeProblems(block: SimulationBlock, nets: string[], sheet
   return block.scope.nets
     .filter((n) => !netSet.has(n.toLowerCase()))
     .map((n) => `Simulation block line ${block.line}: net "${n}" is not in the schematic`);
+}
+
+/** The last path segment, lowercased, without slashes; `''` for the root. */
+function bareSheetName(sheet: string): string {
+  const parts = sheet.trim().toLowerCase().split('/').filter((p) => p.length > 0);
+  return parts[parts.length - 1] ?? '';
 }
 
 export function formatSpiceGate(report: SpiceGateReport): string[] {

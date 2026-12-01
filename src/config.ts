@@ -2,11 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-/**
- * Optional `legibility` block: checker thresholds and per-family severity
- * overrides (`off` disables a family). Unknown keys and invalid values are
- * ignored by the checker's own sanitizer, so a config typo cannot crash a run.
- */
+/** Optional `spice` block for `check --spice`. Mistyped values are dropped by `loadConfig`. */
 export interface SpiceUserConfig {
   /** Absolute path to ngspice. Overridden by COPPERHEAD_NGSPICE. */
   ngspice?: string;
@@ -14,6 +10,11 @@ export interface SpiceUserConfig {
   timeoutMs?: number;
 }
 
+/**
+ * Optional `legibility` block: checker thresholds and per-family severity
+ * overrides (`off` disables a family). Unknown keys and invalid values are
+ * ignored by the checker's own sanitizer, so a config typo cannot crash a run.
+ */
 export interface LegibilityUserConfig {
   thresholds?: {
     gridPitch?: number;

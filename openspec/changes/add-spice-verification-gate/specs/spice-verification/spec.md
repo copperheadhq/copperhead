@@ -43,7 +43,7 @@ The gate SHALL export the schematic's SPICE netlist via `kicad-cli sch export ne
 - **THEN** the `spice` result records the ngspice version and each assertion's measured value
 
 ### Requirement: The deck runs only what the gate compiled
-Before ngspice runs, the gate SHALL refuse a netlist, or a local file it includes with `.include` / `.lib`, that contains `.control` / `.endc` or `.meas` cards, or that includes a URL. ngspice SHALL run as `ngspice -n -b` in a fresh temporary directory so no `.spiceinit` is loaded. Only the measure names the gate compiled SHALL be read, from ngspice stdout; a name printed more than once SHALL fail the run.
+Before ngspice runs, the gate SHALL refuse a netlist, or a local file it includes with `.include` / `.lib`, that contains `.control` / `.endc` or `.meas` cards or `*#` control lines (which ngspice runs as front-end commands), or that includes a URL. ngspice SHALL run as `ngspice -n -b` in a fresh temporary directory so no `.spiceinit` is loaded. Only the measure names the gate compiled SHALL be read, from ngspice stdout; a name printed more than once SHALL fail the run.
 
 #### Scenario: Schematic control block refused
 - **WHEN** the exported netlist contains a `.control` block (for example from a schematic text item)

@@ -10,7 +10,7 @@ Check-command slice (this change's first landing): wrapper, grammar, deck assemb
 
 ## 2. Netlist scoping and execution
 
-- [x] 2.1 Implement SPICE netlist export via `kicad-cli sch export netlist --format spice`; unresolvable sheet/net scopes fail `check` (KiCad's exporter emits the whole schematic; the gate refuses dangling scopes and drives named ports); refuse netlist and included-file `.control` / `.meas` cards and URL includes before ngspice runs
+- [x] 2.1 Implement SPICE netlist export via `kicad-cli sch export netlist --format spice`; unresolvable sheet/net scopes fail `check` (KiCad's exporter emits the whole schematic; the gate refuses dangling scopes and drives named ports); refuse netlist and included-file `.control` / `.meas` cards, `*#` control lines and URL includes before ngspice runs
 - [x] 2.2 Implement deck assembly (netlist + sources + analysis + measures + tuned `.options`) and batch execution (`ngspice -n -b` in a temp dir; op/dc read `AT=` the source value; ac drives `AC 1` with `.save all`)
 - [x] 2.3 Implement result parsing (gate-compiled names only, duplicates refused) and per-assertion `{assertion, status, measured?, bound?, detail, line}` plus ERC/DRC-shaped `violations` (`spice_assertion`, `spice_simulation_failed`); distinct simulation-failed and timed-out reporting with stderr excerpt
 

@@ -496,12 +496,15 @@ export interface SpiceNetlistProblem {
 }
 
 const NETLIST_FORBIDDEN = /^\s*\.(control|endc|meas|measure)\b/i;
+/** ngspice runs a line starting with `*#` as a front-end command, even under `-n -b`. */
+const NETLIST_CONTROL_COMMENT = /^\s*\*#/;
 const NETLIST_INCLUDE = /^\s*\.(include|inc|lib)\s+("[^"]*"|'[^']*'|\S+)/i;
 
 /**
  * Netlist (or included file) content the gate refuses before ngspice runs.
- * `.control` blocks execute interpreter commands (including `shell`) in batch
- * mode, and a netlist `.meas` could forge one of the gate's measure names.
+ * `.control` blocks and `*#` lines execute interpreter commands (including
+ * `shell`) in batch mode, and a netlist `.meas` could forge one of the gate's
+ * measure names.
  */
 export function spiceNetlistProblems(netlist: string): SpiceNetlistProblem[] {
   const problems: SpiceNetlistProblem[] = [];
@@ -511,6 +514,13 @@ export function spiceNetlistProblems(netlist: string): SpiceNetlistProblem[] {
       problems.push({
         line: index + 1,
         message: `netlist line ${index + 1}: ".${forbidden[1]!.toLowerCase()}" is not allowed in a SPICE gate deck`,
+      });
+      return;
+    }
+    if (NETLIST_CONTROL_COMMENT.test(text)) {
+      problems.push({
+        line: index + 1,
+        message: `netlist line ${index + 1}: "*#" control lines are not allowed in a SPICE gate deck`,
       });
       return;
     }

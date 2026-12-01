@@ -117,6 +117,28 @@ assert: V(OUT) > 1
   });
 });
 
+describe('spiceScopeProblems sheet names', () => {
+  const sheetScope = (sheet: string) =>
+    parseSimulationBlocks(`## Simulation
+scope: sheet ${sheet}
+analysis: op
+assert: V(OUT) > 1
+`)[0]!;
+
+  it('matches bare sheet names, not suffixes', () => {
+    const sheets = ['/', 'Power', 'Reference'];
+    expect(spiceScopeProblems(sheetScope('/Typo/'), ['OUT'], sheets)).toEqual([
+      'Simulation block line 1: sheet "/Typo/" is not in the schematic',
+    ]);
+    expect(spiceScopeProblems(sheetScope('SubPower'), ['OUT'], sheets)).toEqual([
+      'Simulation block line 1: sheet "SubPower" is not in the schematic',
+    ]);
+    expect(spiceScopeProblems(sheetScope('/Power/'), ['OUT'], sheets)).toEqual([]);
+    expect(spiceScopeProblems(sheetScope('Power'), ['OUT'], sheets)).toEqual([]);
+    expect(spiceScopeProblems(sheetScope('/Power/Reference'), ['OUT'], sheets)).toEqual([]);
+  });
+});
+
 describe('formatSpiceGate', () => {
   it('prints idle, loud skip, pass, and error-only fail', () => {
     expect(formatSpiceGate({ status: 'idle', blocks: 0, assertions: [], violations: [], errors: [] })).toEqual([
@@ -384,6 +406,59 @@ assert: V(VOUT_X) > 1
   });
 });
 
+describe('runSpiceGate failure branches', () => {
+  it('fails when the schematic file is missing, without calling ngspice', async () => {
+    const markdown = await readFile(path.join(FIXTURES, 'SUBSYSTEMS.md'), 'utf8');
+    const { repo, cleanup } = await spiceRepo(markdown);
+    let ran = false;
+    try {
+      const report = await runSpiceGate({
+        repoRoot: repo,
+        schematic: 'missing.kicad_sch',
+        docsDir: 'docs/',
+        deps: stubDeps({
+          runNgspice: async () => {
+            ran = true;
+            return { stdout: '', stderr: '', exitCode: 0 };
+          },
+        }),
+      });
+      expect(report.status).toBe('fail');
+      expect(report.errors).toEqual(['schematic missing: missing.kicad_sch']);
+      expect(ran).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('fails when the netlist export throws, without calling ngspice', async () => {
+    const markdown = await readFile(path.join(FIXTURES, 'SUBSYSTEMS.md'), 'utf8');
+    const { repo, cleanup } = await spiceRepo(markdown);
+    let ran = false;
+    try {
+      const report = await runSpiceGate({
+        repoRoot: repo,
+        schematic: 'board.kicad_sch',
+        docsDir: 'docs/',
+        deps: stubDeps({
+          exportNetlist: async () => {
+            throw new Error('kicad-cli exited 2');
+          },
+          runNgspice: async () => {
+            ran = true;
+            return { stdout: '', stderr: '', exitCode: 0 };
+          },
+        }),
+      });
+      expect(report.status).toBe('fail');
+      expect(report.errors).toEqual(['spice netlist export failed: kicad-cli exited 2']);
+      expect(ran).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe('resolveNgspice', () => {
   it('honours COPPERHEAD_NGSPICE when the path exists', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-ngspice-'));
@@ -581,6 +656,13 @@ describe('runNgspice (stubbed execa)', () => {
     expect(await runNgspice('* deck\n', 50, 'ngspice', exec)).toMatchObject({ timedOut: true, exitCode: 1 });
   });
 
+  it('returns a thrown non-ENOENT error as stderr with exit 1', async () => {
+    const exec: SpiceExec = async () => {
+      throw new Error('spawn EACCES');
+    };
+    expect(await runNgspice('* deck\n', 50, 'ngspice', exec)).toEqual({ stdout: '', stderr: 'spawn EACCES', exitCode: 1 });
+  });
+
   it('throws NgspiceMissingError when the binary vanished', async () => {
     await expect(runNgspice('* deck\n', 50, 'ngspice', fakeExec({ code: 'ENOENT' }).exec)).rejects.toBeInstanceOf(
       NgspiceMissingError,
@@ -640,6 +722,81 @@ describe('SPICE gate refuses netlist control blocks', () => {
         `${path.join(dir, 'models', 'nested.lib')}: line 1: ".control" is not allowed in a SPICE gate deck`,
         `${path.join(dir, 'models', 'nested.lib')}: line 3: ".endc" is not allowed in a SPICE gate deck`,
       ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails a netlist with *# control lines and never calls ngspice', async () => {
+    const markdown = await readFile(path.join(FIXTURES, 'SUBSYSTEMS.md'), 'utf8');
+    const { repo, cleanup } = await spiceRepo(markdown);
+    let ran = false;
+    try {
+      const report = await runSpiceGate({
+        repoRoot: repo,
+        schematic: 'board.kicad_sch',
+        docsDir: 'docs/',
+        deps: stubDeps({
+          exportNetlist: async () =>
+            ['.title KiCad schematic', '.param x=1', '*# shell id', '  *# echo a3_0_value = 1.65', '*#quit', '* plain comment', 'R1 VIN VOUT 10k', '.end'].join('\n'),
+          runNgspice: async () => {
+            ran = true;
+            return { stdout: 'a3_0_value = 1.65\n', stderr: '', exitCode: 0 };
+          },
+        }),
+      });
+      expect(report.status).toBe('fail');
+      expect(report.errors).toEqual([
+        'netlist line 3: "*#" control lines are not allowed in a SPICE gate deck',
+        'netlist line 4: "*#" control lines are not allowed in a SPICE gate deck',
+        'netlist line 5: "*#" control lines are not allowed in a SPICE gate deck',
+      ]);
+      expect(ran).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('refuses *# control lines in an included model file', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-spice-inc-'));
+    try {
+      await writeFile(path.join(dir, 'model.lib'), '* model\n*# shell id\n', 'utf8');
+      const readInclude = async (f: string): Promise<string | null> => readFile(f, 'utf8').catch(() => null);
+      expect(await spiceDeckProblems('.include "model.lib"\nR1 A 0 1k\n', dir, readInclude)).toEqual([
+        `${path.join(dir, 'model.lib')}: line 2: "*#" control lines are not allowed in a SPICE gate deck`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a self-including file once and stops', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-spice-inc-'));
+    try {
+      await writeFile(path.join(dir, 'loop.lib'), '.include "loop.lib"\n.include "./loop.lib"\n', 'utf8');
+      const reads: string[] = [];
+      const readInclude = async (f: string): Promise<string | null> => {
+        reads.push(f);
+        return readFile(f, 'utf8').catch(() => null);
+      };
+      expect(await spiceDeckProblems('.include "loop.lib"\n', dir, readInclude)).toEqual([]);
+      expect(reads).toEqual([path.join(dir, 'loop.lib')]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stops following a chain of distinct includes at the depth limit', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-spice-inc-'));
+    try {
+      const reads: string[] = [];
+      const readInclude = async (f: string): Promise<string | null> => {
+        reads.push(f);
+        const n = Number(path.basename(f, '.lib').slice(1));
+        return `.include "m${n + 1}.lib"\n`;
+      };
+      expect(await spiceDeckProblems('.include "m1.lib"\n', dir, readInclude)).toEqual([]);
+      expect(reads.length).toBe(8);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
