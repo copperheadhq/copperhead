@@ -203,27 +203,19 @@ export const CUT_OFF_NUDGE =
   'Your last reply was cut off at the output token limit before it finished, so none of its unfinished tool calls ran. ' +
   'Take one smaller step: a shorter reply, or a single tool call with smaller arguments.';
 
-/**
- * What the loop tells the model, after the results of the calls that did run,
- * when a reply cut off at the output cap still finished some calls.
- */
-export function cutOffNotice(dropped: string[]): string {
-  const lost = dropped.length
-    ? `Its unfinished ${dropped.length > 1 ? 'calls' : 'call'} to ${dropped.map((n) => `"${n}"`).join(', ')} did not run, so nothing ${dropped.length > 1 ? 'they describe' : 'it describes'} happened. `
-    : '';
-  return (
-    'Your last reply was cut off at the output token limit; only the calls whose results are above ran. ' +
-    lost +
-    'Continue from these results in smaller steps.'
-  );
-}
+/** What the loop tells the model, after its results, when a reply was cut off after its last finished call. */
+export const CUT_OFF_NOTICE =
+  'Your last reply was cut off at the output token limit after the calls above, so nothing it wrote after them was received. ' +
+  'Continue from these results in smaller steps.';
 
 /**
  * A Responses reply as a copperhead Turn. A `failed` reply, or one left
  * `incomplete` for any reason but the output cap, throws: there is nothing to
- * act on. One cut off at the output cap keeps only the calls it finished. It
- * carries CUT_OFF_NUDGE for a turn left with no call, and a cutOffNotice,
- * naming the calls that were dropped, for one whose finished calls run.
+ * act on. One cut off at the output cap keeps only the calls it finished:
+ * - with none left, it carries CUT_OFF_NUDGE;
+ * - with some, the calls it dropped are `undispatched.truncated`, so the loop
+ *   names them after the results and holds back a `finish` in the same reply
+ *   (#296); with none dropped, CUT_OFF_NOTICE says the reply was cut short.
  */
 export function fromResponsesOutput(res: Record<string, unknown>): Turn {
   const status = res['status'];
@@ -270,7 +262,8 @@ export function fromResponsesOutput(res: Record<string, unknown>): Turn {
     text: texts.length ? texts.join('\n') : null,
     toolCalls,
     ...(cutOff ? { nudge: CUT_OFF_NUDGE } : {}),
-    ...(cutOff && toolCalls.length ? { notice: cutOffNotice(dropped) } : {}),
+    ...(cutOff && toolCalls.length && dropped.length ? { undispatched: { unavailable: [], malformed: [], truncated: dropped } } : {}),
+    ...(cutOff && toolCalls.length && !dropped.length ? { notice: CUT_OFF_NOTICE } : {}),
     usage: {
       inputTokens: usage.input_tokens ?? 0,
       outputTokens: usage.output_tokens ?? 0,

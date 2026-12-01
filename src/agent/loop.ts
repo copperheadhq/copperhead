@@ -734,13 +734,15 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         continue;
       }
       // #296: a finish in a reply that left calls undispatched (a write_file still
-      // locked when the turn began, a call a brace short) would end the run on work
+      // locked when the turn began, a call a brace short, a call an output cap cut
+      // off) would end the run on work
       // that never happened: the gates pass vacuously over an unchanged tree and the
       // run commits "done", while the note naming those calls would only reach a
       // model that has already stopped. So that finish is answered, not run, and
       // the model reads the note first. Nothing new is dispatched; the lock stands.
       if (call.name === 'finish' && res.undispatched) {
-        const names = [...new Set([...res.undispatched.unavailable, ...res.undispatched.malformed])];
+        const u = res.undispatched;
+        const names = [...new Set([...u.unavailable, ...u.malformed, ...(u.truncated ?? [])])];
         if (names.length) {
           const result =
             `not run: finish was held back because ${names.map((n) => `"${n}"`).join(', ')} in this reply did not run, ` +

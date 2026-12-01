@@ -69,7 +69,7 @@ The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (o
 #### Scenario: a reply cut off at the output cap
 
 - **WHEN** a Responses reply comes back `incomplete` with reason `max_output_tokens`, holding one finished call and one with partial arguments
-- **THEN** only the finished call is dispatched, and after its result the model is told the reply was cut off and which call did not run; a turn left with no call gets that as its nudge instead of the generic continue prompt
+- **THEN** only the finished call is dispatched; after its result the model is told which call was cut off, and a `finish` in the same reply is held back rather than run; a turn left with no call is told its reply was cut off instead of getting the generic continue prompt
 
 #### Scenario: an unknown compat API is refused on a compat run only
 

@@ -2,9 +2,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, vi } from 'vitest';
 import {
+  CUT_OFF_NOTICE,
   CUT_OFF_NUDGE,
   OpenAIProvider,
-  cutOffNotice,
   RESPONSES_MAX_OUTPUT_TOKENS,
   fromResponsesOutput,
   toResponsesInput,
@@ -148,13 +148,22 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
     expect(t.toolCalls.map((c) => c.id)).toEqual(['a']);
     expect(t.toolCalls[0]!.extra).toEqual({ responsesReasoning: [REASONING] });
     expect(t.nudge).toBe(CUT_OFF_NUDGE);
-    // The finished call runs, so the loop sends the notice after its result.
-    expect(t.notice).toBe(cutOffNotice(['read_file']));
-    expect(t.notice).toMatch(/unfinished call to "read_file" did not run/);
+    // The finished call runs; the dropped one is named after its result, and a
+    // finish in the same reply would be held back (#296).
+    expect(t.undispatched).toEqual({ unavailable: [], malformed: [], truncated: ['read_file'] });
+    expect(t.notice).toBeUndefined();
+    const after = fromResponsesOutput({
+      status: 'incomplete',
+      incomplete_details: { reason: 'max_output_tokens' },
+      output: [{ type: 'function_call', status: 'completed', call_id: 'a', name: 'read_file', arguments: '{"path":"a"}' }],
+    });
+    expect(after.undispatched).toBeUndefined();
+    expect(after.notice).toBe(CUT_OFF_NOTICE);
     const empty = fromResponsesOutput({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [REASONING] });
     expect(empty.toolCalls).toEqual([]);
     expect(empty.nudge).toMatch(/cut off at the output token limit/);
     expect(empty.notice).toBeUndefined();
+    expect(empty.undispatched).toBeUndefined();
   });
 
   it('throws on a failed reply, or one stopped for any reason but the output cap', () => {

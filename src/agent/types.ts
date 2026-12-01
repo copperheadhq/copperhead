@@ -51,8 +51,8 @@ export interface Turn {
    * harness-only blocks (`[result of …]`, `[user]`) after its tool calls, so
    * that tail was discarded. The loop sends it to the model with the results of
    * the calls that did run. Text-protocol providers set it, and so does the
-   * Responses path for a reply cut off at the output cap that still finished
-   * some calls (naming the ones it dropped).
+   * Responses path for a reply cut off at the output cap after its last
+   * finished call.
    */
   notice?: string;
   /** The text that was cut with it, for the transcript only (never sent to the model). */
@@ -71,6 +71,11 @@ export interface UndispatchedCalls {
   unavailable: string[];
   /** Calls naming an advertised tool whose JSON did not parse. */
   malformed: string[];
+  /**
+   * Calls a reply was still writing when it hit its output cap, so their
+   * arguments never arrived (a Responses reply left `incomplete`).
+   */
+  truncated?: string[];
 }
 
 export interface ChatOpts {
