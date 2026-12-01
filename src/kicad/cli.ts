@@ -1,4 +1,5 @@
 import { execa, ExecaError } from 'execa';
+import { onExit } from 'signal-exit';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -238,6 +239,15 @@ function kicadTimeoutMs(args: readonly string[]): number {
   return args.includes('--refill-zones') ? 300_000 : 180_000;
 }
 
+function killKicadGroup(pid: number): boolean {
+  try {
+    process.kill(-pid, 'SIGKILL');
+    return true;
+  } catch {
+    return false; // The process group may have already exited.
+  }
+}
+
 async function killKicadTree(child: ReturnType<typeof execa>): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) return;
@@ -247,21 +257,19 @@ async function killKicadTree(child: ReturnType<typeof execa>): Promise<void> {
       timeout: 5_000, reject: false, windowsHide: true,
     });
     if (!result.failed) return;
-  } else {
-    try {
-      // The child heads its own process group, including its descendants.
-      process.kill(-pid, 'SIGKILL');
-      return;
-    } catch {
-      // The process group may have exited at the deadline.
-    }
+  } else if (killKicadGroup(pid)) {
+    return;
   }
   child.kill('SIGKILL');
 }
 
 async function runKicadProcess(bin: string, args: string[]) {
   const timeoutMs = kicadTimeoutMs(args);
-  const child = execa(bin, args, { reject: false, detached: process.platform !== 'win32', windowsHide: true });
+  const detached = process.platform !== 'win32';
+  const child = execa(bin, args, { reject: false, detached, windowsHide: true });
+  const pid = child.pid;
+  // Execa's parent-exit cleanup only covers children in the parent's group.
+  const unregisterExit = detached && pid !== undefined ? onExit(() => { killKicadGroup(pid); }) : undefined;
   const command = ['kicad-cli', ...args.slice(0, args[1] === 'export' ? 3 : 2)].join(' ');
   const flag = args.includes('--refill-zones') ? ' --refill-zones' : args.includes('--help') ? ' --help' : '';
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -280,6 +288,7 @@ async function runKicadProcess(bin: string, args: string[]) {
     return timedOut ? await deadline : result;
   } finally {
     clearTimeout(timer);
+    unregisterExit?.();
   }
 }
 

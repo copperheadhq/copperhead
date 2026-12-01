@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
+import { KicadCliTimeoutError, boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
 import type { CheckReport } from './report.js';
 import { childSpans, type Span } from './spans.js';
 
@@ -511,6 +511,7 @@ export async function verifySplice(scratchPath: string, spliced: string, refille
     try {
       await resaveBoard(scratchPath);
     } catch (err) {
+      if (err instanceof KicadCliTimeoutError) throw err;
       throw new ZoneFillError(
         `${SPLICE_MISMATCH}: KiCad cannot load the spliced board (${(err as Error).message}); the board was left as it was`,
       );
