@@ -10,6 +10,7 @@ import {
   loadConfig,
   resolveCompatSettings,
   resolveModel,
+  unknownCompatApiError,
   type CompatSettings,
   type CopperheadConfig,
 } from '../config.js';
@@ -229,6 +230,16 @@ export function checkCredential(
         status: 'fail',
         detail: `${shownModel} -> compat: no endpoint configured`,
         hint: 'set COPPERHEAD_BASE_URL, or "baseURL" in .copperhead/config.json.',
+      };
+    }
+    // Mirrors makeProvider: an API the route does not speak fails the run
+    // before its first request, so doctor must not report it ready.
+    if (settings.unknownApi) {
+      return {
+        name: 'provider',
+        status: 'fail',
+        detail: `${shownModel} -> compat: ${unknownCompatApiError(redactSecrets(settings.unknownApi))}`,
+        hint: 'set COPPERHEAD_COMPAT_API (or "compatApi") to chat or responses, or unset it for chat.',
       };
     }
     if (isLocalEndpoint(settings.baseURL)) {

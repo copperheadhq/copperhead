@@ -8,6 +8,7 @@ import { InteractiveRenderer, makeRenderer, plainRenderer } from '../src/agent/r
 import { isColorEnabled, setColorEnabled, stageLine, toolLine } from '../src/agent/theme.js';
 import { tempFixtureRepo } from './helpers.js';
 import { parseToolCalls } from '../src/agent/providers/tool-protocol.js';
+import { fromResponsesOutput } from '../src/agent/providers/openai.js';
 
 /** Replays a fixed script of turns; the last turn repeats forever. */
 class ScriptedProvider implements Provider {
@@ -380,6 +381,42 @@ describe('a turn that left tool calls undispatched (#306)', () => {
 });
 
 describe('a finish in a reply that left calls undispatched (#296)', () => {
+  it('is held back when an output-capped Responses reply dropped a call after it (AC-3.24)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const lines: string[] = [];
+      const cut = fromResponsesOutput({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [
+          { type: 'function_call', status: 'completed', call_id: 'early', name: 'finish', arguments: '{"outcome":"done","summary":"wrote the spec"}' },
+          { type: 'function_call', status: 'incomplete', call_id: 'w', name: 'write_file', arguments: '{"path":"docs/SPEC.md","content":"# Sp' },
+        ],
+      });
+      const turns: Turn[] = [cut, finishTurn('done', 'nothing to change after all')];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 3 }));
+      expect(res.outcome).toBe('success');
+      expect(seen).toHaveLength(2);
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.find((e) => e.type === 'tool-not-run')?.data.result).toMatch(
+        /^not run: finish was held back because "write_file" in this reply did not run/,
+      );
+      expect(events.find((e) => e.type === 'undispatched-calls')?.data).toMatchObject({ truncated: ['write_file'] });
+      const note = seen[1]!.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('cut off at the output token limit'));
+      expect(note?.content).toMatch(/"write_file": the reply was cut off at the output token limit before this call was complete/);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('is answered, not run, and the note names the calls; a later finish ends the run', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
