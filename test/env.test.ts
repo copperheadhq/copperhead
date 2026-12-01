@@ -45,6 +45,10 @@ describe('parseEnv', () => {
     expect(parseEnv('K="a # b"')).toEqual({ K: 'a # b' });
   });
 
+  it('strips quotes from a quoted value followed by a trailing comment', () => {
+    expect(parseEnv('A="sk-abc" # work key\nB=\'two\' # note')).toEqual({ A: 'sk-abc', B: 'two' });
+  });
+
   it('ignores malformed lines', () => {
     expect(parseEnv('not an assignment\n=novalue\nOK=1')).toEqual({ OK: '1' });
   });
