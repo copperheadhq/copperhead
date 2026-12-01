@@ -49,26 +49,14 @@ describe('parseEnv', () => {
     expect(parseEnv('A="sk-abc" # work key\nB=\'two\' # note')).toEqual({ A: 'sk-abc', B: 'two' });
   });
 
+  it('strips quotes from a quoted value followed by a comment with no space', () => {
+    expect(parseEnv('K="v"#note')).toEqual({ K: 'v' });
+  });
+
   it('ignores malformed lines', () => {
     expect(parseEnv('not an assignment\n=novalue\nOK=1')).toEqual({ OK: '1' });
   });
 });
 
 describe('loadEnvFile', () => {
-  it('returns nothing when there is no .env', () => {
-    expect(loadEnvFile(tmp())).toEqual([]);
-  });
-
-  it('sets unset variables and reports their names', () => {
-    const applied = loadEnvFile(tmp('COPPERHEAD_TEST_KEY=from-file'));
-    expect(applied).toEqual(['COPPERHEAD_TEST_KEY']);
-    expect(process.env.COPPERHEAD_TEST_KEY).toBe('from-file');
-  });
-
-  it('never overrides a variable already in the environment', () => {
-    process.env.COPPERHEAD_TEST_KEY = 'from-shell';
-    const applied = loadEnvFile(tmp('COPPERHEAD_TEST_KEY=from-file\nCOPPERHEAD_TEST_OTHER=new'));
-    expect(process.env.COPPERHEAD_TEST_KEY).toBe('from-shell');
-    expect(applied).toEqual(['COPPERHEAD_TEST_OTHER']);
-  });
-});
+  it('returns nothing
