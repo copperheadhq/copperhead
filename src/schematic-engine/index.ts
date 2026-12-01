@@ -9,4 +9,3 @@ export { defaultIntentPath, draftSchematic, draftSchematicToText, formatSchemati
 export { looksLikeDescription, unitPlacementFinding } from './ir.js';
 export { SymbolResolutionError, SymbolSource } from './symsource.js';
 export type { ResolvedSymbol } from './symsource.js';
-export { uuidv5 } from './emit.js';

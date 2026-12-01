@@ -242,6 +242,7 @@ describe('draft path is LLM-free by construction', () => {
       '../src/schematic-engine/symsource.ts',
       '../src/schematic-engine/emit.ts',
       '../src/schematic-engine/index.ts',
+      '../src/util/uuid.ts',
       '../src/kicad/score.ts',
     ]) {
       const src = await readFile(path.join(HERE, rel), 'utf8');
