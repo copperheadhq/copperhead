@@ -44,7 +44,7 @@ describe('sexp parser', () => {
     const { repo, cleanup } = await tempFixtureRepo();
     const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
     try {
-      const source = (await readFile(sch, 'utf8'))
+      const source = (await readFile(sch, 'utf8')).replace(/\r\n/g, '\n')
         .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO0"/, `(pin power_in $1 ${hidden}\n$2(name "GND"`)
         .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO3"/, `(pin passive $1 ${hidden}\n$2(name "3V3"`)
         .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO14"/, `(pin power_in $1 ${hidden}\n$2(name "VCC"`)
@@ -58,6 +58,7 @@ describe('sexp parser', () => {
       expect(pins.get('R2.1')).toBe('KEY_DAH');
 
       const withoutLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\n/gms, '');
+      expect(withoutLabels).not.toContain('"KEY_DAH"');
       await writeFile(sch, `${withoutLabels.slice(0, withoutLabels.lastIndexOf(')'))}
         (wire (pts (xy 127 101.6) (xy 96.52 101.6)))
         (wire (pts (xy 96.52 101.6) (xy 96.52 106.68)))
@@ -70,7 +71,30 @@ describe('sexp parser', () => {
     }
   });
 
-  it('keeps competing hidden power names unresolved until an explicit label names the group', async () => {
+  it.each(['label', 'hierarchical_label'])('joins %s anchors without overriding a hidden power name', async (kind) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+    try {
+      const source = (await readFile(sch, 'utf8')).replace(/\r\n/g, '\n')
+        .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO14"/, '(pin power_in $1 hide\n$2(name "VCC"');
+      const label = /^(  \()global_label(?= "KEY_DAH")/gm;
+      expect(source.match(label)).toHaveLength(2);
+
+      await writeFile(sch, source.replace(label, `$1${kind}`));
+      const equivalentPins = async () => (await pinNets(sch))
+        .filter((pin) => (pin.ref === 'U1' && pin.pinNumber === '5') || (pin.ref === 'R2' && pin.pinNumber === '1'))
+        .map((pin) => pin.net);
+      expect(await equivalentPins()).toEqual(['VCC', 'VCC']);
+
+      // One global anchor names the net and still joins the other sheet-local anchor.
+      await writeFile(sch, source.replace(new RegExp(label.source, 'm'), `$1${kind}`));
+      expect(await equivalentPins()).toEqual(['KEY_DAH', 'KEY_DAH']);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps competing hidden power names unresolved until a global label names the group', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     const sch = path.join(repo, 'conflicting-power.kicad_sch');
     const content = `(kicad_sch
@@ -89,6 +113,9 @@ describe('sexp parser', () => {
       expect(await nets()).toEqual([null, null, null]);
 
       await writeFile(sch, content + '(label "EXPLICIT" (at 50.8 53.34 0)))');
+      expect(await nets()).toEqual([null, null, null]);
+
+      await writeFile(sch, content + '(global_label "EXPLICIT" (at 50.8 53.34 0)))');
       expect(await nets()).toEqual(['EXPLICIT', 'EXPLICIT', 'EXPLICIT']);
     } finally {
       await cleanup();
