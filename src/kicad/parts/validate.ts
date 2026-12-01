@@ -107,7 +107,7 @@ export function getSiPrefixM(s: string): 'm' | 'M' | null {
  * checks field consistency, not electrical compatibility or procurement suitability.
  */
 const DESCRIPTOR_RE =
-  /^(?:±?\d+(?:\.\d+)?%|\d+(?:\.\d+)?k?[Vv]|\d+(?:\.\d+)?m?W|\d+\/\d+W|[XYZxyz]\d[A-Za-z]|[Cc][0Oo][Gg]|[Nn][Pp][0Oo])$/;
+  /^(?:±?\d+(?:\.\d+)?%|\d+(?:\.\d+)?[kK]?[Vv]|\d+(?:\.\d+)?m?W|\d+\/\d+W|[XYZxyz]\d[A-Za-z]|[Cc][0Oo][Gg]|[Nn][Pp][0Oo])$/;
 
 export function substitutionCarriesChosen(
   part: { value: string; mpn?: string | null; libId?: string | null },
@@ -264,7 +264,7 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
     seenSubRefs.add(s.ref);
 
     if (!substitutionCarriesChosen(p, s.chosen)) {
-      add(s.ref, `substitution for ${s.ref}: "chosen" is ${JSON.stringify(s.chosen)} but the entry carries value ${JSON.stringify(p.value)}${p.mpn ? `, mpn ${JSON.stringify(p.mpn)}` : ''}; they must agree`);
+      add(s.ref, `substitution for ${s.ref}: "chosen" is ${JSON.stringify(s.chosen)} but the entry carries value ${JSON.stringify(p.value)}${p.mpn ? `, mpn ${JSON.stringify(p.mpn)}` : ''}; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow`);
     }
   }
 

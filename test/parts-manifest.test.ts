@@ -248,7 +248,7 @@ describe('validatePartsManifest', () => {
     );
     expect(v.findings.map((f) => f.detail)).toEqual([
       'substitution for U7: no part entry has that refdes',
-      'substitution for J1: "chosen" is "Molex 1234" but the entry carries value "Conn_01x03", mpn "PH-3"; they must agree',
+      'substitution for J1: "chosen" is "Molex 1234" but the entry carries value "Conn_01x03", mpn "PH-3"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
     ]);
   });
 
@@ -275,7 +275,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v.findings.map((f) => f.detail)).toContain(
-        'substitution for R1: "chosen" is "0" but the entry carries value "100k", mpn "RC0603FR-07100KL"; they must agree',
+        'substitution for R1: "chosen" is "0" but the entry carries value "100k", mpn "RC0603FR-07100KL"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -294,7 +294,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v.findings.map((f) => f.detail)).toContain(
-        'substitution for U2: "chosen" is "TLV70012" but the entry carries value "TLV70233DBVR", mpn "TLV70233DBVR"; they must agree',
+        'substitution for U2: "chosen" is "TLV70012" but the entry carries value "TLV70233DBVR", mpn "TLV70233DBVR"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -313,7 +313,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v.findings.map((f) => f.detail)).toContain(
-        'substitution for U5: "chosen" is "AP2112K" but the entry carries value "3.3V", mpn "AP2112K-1.2TRG1"; they must agree',
+        'substitution for U5: "chosen" is "AP2112K" but the entry carries value "3.3V", mpn "AP2112K-1.2TRG1"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -325,7 +325,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v1.findings.map((f) => f.detail)).toContain(
-        'substitution for R1: "chosen" is "RC0603FR-07100KL" but the entry carries value "10k", mpn "RC0603FR-0710KL"; they must agree',
+        'substitution for R1: "chosen" is "RC0603FR-07100KL" but the entry carries value "10k", mpn "RC0603FR-0710KL"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       const v2 = await validate(
@@ -334,7 +334,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v2.findings.map((f) => f.detail)).toContain(
-        'substitution for R1: "chosen" is "RC0603FR-0710" but the entry carries value "10k", mpn "RC0603FR-0710KL"; they must agree',
+        'substitution for R1: "chosen" is "RC0603FR-0710" but the entry carries value "10k", mpn "RC0603FR-0710KL"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -346,7 +346,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v1.findings.map((f) => f.detail)).toContain(
-        'substitution for R1: "chosen" is "100m" but the entry carries value "100M"; they must agree',
+        'substitution for R1: "chosen" is "100m" but the entry carries value "100M"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       // Manifest validation for whitespace and SI unit variants
@@ -357,7 +357,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v2.findings.map((f) => f.detail)).toContain(
-        'substitution for R2: "chosen" is "100 MΩ" but the entry carries value "100 mΩ"; they must agree',
+        'substitution for R2: "chosen" is "100 MΩ" but the entry carries value "100 mΩ"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       const Rword = { ref: 'R3', value: '100mOhm', group: 'Power', package: '0603' };
@@ -367,7 +367,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v3.findings.map((f) => f.detail)).toContain(
-        'substitution for R3: "chosen" is "100MOhm" but the entry carries value "100mOhm"; they must agree',
+        'substitution for R3: "chosen" is "100MOhm" but the entry carries value "100mOhm"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       // Explicit code points: U+03A9 (GREEK CAPITAL LETTER OMEGA) and U+2126 (OHM SIGN)
@@ -384,7 +384,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v4.findings.map((f) => f.detail)).toContain(
-        `substitution for R4: "chosen" is "100M${OHM_2126}" but the entry carries value "100m${OHM_2126}"; they must agree`,
+        `substitution for R4: "chosen" is "100M${OHM_2126}" but the entry carries value "100m${OHM_2126}"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow`,
       );
 
       const R2126Space = { ref: 'R5', value: `100 m${OHM_2126}`, group: 'Power', package: '0603' };
@@ -394,7 +394,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v5.findings.map((f) => f.detail)).toContain(
-        `substitution for R5: "chosen" is "100 M${OHM_2126}" but the entry carries value "100 m${OHM_2126}"; they must agree`,
+        `substitution for R5: "chosen" is "100 M${OHM_2126}" but the entry carries value "100 m${OHM_2126}"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow`,
       );
     });
 
@@ -458,7 +458,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v.findings.map((f) => f.detail)).toContain(
-        'substitution for U2: "chosen" is "TLV70012_SOT23-5" but the entry carries value "TLV70233DBVR", mpn "TLV70233DBVR"; they must agree',
+        'substitution for U2: "chosen" is "TLV70012_SOT23-5" but the entry carries value "TLV70233DBVR", mpn "TLV70233DBVR"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -470,7 +470,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v1.findings.map((f) => f.detail)).toContain(
-        'substitution for R1: "chosen" is "10k5" but the entry carries value "10k"; they must agree',
+        'substitution for R1: "chosen" is "10k5" but the entry carries value "10k"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       const R1k = { ref: 'R2', value: '1k', group: 'Power', package: '0603' };
@@ -480,7 +480,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v2.findings.map((f) => f.detail)).toContain(
-        'substitution for R2: "chosen" is "1k2" but the entry carries value "1k"; they must agree',
+        'substitution for R2: "chosen" is "1k2" but the entry carries value "1k"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
 
       const R0 = { ref: 'R3', value: '0', group: 'Power', package: '0603' };
@@ -490,7 +490,7 @@ describe('validatePartsManifest', () => {
         }),
       );
       expect(v3.findings.map((f) => f.detail)).toContain(
-        'substitution for R3: "chosen" is "0.1uF" but the entry carries value "0"; they must agree',
+        'substitution for R3: "chosen" is "0.1uF" but the entry carries value "0"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
 
@@ -558,7 +558,7 @@ describe('validatePartsManifest', () => {
       );
       expect(vLibId.ok).toBe(false);
       expect(vLibId.findings.map((f) => f.detail)).toContain(
-        'substitution for U1: "chosen" is "CopperMCU:MCU8" but the entry carries value "MCU8", mpn "MCU8-SOIC"; they must agree',
+        'substitution for U1: "chosen" is "CopperMCU:MCU8" but the entry carries value "MCU8", mpn "MCU8-SOIC"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
       );
     });
   });
@@ -644,6 +644,7 @@ describe('substitution chosen: value plus a rating word', () => {
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 50V COG')).toBe(true);
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF COG')).toBe(true);
     expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 1kV')).toBe(true);
+    expect(substitutionCarriesChosen({ value: '100nF' }, '100nF 2KV')).toBe(true);
   });
   it('still rejects a different value, libId-only match, SI prefix, or arbitrary trailing text', () => {
     expect(substitutionCarriesChosen({ value: '10k' }, '10k5')).toBe(false);
@@ -697,7 +698,7 @@ describe('substitution chosen: value plus a rating word', () => {
     );
     expect(badTrail.ok).toBe(false);
     expect(badTrail.findings.map((f) => f.detail)).toContain(
-      'substitution for R1: "chosen" is "10k 1% 22k" but the entry carries value "10k"; they must agree',
+      'substitution for R1: "chosen" is "10k 1% 22k" but the entry carries value "10k"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
     );
 
     const badMw = await validate(
@@ -707,7 +708,7 @@ describe('substitution chosen: value plus a rating word', () => {
     );
     expect(badMw.ok).toBe(false);
     expect(badMw.findings.map((f) => f.detail)).toContain(
-      'substitution for R1: "chosen" is "10k 1MW" but the entry carries value "10k"; they must agree',
+      'substitution for R1: "chosen" is "10k 1MW" but the entry carries value "10k"; they must agree; after the value, only tolerance, rating or dielectric words (1%, 50V, 1kV, 100mW, 1/4W, X7R, C0G) may follow',
     );
   });
 });
