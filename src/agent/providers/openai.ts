@@ -12,14 +12,12 @@ export interface OpenAIProviderOptions {
 }
 
 /**
- * SDK retries on a compatible endpoint. A hosted endpoint's per-deployment
- * token limit is routinely smaller than copperhead's per-turn context (Azure
- * OpenAI defaults to 200k tokens a minute for some deployments), so a 429 is
- * an ordinary wait rather than a failure. The SDK honours the endpoint's
- * retry-after; eight attempts outlast a minute's window. The direct OpenAI
- * route keeps the SDK default.
+ * The Responses path's output cap when the caller sets none. A reasoning
+ * model's reasoning counts against `max_output_tokens`, so the Chat Completions
+ * default (8192) can be spent before the reply starts; a reply cut off anyway
+ * comes back as a nudge (fromResponsesOutput).
  */
-export const COMPAT_MAX_RETRIES = 8;
+export const RESPONSES_MAX_OUTPUT_TOKENS = 32_768;
 
 export class OpenAIProvider implements Provider {
   readonly name: string;
@@ -59,7 +57,7 @@ export class OpenAIProvider implements Provider {
       // A local endpoint may legitimately have no key, but the client still
       // wants a non-empty string, so send a placeholder it will never check.
       apiKey: this.apiKey ?? 'no-key-required',
-      ...(this.baseURL ? { baseURL: this.baseURL, maxRetries: COMPAT_MAX_RETRIES } : {}),
+      ...(this.baseURL ? { baseURL: this.baseURL } : {}),
     });
     if (this.api === 'responses') return chatResponses(client, this.model, messages, tools, opts);
     const res = await client.chat.completions.create({
@@ -182,10 +180,12 @@ export function toResponsesInput(messages: Msg[]): Array<Record<string, unknown>
         items.push({ role: m.role, content: m.content });
         break;
       case 'assistant': {
+        // Back in the order the model produced them: its reasoning first, then
+        // the reply's prose and calls.
+        const reasoning = m.toolCalls?.[0]?.extra?.[REASONING_KEY];
+        if (Array.isArray(reasoning)) items.push(...(reasoning as Array<Record<string, unknown>>));
         if (m.content) items.push({ role: 'assistant', content: m.content });
-        for (const [i, t] of (m.toolCalls ?? []).entries()) {
-          const reasoning = i === 0 ? t.extra?.[REASONING_KEY] : undefined;
-          if (Array.isArray(reasoning)) items.push(...(reasoning as Array<Record<string, unknown>>));
+        for (const t of m.toolCalls ?? []) {
           items.push({ type: 'function_call', call_id: t.id, name: t.name, arguments: JSON.stringify(t.args) });
         }
         break;
@@ -198,9 +198,32 @@ export function toResponsesInput(messages: Msg[]): Array<Record<string, unknown>
   return items;
 }
 
-/** A Responses reply as a copperhead Turn. */
+/** What the loop tells the model when its reply hit the output cap. */
+export const CUT_OFF_NUDGE =
+  'Your last reply was cut off at the output token limit before it finished, so none of its unfinished tool calls ran. ' +
+  'Take one smaller step: a shorter reply, or a single tool call with smaller arguments.';
+
+/**
+ * A Responses reply as a copperhead Turn. A `failed` reply, or one left
+ * `incomplete` for any reason but the output cap, throws: there is nothing to
+ * act on. One cut off at the output cap keeps only the calls it finished, and
+ * carries CUT_OFF_NUDGE so a turn left with none tells the model why.
+ */
 export function fromResponsesOutput(res: Record<string, unknown>): Turn {
-  const output = Array.isArray(res['output']) ? (res['output'] as Array<Record<string, unknown>>) : [];
+  const status = res['status'];
+  if (status === 'failed') {
+    const error = (res['error'] ?? {}) as { code?: unknown; message?: unknown };
+    throw new Error(`Responses reply failed${error.code ? ` (${String(error.code)})` : ''}: ${String(error.message ?? 'no error given')}`);
+  }
+  const cutOff = status === 'incomplete';
+  if (cutOff) {
+    const reason = String((res['incomplete_details'] as { reason?: unknown } | null | undefined)?.reason ?? 'no reason given');
+    if (reason !== 'max_output_tokens') throw new Error(`Responses reply incomplete: ${reason}`);
+  }
+  const output = (Array.isArray(res['output']) ? (res['output'] as Array<Record<string, unknown>>) : []).filter(
+    // A call the cap interrupted has partial arguments; never dispatch it.
+    (o) => !(cutOff && o['type'] === 'function_call' && o['status'] !== undefined && o['status'] !== 'completed'),
+  );
   const reasoning = output.filter((o) => o['type'] === 'reasoning');
   const texts: string[] = [];
   const toolCalls: ToolCall[] = [];
@@ -228,6 +251,7 @@ export function fromResponsesOutput(res: Record<string, unknown>): Turn {
   return {
     text: texts.length ? texts.join('\n') : null,
     toolCalls,
+    ...(cutOff ? { nudge: CUT_OFF_NUDGE } : {}),
     usage: {
       inputTokens: usage.input_tokens ?? 0,
       outputTokens: usage.output_tokens ?? 0,
@@ -242,7 +266,7 @@ async function chatResponses(client: unknown, model: string, messages: Msg[], to
     {
       model,
       input: toResponsesInput(messages),
-      max_output_tokens: opts.maxTokens ?? 8192,
+      max_output_tokens: opts.maxTokens ?? RESPONSES_MAX_OUTPUT_TOKENS,
       // Stateless: the endpoint keeps nothing, and the reasoning comes back
       // encrypted so the next turn can replay it (REASONING_KEY).
       store: false,

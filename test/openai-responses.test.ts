@@ -1,7 +1,15 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { describe, it, expect } from 'vitest';
-import { COMPAT_MAX_RETRIES, OpenAIProvider, fromResponsesOutput, toResponsesInput } from '../src/agent/providers/openai.js';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  CUT_OFF_NUDGE,
+  OpenAIProvider,
+  RESPONSES_MAX_OUTPUT_TOKENS,
+  fromResponsesOutput,
+  toResponsesInput,
+} from '../src/agent/providers/openai.js';
+import { cacheEndpointKey, makeProvider } from '../src/agent/loop.js';
+import { checkCredential } from '../src/commands/doctor.js';
 import { resolveCompatSettings, type CopperheadConfig } from '../src/config.js';
 import type { Msg, ToolSchema } from '../src/agent/types.js';
 
@@ -19,7 +27,10 @@ const tools: ToolSchema[] = [
 
 type Seen = { path: string; auth?: string; body: Record<string, any> };
 
-async function withStubResponses(replies: unknown[], run: (p: OpenAIProvider) => Promise<void>): Promise<Seen[]> {
+async function withStubResponses(
+  replies: unknown[],
+  run: (p: OpenAIProvider, baseURL: string) => Promise<void>,
+): Promise<Seen[]> {
   const seen: Seen[] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -33,7 +44,8 @@ async function withStubResponses(replies: unknown[], run: (p: OpenAIProvider) =>
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
-    await run(new OpenAIProvider('gpt-6-astra', { baseURL: `http://127.0.0.1:${port}/openai/v1`, apiKeyEnv: 'AZ_KEY', api: 'responses' }, { AZ_KEY: 'az-test' }));
+    const baseURL = `http://127.0.0.1:${port}/openai/v1`;
+    await run(new OpenAIProvider('gpt-6-astra', { baseURL, apiKeyEnv: 'AZ_KEY', api: 'responses' }, { AZ_KEY: 'az-test' }), baseURL);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -79,6 +91,7 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
     const seen = await withStubResponses([first, second], async (p) => {
       const msgs: Msg[] = [{ role: 'user', content: 'read both' }];
       const t1 = await p.chat(msgs, tools);
+      expect(t1.nudge).toBeUndefined();
       expect(t1.toolCalls.map((c) => [c.id, c.name, c.args])).toEqual([
         ['call_a', 'read_file', { path: 'docs/SPEC.md' }],
         ['call_b', 'read_file', { path: 'docs/BOM.md' }],
@@ -91,6 +104,7 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
       msgs.push({ role: 'tool', toolCallId: 'call_b', content: 'bom text' });
       expect((await p.chat(msgs, tools)).text).toBe('done');
     });
+    expect(seen[0]!.body.max_output_tokens).toBe(RESPONSES_MAX_OUTPUT_TOKENS);
     expect(seen[1]!.body.input).toEqual([
       { role: 'user', content: 'read both' },
       REASONING,
@@ -107,16 +121,69 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
     expect(t.toolCalls[0]!.args).toEqual({ _raw: '{not json' });
   });
 
-  it('keeps an assistant turn\'s prose as an assistant message ahead of its calls', () => {
-    expect(toResponsesInput([{ role: 'assistant', content: 'checking', toolCalls: [{ id: 'c', name: 'read_file', args: {} }] }])).toEqual([
+  it('replays a turn in the order the model produced it: reasoning, then prose, then calls', () => {
+    const calls = [
+      { id: 'c', name: 'read_file', args: {}, extra: { responsesReasoning: [REASONING] } },
+      { id: 'd', name: 'read_file', args: { path: 'x' } },
+    ];
+    expect(toResponsesInput([{ role: 'assistant', content: 'checking', toolCalls: calls }])).toEqual([
+      REASONING,
       { role: 'assistant', content: 'checking' },
       { type: 'function_call', call_id: 'c', name: 'read_file', arguments: '{}' },
+      { type: 'function_call', call_id: 'd', name: 'read_file', arguments: '{"path":"x"}' },
     ]);
+  });
+
+  it('drops the calls an output-capped reply did not finish, and says why', () => {
+    const t = fromResponsesOutput({
+      status: 'incomplete',
+      incomplete_details: { reason: 'max_output_tokens' },
+      output: [
+        REASONING,
+        { type: 'function_call', status: 'completed', call_id: 'a', name: 'read_file', arguments: '{"path":"a"}' },
+        { type: 'function_call', status: 'incomplete', call_id: 'b', name: 'read_file', arguments: '{"pa' },
+      ],
+    });
+    expect(t.toolCalls.map((c) => c.id)).toEqual(['a']);
+    expect(t.toolCalls[0]!.extra).toEqual({ responsesReasoning: [REASONING] });
+    expect(t.nudge).toBe(CUT_OFF_NUDGE);
+    const empty = fromResponsesOutput({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [REASONING] });
+    expect(empty.toolCalls).toEqual([]);
+    expect(empty.nudge).toMatch(/cut off at the output token limit/);
+  });
+
+  it('throws on a failed reply, or one stopped for any reason but the output cap', () => {
+    expect(() => fromResponsesOutput({ status: 'failed', error: { code: 'server_error', message: 'boom' } })).toThrow(
+      'Responses reply failed (server_error): boom',
+    );
+    expect(() => fromResponsesOutput({ status: 'incomplete', incomplete_details: { reason: 'content_filter' } })).toThrow(
+      'Responses reply incomplete: content_filter',
+    );
   });
 });
 
-describe('compat API selection and retries', () => {
+describe('compat API selection', () => {
   const config = { docs: 'docs' } as unknown as CopperheadConfig;
+
+  it('routes a compat run to /responses from the resolved settings, and keys its cache apart', async () => {
+    const env = { COPPERHEAD_COMPAT_API: 'responses', COPPERHEAD_API_KEY_ENV: 'AZ_KEY' };
+    vi.stubEnv('AZ_KEY', 'az-test');
+    try {
+      const seen = await withStubResponses([reply([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }])], async (_p, baseURL) => {
+        const settings = resolveCompatSettings(config, { ...env, COPPERHEAD_BASE_URL: baseURL });
+        const provider = await makeProvider('compat:gpt-6-astra', false, settings);
+        expect((await provider.chat([{ role: 'user', content: 'hi' }], tools)).text).toBe('ok');
+        expect(cacheEndpointKey('compat:gpt-6-astra', settings)).toBe(`${baseURL} (responses)`);
+        const chat = resolveCompatSettings(config, { COPPERHEAD_BASE_URL: baseURL });
+        expect(cacheEndpointKey('compat:gpt-6-astra', chat)).toBe(baseURL);
+        // A keyed route never reads the compat settings, so its key ignores them.
+        expect(cacheEndpointKey('gpt-5', settings)).toBeUndefined();
+      });
+      expect(seen.map((s) => s.path)).toEqual(['/openai/v1/responses']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('selects the Responses API from COPPERHEAD_COMPAT_API or config, and Chat Completions by default', () => {
     expect(resolveCompatSettings(config, {})).not.toHaveProperty('api');
@@ -125,13 +192,17 @@ describe('compat API selection and retries', () => {
     expect(resolveCompatSettings({ ...config, compatApi: 'responses' }, {})).toMatchObject({ api: 'responses' });
   });
 
-  it('refuses an API it does not speak, naming the choices', () => {
-    expect(() => resolveCompatSettings(config, { COPPERHEAD_COMPAT_API: 'completions' })).toThrow(/not one of chat, responses/);
-  });
-
-  it('waits out a compat endpoint\'s rate limit rather than failing the turn (AC-3.25)', () => {
-    // A per-deployment token limit below copperhead's per-turn context makes a
-    // 429 routine; the SDK honours retry-after across these attempts.
-    expect(COMPAT_MAX_RETRIES).toBeGreaterThanOrEqual(6);
+  it('refuses an API it does not speak on a compat run only, naming the choices', async () => {
+    const env = { COPPERHEAD_COMPAT_API: 'completions', COPPERHEAD_BASE_URL: 'https://example.test/v1', AZ_KEY: 'k', COPPERHEAD_API_KEY_ENV: 'AZ_KEY' };
+    // Resolution itself never throws: it runs for every route (doctor, review,
+    // create), and a stray setting must not stop a run that never reads it.
+    const settings = resolveCompatSettings(config, env);
+    expect(settings).toMatchObject({ unknownApi: 'completions' });
+    expect(settings).not.toHaveProperty('api');
+    await expect(makeProvider('compat:gpt-6-astra', false, settings)).rejects.toThrow(/compat API "completions" is not one of chat, responses/);
+    const check = checkCredential('compat:gpt-6-astra', env, settings);
+    expect(check.status).toBe('fail');
+    expect(check.detail).toMatch(/not one of chat, responses/);
+    expect(checkCredential('claude-3-7', { ANTHROPIC_API_KEY: 'x' }, settings).status).toBe('ok');
   });
 });

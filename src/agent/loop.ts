@@ -38,6 +38,7 @@ import {
   CONFIG_DIR,
   DEFAULT_API_KEY_ENV,
   resolveCompatSettings,
+  unknownCompatApiError,
   isCompatModel,
   type CompatSettings,
   type CopperheadConfig,
@@ -124,6 +125,17 @@ export interface RunResult {
   blockers?: RefusalBlocker[];
 }
 
+/**
+ * The endpoint part of a run's response-cache key. Only a compat run varies
+ * with its base URL (D2/AC-3.16), and its Responses API is keyed apart from
+ * Chat Completions at the same base URL (AC-3.24): a different endpoint with a
+ * different reply shape. A Chat Completions key stays byte-identical.
+ */
+export function cacheEndpointKey(model: string, compat: CompatSettings): string | undefined {
+  if (!isCompatModel(model) || !compat.baseURL) return undefined;
+  return `${compat.baseURL}${compat.api === 'responses' ? ' (responses)' : ''}`;
+}
+
 export async function makeProvider(
   model: string,
   sessionResume = false,
@@ -156,6 +168,7 @@ export async function makeProvider(
         `compat:${compatModel} requires an endpoint; set baseURL (COPPERHEAD_BASE_URL or "baseURL" in .copperhead/config.json) — without one this would silently fall back to the real OpenAI API.`,
       );
     }
+    if (settings.unknownApi) throw new Error(unknownCompatApiError(settings.unknownApi));
     return new OpenAIProvider(compatModel, {
       baseURL: settings.baseURL,
       apiKeyEnv: settings.apiKeyEnv,
@@ -365,11 +378,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       path.join(repoRoot, CONFIG_DIR, 'llm-cache'),
       log,
       opts.model,
-      // The Responses API at the same base URL is a different endpoint, with a
-      // different reply shape; a Chat Completions key stays byte-identical.
-      isCompatModel(opts.model) && compatSettings.baseURL
-        ? `${compatSettings.baseURL}${compatSettings.api === 'responses' ? ' (responses)' : ''}`
-        : undefined,
+      cacheEndpointKey(opts.model, compatSettings),
     );
   }
   providers.add(provider);
@@ -601,7 +610,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
               }),
             { idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.() },
           ),
-        { onRetry: (attempt) => log(`rate limited; retry ${attempt}`) },
+        // A 429's retry-after is honoured here, between watched attempts, so
+        // the wait never counts against turnTimeoutMs (AC-3.25).
+        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
       );
     } catch (err) {
       if (err instanceof TurnTimeoutError && err.kind === 'max') {

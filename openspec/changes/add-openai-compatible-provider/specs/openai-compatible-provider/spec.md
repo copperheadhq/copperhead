@@ -59,19 +59,28 @@ The response cache SHALL key a `compat:<model-id>` turn on its resolved `baseURL
 
 ### Requirement: A compat endpoint can be reached over the Responses API
 
-The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (or `compatApi` in config) is `responses`, and Chat Completions otherwise. A Responses request SHALL be stateless and SHALL carry the reasoning a previous turn returned back to the endpoint ahead of that turn's tool calls. A client SHALL retry a compat request that is rate-limited, honouring the endpoint's retry-after, before failing the turn.
+The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (or `compatApi` in config) is `responses`, and Chat Completions otherwise. A Responses request SHALL be stateless and SHALL hand back the reasoning a previous turn returned ahead of that turn's prose and tool calls. A reply cut off at the output cap SHALL dispatch only the calls it finished. An API name the route does not speak SHALL fail a `compat` run only.
 
 #### Scenario: a model that takes tools only on /responses
 
 - **WHEN** `COPPERHEAD_COMPAT_API=responses` and the model is `compat:gpt-6-astra` on an Azure OpenAI endpoint that refuses function tools with reasoning on Chat Completions
-- **THEN** each turn posts to `/responses` with `store: false`, function tools and `include: ["reasoning.encrypted_content"]`, and the next turn's input holds the previous turn's reasoning items before its `function_call` items and their `function_call_output` results
+- **THEN** each turn posts to `/responses` with `store: false`, function tools and `include: ["reasoning.encrypted_content"]`, and the next turn's input holds the previous turn's reasoning items before its prose, its `function_call` items and their `function_call_output` results
 
-#### Scenario: an unknown compat API is refused
+#### Scenario: a reply cut off at the output cap
+
+- **WHEN** a Responses reply comes back `incomplete` with reason `max_output_tokens`, holding one finished call and one with partial arguments
+- **THEN** only the finished call is dispatched, and a turn left with no call tells the model its reply was cut off rather than sending the generic continue prompt
+
+#### Scenario: an unknown compat API is refused on a compat run only
 
 - **WHEN** `COPPERHEAD_COMPAT_API` is set to a value other than `chat` or `responses`
-- **THEN** settings resolution fails naming both choices, before any request
+- **THEN** a `compat:<id>` run fails before any request and `doctor` fails its provider check, each naming both choices, while a run on any other route is unaffected
+
+### Requirement: A rate-limited turn waits as long as the endpoint asks
+
+The loop SHALL wait at least the retry-after a 429 carries (`retry-after-ms`, or `retry-after` in seconds or as an HTTP date), honoured up to 90 s, before retrying the turn, and SHALL keep its exponential backoff when the 429 carries none. The wait SHALL fall outside the turn watchdog, and the provider client's own retry count SHALL stay at its default.
 
 #### Scenario: a per-deployment token limit is waited out
 
-- **WHEN** a compat endpoint answers a turn with 429 and a retry-after
-- **THEN** the client retries after that interval, for up to eight attempts, rather than ending the run with `provider-error`
+- **WHEN** a compat endpoint answers a turn with 429 and `retry-after: 20`
+- **THEN** the loop's next attempt starts no sooner than 20 s later instead of after its 1 s backoff, and the log names the wait
