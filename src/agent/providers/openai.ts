@@ -112,12 +112,33 @@ export class OpenAIProvider implements Provider {
       toolCalls,
       usage: {
         inputTokens: res.usage?.prompt_tokens ?? 0,
-        outputTokens: res.usage?.completion_tokens ?? 0,
+        outputTokens: outputTokensOf(res.usage),
         ...(typeof cached === 'number' ? { cachedInputTokens: cached } : {}),
         ...(typeof written === 'number' ? { cacheWriteTokens: written } : {}),
       },
     };
   }
+}
+
+/**
+ * A Chat Completions reply's output tokens, thinking included. OpenAI and
+ * Azure OpenAI count reasoning tokens inside completion_tokens. Vertex AI's
+ * OpenAI-compatible endpoint reports them beside it, under
+ * completion_tokens_details.reasoning_tokens, and bills them as output; its
+ * total_tokens is then prompt + completion + reasoning, which is how the two
+ * conventions are told apart.
+ */
+export function outputTokensOf(usage: unknown): number {
+  const u = (usage ?? {}) as {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number | null } | null;
+  };
+  const completion = u.completion_tokens ?? 0;
+  const reasoning = u.completion_tokens_details?.reasoning_tokens ?? 0;
+  const beside = reasoning > 0 && u.total_tokens === (u.prompt_tokens ?? 0) + completion + reasoning;
+  return completion + (beside ? reasoning : 0);
 }
 
 function safeParse(s: string): Record<string, unknown> {

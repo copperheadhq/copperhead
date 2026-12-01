@@ -100,6 +100,33 @@ describe('OpenAIProvider — wire contract', () => {
     });
   });
 
+  it('counts thinking tokens as output whether the endpoint reports them inside completion_tokens or beside it', async () => {
+    // OpenAI: reasoning is part of completion_tokens (total = prompt + completion).
+    const inside = {
+      ...completion({ role: 'assistant', content: 'ok' }),
+      usage: { prompt_tokens: 200, completion_tokens: 90, total_tokens: 290, completion_tokens_details: { reasoning_tokens: 64 } },
+    };
+    await withStubApi(inside, async (p) => {
+      expect((await p.chat([{ role: 'user', content: 'hi' }], tools)).usage.outputTokens).toBe(90);
+    });
+    // Vertex AI: reasoning is reported beside completion_tokens and billed as
+    // output (total = prompt + completion + reasoning), the shape a live
+    // gemini-4-hydrogen call returned.
+    const beside = {
+      ...completion({ role: 'assistant', content: 'OK' }),
+      usage: {
+        prompt_tokens: 9238,
+        completion_tokens: 5,
+        total_tokens: 9320,
+        completion_tokens_details: { reasoning_tokens: 77 },
+        prompt_tokens_details: { cached_tokens: 7184 },
+      },
+    };
+    await withStubApi(beside, async (p) => {
+      expect((await p.chat([{ role: 'user', content: 'hi' }], tools)).usage).toEqual({ inputTokens: 9238, outputTokens: 82, cachedInputTokens: 7184 });
+    });
+  });
+
   it('refuses to construct without a key rather than failing mid-run', () => {
     expect(() => new OpenAIProvider('gpt-5', undefined)).toThrow('OPENAI_API_KEY is not set');
   });
