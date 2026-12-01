@@ -8,6 +8,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import { contentHash, Identifiers, importKicadBoard, placementDiff, renderDiffText, uuid5, type LayoutInput } from '../src/pcb-ir/index.js';
 import { pcbDiff } from '../src/commands/pcb.js';
+import { childSpans } from '../src/kicad/spans.js';
 
 /**
  * The KiCad import (RFC 11 Section 5.1): a board compiled directly into a
@@ -154,7 +155,16 @@ describe('importing a KiCad board into a layout input', () => {
     }
   });
 
-  it.each(['', '    (fill)\n'])('ignores a first fill without fill settings (%j)', (oldFill) => {
+  it.each(['\n', '\r\n'])('ignores a first fill after fill no, including with a legacy tstamp (%j)', (eol) => {
+    const zones = path.join(HERE, 'fixtures/zones');
+    const legacy = (text: string) => text.replace('(uuid "3c3c3c3c-0000-4000-8000-000000000001")', '(tstamp 3c3c3c3c)').replaceAll('\n', eol);
+    const before = readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8').replaceAll('(fill (thermal_gap', '(fill no (thermal_gap');
+    const after = readFileSync(path.join(zones, 'fresh.kicad_pcb'), 'utf8');
+    expect(Object.values(imported(legacy(before)).routing.zones).some((z) => z.identity?.external_id === '3c3c3c3c')).toBe(true);
+    expect(placementDiff(imported(legacy(before)), { input: imported(legacy(after)) }).copper).toBeUndefined();
+  });
+
+  it.each(['', '    (fill)\n', '    (fill no)\n'])('ignores a first fill without fill settings (%j)', (oldFill) => {
     const zones = path.join(HERE, 'fixtures/zones');
     const unfilled = readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8');
     const fresh = readFileSync(path.join(zones, 'fresh.kicad_pcb'), 'utf8');
@@ -163,6 +173,20 @@ describe('importing a KiCad board into a layout input', () => {
     expect(before).not.toBe(unfilled);
     expect(after).not.toBe(fresh);
     expect(placementDiff(imported(before), { input: imported(after) }).copper).toBeUndefined();
+  });
+
+  it('keeps ambiguous identical zones visible when both gain IDs', () => {
+    const zones = path.join(HERE, 'fixtures/zones');
+    const duplicateBackZone = (text: string) => {
+      const zone = childSpans(text, text.indexOf('(kicad_pcb')).filter(({ tag }) => tag === 'zone').at(-1)!;
+      const duplicate = text.slice(zone.start, zone.end).replace('e2131c98-9690-5956-ba3c-d8724431a717', '23e8448b-a92e-47ae-bea7-994a25521831');
+      return text.slice(0, zone.end) + '\n  ' + duplicate + text.slice(zone.end);
+    };
+    const before = imported(duplicateBackZone(readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8')));
+    const after = imported(duplicateBackZone(readFileSync(path.join(zones, 'fresh.kicad_pcb'), 'utf8')));
+    const { copper } = placementDiff(before, { input: after });
+    expect(copper?.added).toHaveLength(2);
+    expect(copper?.removed).toHaveLength(2);
   });
 
   it('still reports changes to zone settings or existing IDs', () => {
@@ -176,6 +200,8 @@ describe('importing a KiCad board into a layout input', () => {
     const replaced = imported(fresh.replace('e2131c98-9690-5956-ba3c-d8724431a717', '23e8448b-a92e-47ae-bea7-994a25521831'));
     expect(placementDiff(imported(fresh), { input: replaced }).copper?.added).toHaveLength(1);
     expect(placementDiff(imported(fresh), { input: replaced }).copper?.removed).toHaveLength(1);
+    const invalid = imported(fresh.replace('e2131c98-9690-5956-ba3c-d8724431a717', 'not-a-uuid'));
+    expect(placementDiff(invalid, { input: imported(fresh) }).copper?.removed).toHaveLength(1);
   });
 
   it('says that it leaves out edge cuts it cannot sample', () => {

@@ -24,8 +24,9 @@ revision.
   - **Footprints:** definitions are read from the board's embedded footprints
     and keyed by hash. Each pad's angle is taken relative to its footprint.
   - **Board:** copper layers top to bottom, and nets.
-  - **Routing:** traces, arcs and vias, and zones with their definitions
-    verbatim less their fill, which is derived and never stored.
+  - **Routing:** traces, arcs and vias, and zones with their settings as written.
+    Zone definitions omit derived fill blocks, the fill flag, and filled-area
+    thickness. The KiCad UUID or timestamp is kept in the zone's identity.
   - **Outline:** the board outline and cutouts, chained from Edge.Cuts, with
     arcs within the arc tolerance. Each ring runs counter-clockwise from its
     least point, whatever order the file drew its edges in.

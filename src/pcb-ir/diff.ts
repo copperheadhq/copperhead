@@ -210,7 +210,8 @@ export function placementDiff(before: LayoutInput, after: DiffAfter, options: Di
 type Zone = LayoutInput['routing']['zones'][string];
 
 /** A first fill can assign a KiCad ID. Match only unambiguous imported zones
- * with identical settings and a missing ID on one side. */
+ * with identical settings and a missing ID on one side. Replacements of an
+ * existing ID, including invalid or duplicate IDs, remain visible. */
 function reassignedZones(
   before: LayoutInput['routing'],
   after: LayoutInput['routing'],

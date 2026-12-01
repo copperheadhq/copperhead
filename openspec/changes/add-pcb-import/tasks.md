@@ -16,7 +16,7 @@ rules of RFC 3 version 1.6, Section 4.2.
 - [x] 1.4 Routing:
       - traces and arcs
       - vias
-      - zones, with their definitions kept verbatim
+      - zones, with derived fill state omitted and the KiCad ID kept in identity
 - [x] 1.5 The board outline and cutouts, chained from Edge.Cuts.
 - [x] 1.6 What the import cannot represent goes in `lossy`.
 

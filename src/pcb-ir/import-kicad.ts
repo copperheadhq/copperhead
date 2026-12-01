@@ -358,8 +358,8 @@ function zoneDefinition(source: string, span: { start: number; end: number }): s
     let from = c.start - span.start;
     const end = c.end - span.start;
     if (c.tag === 'fill') {
-      // A first fill adds the yes flag alongside the actual fill settings.
-      const fill = text.slice(from, end).replace(/^(\(\s*fill)\s+yes(?=[\s()])/, '$1');
+      // A refill sets the derived yes/no flag alongside the actual fill settings.
+      const fill = text.slice(from, end).replace(/^(\(\s*fill)\s+(?:yes|no)(?=[\s()])/, '$1');
       // A zone with no fill settings may gain the entire (fill yes) list.
       if (!/^\(\s*fill\s*\)$/.test(fill)) {
         text = text.slice(0, from) + fill + text.slice(end);
