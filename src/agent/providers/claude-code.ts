@@ -2,6 +2,7 @@ import { mkdtemp, rm, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn } from '../types.js';
+import { sessionLimit } from '../../util/retry.js';
 import { parseToolCalls, renderConversation, renderDelta, renderToolProtocol } from './tool-protocol.js';
 
 /**
@@ -175,7 +176,7 @@ export class ClaudeCodeProvider implements Provider {
     let outputTokens = 0;
     let cachedInputTokens: number | undefined;
     let cacheWriteTokens: number | undefined;
-    let assistantFailure: { detail: string; status?: number } | undefined;
+    let assistantFailure: { detail: string; status?: number; kind: string; quota: boolean } | undefined;
     // Visible text streamed so far, for the heartbeat's count (see stream_event).
     let streamedChars = 0;
     // One aborter per turn: close() aborts it to kill a hung subprocess.
@@ -232,9 +233,12 @@ export class ClaudeCodeProvider implements Provider {
           // still decides whether that partial reply can be used.
           const error = msg.error === 'max_output_tokens' ? undefined : msg.error;
           if (error) {
+            const detail = blocks.filter((block) => block.type === 'text').map((block) => block.text).join('').trim() || error;
             assistantFailure = {
-              detail: blocks.filter((block) => block.type === 'text').map((block) => block.text).join('').trim() || error,
+              detail,
+              kind: error,
               status: assistantErrorStatus(error),
+              quota: error === 'rate_limit' && sessionLimit(new Error(detail)) !== null,
             };
           }
           for (const block of blocks) {
@@ -260,9 +264,11 @@ export class ClaudeCodeProvider implements Provider {
           // labels the final message's subtype 'success'.
           if (msg.is_error === true) {
             const detail = msg.subtype === 'success' ? msg.result : msg.errors?.join('\n');
+            const status = msg.api_error_status ?? assistantFailure?.status;
+            if (status === 429 && assistantFailure?.quota) throw replyError(assistantFailure.detail);
             throw replyError(
               detail?.trim() || assistantFailure?.detail || msg.subtype || 'the SDK reported a failed turn',
-              msg.api_error_status ?? assistantFailure?.status,
+              status,
             );
           }
           // Cache reads and writes are context the model processed, so they count as
@@ -286,10 +292,15 @@ export class ClaudeCodeProvider implements Provider {
     } catch (err) {
       // A later SDK exit can throw without an HTTP status. Retain the auth or
       // retry signal from the structured assistant error when that happens.
-      const failure = assistantFailure?.status !== undefined && errorStatus(err) === undefined
-        ? replyError(assistantFailure.detail, assistantFailure.status, err)
-        : err;
-      if (isAuthError(failure)) throw new Error(authHint((failure as Error).message));
+      const status = errorStatus(err);
+      let failure = err;
+      if (status === 429 && assistantFailure?.quota) {
+        failure = replyError(assistantFailure.detail, undefined, err);
+      } else if (status === undefined && assistantFailure?.status !== undefined && !sessionLimit(err)) {
+        failure = replyError(assistantFailure.detail, assistantFailure.status, err);
+      }
+      const orgDenied = assistantFailure?.kind === 'oauth_org_not_allowed' && errorStatus(failure) === 403;
+      if (!orgDenied && isAuthError(failure)) throw new Error(authHint((failure as Error).message));
       throw failure;
     } finally {
       this.inFlight.delete(aborter);
@@ -404,7 +415,11 @@ function assistantErrorStatus(kind: string): number | undefined {
 }
 
 function replyError(detail: string, status?: number, cause?: unknown): Error {
-  return Object.assign(new Error(`claude-code: ${detail}`, { cause }), { status });
+  const error = new Error(`claude-code: ${detail}`, { cause });
+  // Saved-login quota resets use the loop's pause path, even when the SDK
+  // represents them with the same status as a retryable HTTP rate limit.
+  if (status === 429 && sessionLimit(error)) return error;
+  return Object.assign(error, { status });
 }
 
 function errorStatus(err: unknown): number | undefined {

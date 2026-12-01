@@ -7,7 +7,7 @@ import { ClaudeCodeProvider, type QueryLike, type QueryMessage } from '../src/ag
 import { CachingProvider } from '../src/agent/response-cache.js';
 import { makeProvider } from '../src/agent/loop.js';
 import { AnthropicProvider } from '../src/agent/providers/anthropic.js';
-import { isRateLimit } from '../src/util/retry.js';
+import { isRateLimit, sessionLimit } from '../src/util/retry.js';
 import type { Msg, ToolSchema } from '../src/agent/types.js';
 
 const tools: ToolSchema[] = [
@@ -543,13 +543,41 @@ describe('ClaudeCodeProvider — errors and fallback', () => {
     }
   });
 
-  it.each(['authentication_failed', 'oauth_org_not_allowed'])('gives login guidance for %s', async (error) => {
+  it.each([undefined, 429])('preserves the saved-login quota reset with SDK status %s', async (api_error_status) => {
+    const detail = "You've hit your limit · resets 3pm";
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'rate_limit' },
+      { ...result(), is_error: true, result: 'Request failed', api_error_status },
+    ]));
+    try {
+      const caught = await provider.chat(messages, tools).catch((err: unknown) => err);
+      expect(isRateLimit(caught)).toBe(false);
+      expect(sessionLimit(caught)).toEqual({ resetsAt: '3pm' });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('gives login guidance for rejected authentication', async () => {
     const detail = 'API Error: saved credentials were rejected';
     const provider = new ClaudeCodeProvider(undefined, fakeQuery([
-      { ...assistant(detail), error }, { ...result(), is_error: true },
+      { ...assistant(detail), error: 'authentication_failed' }, { ...result(), is_error: true },
     ]));
     try {
       await expect(provider.chat(messages, tools)).rejects.toThrow(/claude setup-token.*saved credentials were rejected/);
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('preserves the SDK explanation when the authenticated organization is not allowed', async () => {
+    const detail = 'Your organization is not allowed to use Claude Code';
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'oauth_org_not_allowed' }, { ...result(), is_error: true },
+    ]));
+    try {
+      const caught = await provider.chat(messages, tools).catch((err: unknown) => err);
+      expect(caught).toMatchObject({ status: 403, message: `claude-code: ${detail}` });
     } finally {
       await provider.close();
     }
