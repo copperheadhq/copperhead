@@ -1,4 +1,4 @@
-import type { Bounds } from '../sexp.js';
+import { pinAbsolute, type Bounds } from '../sexp.js';
 import { knum, CAPTION_SIZE, type PlacementModel, type EmitSymbol, type EmitLabel, type LabelShape } from '../emit.js';
 import { strokeTextExtent, strokeTextHeight, wrapTwoLines } from '../strokefont.js';
 import { powerSymbolSource, pwrFlagSource, type ResolvedSymbol, type DraftPin } from './symsource.js';
@@ -505,20 +505,17 @@ interface Placed {
   cellH: number; // units
   /** Placement rotation, degrees CCW in symbol space (KiCad's `(at x y rot)`); `sym` is already rotated. */
   rot: number;
-  /** KiCad `(mirror y)`: the symbol flipped left-for-right before rotation (a
-   * transistor whose base must face the pin that drives it); `(mirror x)`:
-   * flipped top-to-bottom (a connector turned over to avoid a crossing).
-   * `sym` is already mirrored. */
+  /** KiCad `(mirror x|y)`: rotation is applied first, then the mirror acts on
+   * the schematic axis (`x` flips top-to-bottom, `y` flips left-for-right);
+   * `sym` is already rotated and mirrored. */
   mirror?: 'x' | 'y';
 }
 
-/** `sym` mirrored left-for-right (KiCad's `(mirror y)`), then turned by `rot`. */
-const transformSym = (sym: ResolvedSymbol, rot: number, mirror?: 'y'): ResolvedSymbol => {
-  if (!mirror) return rotatedSym(sym, rot);
-  const pins = sym.pins.map((p) => ({ ...p, x: -p.x, angle: (((180 - p.angle) % 360) + 360) % 360 }));
-  const b = sym.body ? bodyBoundsOf(sym) : null;
-  const body = b ? { minX: -b.maxX, maxX: -b.minX, minY: b.minY, maxY: b.maxY } : null;
-  return rotatedSym({ ...sym, pins, body }, rot);
+/** `sym` turned by `rot`, then mirrored across the schematic axis (`x` or `y`),
+ * matching KiCad's `SCH_SYMBOL::SetOrientation` and `pinAbsolute`. */
+export const transformSym = (sym: ResolvedSymbol, rot: number, mirror?: 'x' | 'y'): ResolvedSymbol => {
+  const rs = rotatedSym(sym, rot);
+  return mirror ? flipped(rs, mirror) : rs;
 };
 
 /**
@@ -1190,13 +1187,8 @@ function unsettledParts(model: PlacementModel, validated: ValidatedIntent): Set<
     if (!src || src.isPower) continue;
     const pins = (sym.unit && src.units?.find((u) => u.unit === sym.unit)?.pins) || src.pins;
     for (const pin of pins) {
-      let px = pin.x;
-      let py = pin.y;
-      if (sym.mirror === 'y') px = -px;
-      if (sym.mirror === 'x') py = -py;
-      const r = ((sym.at.rot % 360) + 360) % 360;
-      const [rx, ry] = r === 90 ? [-py, px] : r === 180 ? [-px, -py] : r === 270 ? [py, -px] : [px, py];
-      if (unsettledFrom(sym.at.x + rx, sym.at.y - ry)) {
+      const abs = pinAbsolute(sym.at, sym.mirror ?? null, pin);
+      if (unsettledFrom(abs.x, abs.y)) {
         out.add(sym.ref);
         break;
       }
@@ -1213,15 +1205,10 @@ function upsideDown(draft: { model: PlacementModel; report: SchematicDraftReport
   if (!sym || !src || src.pins.length !== 2) return false;
   const cls = new Map(draft.report.netClasses.map((n) => [n.name, n.class]));
   const netOf = (num: string): string | undefined => validated.intent.nets.find((n) => n.pins.includes(`${ref}.${num}`))?.name;
-  const r = ((sym.at.rot % 360) + 360) % 360;
   // drawn height of each pin, schematic y down: smaller is higher
   const ys = src.pins.map((pin) => {
-    let px = pin.x;
-    let py = pin.y;
-    if (sym.mirror === 'y') px = -px;
-    if (sym.mirror === 'x') py = -py;
-    const ry = r === 90 ? px : r === 180 ? -py : r === 270 ? -px : py;
-    return { y: sym.at.y - ry, cls: cls.get(netOf(pin.number) ?? '') };
+    const { y } = pinAbsolute(sym.at, sym.mirror ?? null, pin);
+    return { y, cls: cls.get(netOf(pin.number) ?? '') };
   });
   const [a, b] = ys as [(typeof ys)[number], (typeof ys)[number]];
   if (Math.abs(a.y - b.y) < 1e-6) return false; // lying horizontal
@@ -3285,10 +3272,11 @@ function draftOnce(
       const placeCell = (key: string, ox: number, oy: number, rot = 0, mirrored?: 'x' | 'y'): Placed => {
         const inst = instByKey.get(key)!;
         const dims = cellDims.get(key)!;
-        // a flipped instance's symbol is flipped already; only a left-for-right
-        // mirror is applied here, and a flip is carried to the drawn symbol
-        const sym = transformSym(inst.sym, rot, mirrored === 'y' ? 'y' : undefined);
+        // `inst.sym` may already carry `inst.flip` from symbol-space setup; undo it
+        // before rotating so rotation precedes mirror in schematic space, matching KiCad.
+        const baseSym = inst.flip ? flipped(inst.sym, inst.flip) : inst.sym;
         const mirror = mirrored === 'y' && !inst.flip ? 'y' : inst.flip;
+        const sym = transformSym(baseSym, rot, mirror);
         const b = bodyBoundsOf(sym);
         return {
           part: inst.part,

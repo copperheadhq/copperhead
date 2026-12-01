@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { listSymbols, listNets, pinNets, pinAbsolute, parseSexp, children, child } from '../src/kicad/sexp.js';
+import { transformSym } from '../src/kicad/draft/engine.js';
 import { exportNetlist, kicadCliVersion } from '../src/kicad/cli.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
@@ -265,6 +266,32 @@ describe('pinAbsolute and pinNets across rotation x mirror combinations', () => 
         x: 100 + dx,
         y: 200 + dy,
       });
+    }
+  });
+
+  it('draft engine transformSym matches pinAbsolute across all 12 rotation x mirror combinations', () => {
+    const sym = {
+      libId: 'Test:Asym',
+      sourceText: '',
+      pins: [
+        { number: '1', name: 'A', etype: 'passive' as const, x: PIN1.x, y: PIN1.y, length: 0, angle: 0 },
+        { number: '2', name: 'B', etype: 'passive' as const, x: PIN2.x, y: PIN2.y, length: 0, angle: 180 },
+      ],
+      body: { minX: -2.54, minY: -5.08, maxX: 2.54, maxY: 5.08 },
+    };
+    const symAt = { x: 100, y: 200 };
+    for (const { rot, mirror } of EXPECTED_PIN1_OFFSET) {
+      const transformed = transformSym(sym, rot, mirror ?? undefined);
+      for (const orig of sym.pins) {
+        const tp = transformed.pins.find((p) => p.number === orig.number)!;
+        const enginePinAt = {
+          x: Math.round((symAt.x + tp.x) * 10000) / 10000,
+          y: Math.round((symAt.y - tp.y) * 10000) / 10000,
+        };
+        expect(enginePinAt, `rot=${rot} mirror=${mirror} pin=${orig.number}`).toEqual(
+          pinAbsolute({ ...symAt, rot }, mirror, orig),
+        );
+      }
     }
   });
 
