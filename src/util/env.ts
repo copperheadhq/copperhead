@@ -17,7 +17,7 @@ import path from 'node:path';
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
 
 /** A value in matched quotes, optionally followed by a ` # comment`. */
-const QUOTED = /^(["'])(.*?)\1(?:\s+#.*)?$/;
+const QUOTED = /^(["'])(.*?)\1(?:\s*#.*)?$/;
 
 export function parseEnv(text: string): Record<string, string> {
   const out: Record<string, string> = {};
