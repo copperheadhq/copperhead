@@ -793,18 +793,18 @@ export const HANDLERS: HandlerDef[] = [
         storedFills: refill?.usesStoredFills ?? deferred,
       });
       const refillError = refill?.blockingError;
+      const verification: CheckReport = refillError !== undefined
+        ? {
+            ...report,
+            ok: false,
+            violations: [...report.violations, {
+              type: 'zone_refill_failed', severity: 'error', description: refillError, items: [],
+            }],
+          }
+        : report;
       if (deferred) {
         ctx.reportDrc = report;
       } else {
-        const verification: CheckReport = refillError !== undefined
-          ? {
-              ...report,
-              ok: false,
-              violations: [...report.violations, {
-                type: 'zone_refill_failed', severity: 'error', description: refillError, items: [],
-              }],
-            }
-          : report;
         countRepairCycle(ctx, 'drc', verification);
         ctx.lastDrc = verification;
         if (refillError !== undefined) {
@@ -819,8 +819,8 @@ export const HANDLERS: HandlerDef[] = [
         ? "This DRC checked the pour fills stored in the board. The run's own run_drc refills them first, and only that DRC counts toward finishing."
         : null;
       const blocked = refillError !== undefined ? 'The refill must succeed before this run can finish.' : null;
-      const text = [refill?.note, formatViolations(report), stale, owed, blocked].filter((s): s is string => Boolean(s)).join('\n');
-      return { ok: report.ok && refillError === undefined, text };
+      const text = [refill?.note, formatViolations(verification), stale, owed, blocked].filter((s): s is string => Boolean(s)).join('\n');
+      return { ok: verification.ok, text };
     },
   },
   {

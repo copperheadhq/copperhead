@@ -319,6 +319,8 @@ describe('the unrouted baseline counts filled pours (AC-22.14)', { timeout: 300_
     );
     const res = await dispatchTool(ctx, 'run_drc', {});
     expect(res).toMatch(/^pour fills were not refreshed: KiCad dropped the GND zone on F\.Cu \(4d4d4d4d\)/);
+    expect(ctx.lastDrc?.ok).toBe(false);
+    expect(ctx.ledger.openOfKind('drc')[0]?.detail).toMatch(/Pour refill failed: KiCad dropped the GND zone/);
     expect(ctx.lastDrc?.unrouted).toBe(1);
     expect(ctx.lastDrc?.violations.map((v) => v.type)).not.toContain('unrouted_increase');
   });
@@ -348,12 +350,14 @@ describe('a refill failure and the DRC gate (AC-22.18)', () => {
     try {
       const result = await dispatchTool(ctx, 'run_drc', {});
       expect(result).toContain(error.message);
-      expect(result).toContain('DRC: clean');
       expect(await boardOf(repo)).toBe(board);
       expect(ctx.lastDrc?.ok).toBe(mayFinish);
       if (mayFinish) {
+        expect(result).toContain('DRC: clean');
         expect(ctx.ledger.openOfKind('drc')).toEqual([]);
       } else {
+        expect(result).toContain(`zone_refill_failed: ${error.message}`);
+        expect(result).not.toContain('DRC: clean');
         expect(ctx.ledger.openOfKind('drc')[0]?.detail).toContain(error.message);
         expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'checked' })).toContain('DRC has not passed');
         refill.mockResolvedValueOnce({ text: board, zones: [], changed: false, idsAssigned: false, report: null });

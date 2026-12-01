@@ -98,7 +98,7 @@ Alternative for export: `pcb export gerbers --check-zones`, which refills in mem
 - [Refill time on large boards] → One refill DRC and one load-and-save per refresh. On the copperbench Jetson Orin baseboard (36 MB, 240 zones, 117 pours) with kicad-cli 10.0.6: the refill took 25 to 39 s depending on machine load, the read-back 6 s, and copperhead's own text work about 13 s (each pass over the zones of a 36 MB file takes about 1 s), 48 to 58 s in all, on a board whose plain DRC `run_drc` already runs. A board without copper zones pays nothing.
 - [A board filled by an older KiCad] → On the same Jetson board, a refresh by kicad-cli 10 changed 95 of 117 pours though nothing had moved: KiCad 10's filler draws slightly different polygons. This is why D8 keeps `check` on the DRC-based meaning of stale.
 - [The legacy-thickness rule rests on observed KiCad behaviour] → D5's read-back fails loudly, naming the zone, if the rule is wrong for some version, rather than writing inflated fills.
-- [KiCad drops a degenerate zone the agent wrote] → The refresh fails naming the zone; `run_drc` reports it beside a plain DRC, keeps its DRC obligation open, and lets the agent repair the outline or roll back. A clean stored-fill DRC satisfies the gate when the refill is unavailable.
+- [KiCad drops a degenerate zone the agent wrote] → The refresh fails naming the zone; `run_drc` reports it beside a plain DRC, and the agent can fix the outline.
 - [Temp-directory leak on a crash] → `mkdtemp` plus `rm` in `finally`, as `runCheck` and `unroutedCount` already do.
 
 ## Migration Plan
