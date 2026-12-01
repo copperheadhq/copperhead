@@ -366,7 +366,8 @@ function zoneDefinition(source: string, span: { start: number; end: number }): s
     }
     text = text.slice(0, from) + text.slice(c.end - span.start);
   }
-  return text;
+  // Git's revision and a Windows checkout can have different line endings.
+  return text.replace(/\r\n/g, '\n');
 }
 
 /** An object's KiCad identifier: `uuid` since KiCad 6, `tstamp` before it. */

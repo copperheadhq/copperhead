@@ -194,14 +194,21 @@ describe('diffing two boards', () => {
   it('compares a board with itself at an earlier git revision', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'pcb-diff-'));
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    const boardPath = path.join(dir, 'board.kicad_pcb');
+    const lf = board.replace(/\r\n/g, '\n');
     git('init', '-q');
-    writeFileSync(path.join(dir, 'board.kicad_pcb'), board);
-    git('add', '-A');
+    writeFileSync(boardPath, lf);
+    git('-c', 'core.autocrlf=false', 'add', '-A');
     git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
-    writeFileSync(path.join(dir, 'board.kicad_pcb'), moveR1(board));
     const cwd = process.cwd();
     process.chdir(dir);
     try {
+      writeFileSync(boardPath, lf.replace(/\n/g, '\r\n'));
+      const unchanged = await pcbDiff('HEAD:board.kicad_pcb', 'board.kicad_pcb');
+      expect(unchanged.diff.components).toEqual([]);
+      expect(unchanged.diff.copper).toBeUndefined();
+
+      writeFileSync(boardPath, moveR1(lf));
       const res = await pcbDiff('HEAD:board.kicad_pcb', 'board.kicad_pcb');
       expect(res.text.split('\n')[0]).toMatch(/^diff [0-9a-f]{8} -> input [0-9a-f]{8}: 1 changed$/);
       expect(res.diff.components[0]!.refdes).toBe('R1');
