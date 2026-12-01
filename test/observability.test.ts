@@ -122,6 +122,43 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
     }
   });
 
+  it('run-end totals the cached share of input when the provider reports it (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // Turn 1 writes the prompt to the cache; turn 2 reads it back.
+      const cold: Turn = { ...spin('a'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0, cacheWriteTokens: 950 } };
+      const warm: Turn = { ...spin('b'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 800 } };
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([cold, warm]), [], { maxTurns: 2 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end.tokensIn).toBe(2000);
+      expect(end.cachedTokensIn).toBe(800);
+      expect(end.cacheWriteTokensIn).toBe(950);
+      expect(end.perTurn).toEqual([
+        { turn: 1, in: 1000, out: 200, cached: 0, written: 950 },
+        { turn: 2, in: 1000, out: 200, cached: 800 },
+      ]);
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      // The summary carries the same breakdown as run-end: totals and every turn.
+      expect(summary).toMatch(/in \(800 cached, 950 written\) \//);
+      expect(summary).toContain('1: 1000/200 (0 cached, 950 written)');
+      expect(summary).toContain('2: 1000/200 (800 cached)');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('run-end carries no cache figures when the provider never reports them (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([spin('a')]), [], { maxTurns: 1 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end).not.toHaveProperty('cachedTokensIn');
+      expect(end).not.toHaveProperty('cacheWriteTokensIn');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('a refusal records exitPath refused (AC-8.5)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {

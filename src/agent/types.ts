@@ -20,7 +20,23 @@ export type Msg =
 export interface Turn {
   text: string | null;
   toolCalls: ToolCall[];
-  usage: { inputTokens: number; outputTokens: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    /**
+     * Of `inputTokens`, how many the provider served from its prompt cache:
+     * OpenAI's `prompt_tokens_details.cached_tokens`, Anthropic's
+     * `cache_read_input_tokens`. Absent when the provider does not say, which
+     * is not the same as zero: a cost computed without it can only be a bound.
+     */
+    cachedInputTokens?: number;
+    /**
+     * Of `inputTokens`, how many the provider wrote to its prompt cache, when it
+     * says: Anthropic's `cache_creation_input_tokens`, Azure OpenAI's
+     * `prompt_tokens_details.cache_write_tokens`.
+     */
+    cacheWriteTokens?: number;
+  };
   /**
    * A one-line steer for a turn that produced NO tool call but clearly *intended*
    * one — e.g. a fenced ```json block that names a real tool yet fails to parse

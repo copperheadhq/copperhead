@@ -67,6 +67,39 @@ describe('OpenAIProvider — wire contract', () => {
     delete process.env.OPENAI_BASE_URL;
   });
 
+  it('reports cached prompt tokens when the endpoint does, and nothing when it does not', async () => {
+    // OpenAI and Azure OpenAI report the cached share of prompt_tokens under
+    // prompt_tokens_details. Absent is not zero: an endpoint that does not say
+    // must not be read as one that cached nothing.
+    const cached = {
+      ...completion({ role: 'assistant', content: 'ok' }),
+      usage: { prompt_tokens: 200, completion_tokens: 7, total_tokens: 207, prompt_tokens_details: { cached_tokens: 128 } },
+    };
+    await withStubApi(cached, async (p) => {
+      const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
+      expect(turn.usage).toEqual({ inputTokens: 200, outputTokens: 7, cachedInputTokens: 128 });
+    });
+    // Azure OpenAI also reports what a request wrote to the cache, the shape
+    // a live gpt-5.6-sol call returned on a cold 2,417-token prompt.
+    const written = {
+      ...completion({ role: 'assistant', content: 'ok' }),
+      usage: {
+        prompt_tokens: 2417,
+        completion_tokens: 4,
+        total_tokens: 2421,
+        prompt_tokens_details: { audio_tokens: 0, cache_write_tokens: 2414, cached_tokens: 0 },
+      },
+    };
+    await withStubApi(written, async (p) => {
+      const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
+      expect(turn.usage).toEqual({ inputTokens: 2417, outputTokens: 4, cachedInputTokens: 0, cacheWriteTokens: 2414 });
+    });
+    await withStubApi(completion({ role: 'assistant', content: 'ok' }), async (p) => {
+      const turn = await p.chat([{ role: 'user', content: 'hi' }], tools);
+      expect(turn.usage).not.toHaveProperty('cachedInputTokens');
+    });
+  });
+
   it('refuses to construct without a key rather than failing mid-run', () => {
     expect(() => new OpenAIProvider('gpt-5', undefined)).toThrow('OPENAI_API_KEY is not set');
   });

@@ -84,12 +84,24 @@ export class OpenAIProvider implements Provider {
     // signatures) so they can be echoed back on subsequent turns. Dropping them
     // causes reasoning-model backends to reject the follow-up request with 400.
     const toolCalls = ((choice?.message.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    // Cached prompt tokens are a subset of prompt_tokens, billed at a fraction of
+    // the input price (OpenAI, Azure OpenAI); Azure also reports the tokens a
+    // request wrote to the cache, which it bills above the input price. Each is
+    // reported only when the endpoint says, because an absent figure and a zero
+    // one mean different costs.
+    const details = (
+      res.usage as { prompt_tokens_details?: { cached_tokens?: number | null; cache_write_tokens?: number | null } | null } | undefined
+    )?.prompt_tokens_details;
+    const cached = details?.cached_tokens;
+    const written = details?.cache_write_tokens;
     return {
       text: choice?.message.content ?? null,
       toolCalls,
       usage: {
         inputTokens: res.usage?.prompt_tokens ?? 0,
         outputTokens: res.usage?.completion_tokens ?? 0,
+        ...(typeof cached === 'number' ? { cachedInputTokens: cached } : {}),
+        ...(typeof written === 'number' ? { cacheWriteTokens: written } : {}),
       },
     };
   }

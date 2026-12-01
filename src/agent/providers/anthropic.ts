@@ -99,6 +99,8 @@ export class AnthropicProvider implements Provider {
       usage: {
         inputTokens: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
         outputTokens: usage.output_tokens,
+        ...(typeof usage.cache_read_input_tokens === 'number' ? { cachedInputTokens: usage.cache_read_input_tokens } : {}),
+        ...(typeof usage.cache_creation_input_tokens === 'number' ? { cacheWriteTokens: usage.cache_creation_input_tokens } : {}),
       },
     };
   }
