@@ -448,6 +448,9 @@ describe('Anthropic prompt caching (AC-15.14, AC-15.15)', () => {
       const breakpoints = JSON.stringify(req).match(/"cache_control"/g) ?? [];
       expect(breakpoints).toHaveLength(3);
       expect(turn.usage.inputTokens).toBe(105);
+      // The cached shares stay visible, so a cost can price them separately.
+      expect(turn.usage.cachedInputTokens).toBe(90);
+      expect(turn.usage.cacheWriteTokens).toBe(5);
       expect(turn.usage.outputTokens).toBe(2);
     } finally {
       vi.doUnmock('@anthropic-ai/sdk');

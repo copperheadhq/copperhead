@@ -420,8 +420,11 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
 
   let tokensIn = 0;
   let tokensOut = 0;
+  // Undefined until a provider reports its cache use; see RunStats.
+  let cachedTokensIn: number | undefined;
+  let cacheWriteTokensIn: number | undefined;
   let turnsUsed = 0;
-  const perTurn: { turn: number; in: number; out: number }[] = [];
+  const perTurn: RunStats['perTurn'] = [];
   let plan: string | null = null;
   let nudges = 0;
   let turnTimeouts = 0;
@@ -437,6 +440,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     maxRepairCycles: config.maxRepairCycles,
     tokensIn,
     tokensOut,
+    ...(cachedTokensIn !== undefined ? { cachedTokensIn } : {}),
+    ...(cacheWriteTokensIn !== undefined ? { cacheWriteTokensIn } : {}),
     perTurn,
     durationMs: Date.now() - startMs,
   });
@@ -665,7 +670,16 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     turnTimeouts = 0;
     tokensIn += res.usage.inputTokens;
     tokensOut += res.usage.outputTokens;
-    perTurn.push({ turn: turn + 1, in: res.usage.inputTokens, out: res.usage.outputTokens });
+    const { cachedInputTokens: cached, cacheWriteTokens: written } = res.usage;
+    if (cached !== undefined) cachedTokensIn = (cachedTokensIn ?? 0) + cached;
+    if (written !== undefined) cacheWriteTokensIn = (cacheWriteTokensIn ?? 0) + written;
+    perTurn.push({
+      turn: turn + 1,
+      in: res.usage.inputTokens,
+      out: res.usage.outputTokens,
+      ...(cached !== undefined ? { cached } : {}),
+      ...(written !== undefined ? { written } : {}),
+    });
     await transcript.event('assistant', { text: res.text, toolCalls: res.toolCalls });
     // #320: the provider cut a reply that invented its own tool results. Keep the cut
     // text: it is the evidence a reader needs to see what the model believed.

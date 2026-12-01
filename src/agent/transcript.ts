@@ -26,7 +26,15 @@ export interface RunStats {
   maxRepairCycles: number;
   tokensIn: number;
   tokensOut: number;
-  perTurn: { turn: number; in: number; out: number }[];
+  /**
+   * Of `tokensIn`, how many the provider served from its prompt cache, and how
+   * many it wrote to it. Present only when the provider reported them for at
+   * least one turn; a turn that did not report counts as zero in the total and
+   * carries no figure of its own.
+   */
+  cachedTokensIn?: number;
+  cacheWriteTokensIn?: number;
+  perTurn: { turn: number; in: number; out: number; cached?: number; written?: number }[];
   durationMs: number;
 }
 
@@ -58,7 +66,7 @@ function renderRunStats(s: RunStats): string[] {
     `- **Exit path:** ${s.exitPath}`,
     `- **Turns:** ${s.turnsUsed} / ${s.maxTurns}`,
     `- **Repair cycles:** ${s.repairCyclesUsed} / ${s.maxRepairCycles}`,
-    `- **Tokens:** ${fmtTokens(s.tokensIn)} in / ${fmtTokens(s.tokensOut)} out`,
+    `- **Tokens:** ${fmtTokens(s.tokensIn)} in${s.cachedTokensIn !== undefined ? ` (${fmtTokens(s.cachedTokensIn)} cached)` : ''} / ${fmtTokens(s.tokensOut)} out`,
     `- **Duration:** ${fmtDuration(s.durationMs)}`,
     ...(s.perTurn.length
       ? [`- **Per turn:** ${s.perTurn.map((t) => `${t.turn}: ${t.in}/${t.out}`).join(' · ')}`]
