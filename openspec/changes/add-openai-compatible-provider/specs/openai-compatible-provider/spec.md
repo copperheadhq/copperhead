@@ -59,12 +59,12 @@ The response cache SHALL key a `compat:<model-id>` turn on its resolved `baseURL
 
 ### Requirement: A compat endpoint can be reached over the Responses API
 
-The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (or `compatApi` in config) is `responses`, and Chat Completions otherwise. A Responses request SHALL be stateless and SHALL hand back the reasoning a previous turn returned ahead of that turn's prose and tool calls. A reply cut off at the output cap SHALL dispatch only the calls it finished. An API name the route does not speak SHALL fail a `compat` run only.
+The `compat` route SHALL speak the Responses API when `COPPERHEAD_COMPAT_API` (or `compatApi` in config) is `responses`, and Chat Completions otherwise. A Responses request SHALL be stateless and SHALL hand back a previous turn's reasoning, prose and tool calls in the order the model produced them. A reply cut off at the output cap SHALL dispatch only the calls it finished. An API name the route does not speak SHALL fail a `compat` run only.
 
 #### Scenario: a model that takes tools only on /responses
 
 - **WHEN** `COPPERHEAD_COMPAT_API=responses` and the model is `compat:gpt-6-astra` on an Azure OpenAI endpoint that refuses function tools with reasoning on Chat Completions
-- **THEN** each turn posts to `/responses` with `store: false`, function tools and `include: ["reasoning.encrypted_content"]`, and the next turn's input holds the previous turn's reasoning items before its prose, its `function_call` items and their `function_call_output` results
+- **THEN** each turn posts to `/responses` with `store: false`, function tools and `include: ["reasoning.encrypted_content"]`, and the next turn's input holds the previous turn's reasoning, prose and `function_call` items in the order the model produced them, then their `function_call_output` results
 
 #### Scenario: a reply cut off at the output cap
 

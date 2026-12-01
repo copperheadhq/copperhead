@@ -160,13 +160,15 @@ export function parseToolCall(t: Record<string, unknown>): ToolCall {
 // ---------------------------------------------------------------------------
 
 /**
- * Reasoning items a Responses turn produced, kept on the first tool call so
- * the next turn can hand them back: a reasoning model that calls tools expects
- * its reasoning before its calls. Requests are stateless (`store: false`), so
- * the items carry their reasoning encrypted, which the endpoint can read back
- * and no one else can.
+ * A Responses turn's output items, in the order the model produced them, kept
+ * on the first tool call so the next turn can hand them back as they were: a
+ * reasoning item must be followed by the item it led to, so the order is part
+ * of the contract. Requests are stateless (`store: false`), so the reasoning
+ * items carry their reasoning encrypted, which the endpoint can read back and
+ * no one else can. Kept only for a turn that reasoned; any other turn replays
+ * the same from its prose and calls.
  */
-const REASONING_KEY = 'responsesReasoning';
+const REPLAY_KEY = 'responsesReplay';
 
 type ResponsesClient = { responses: { create: (body: Record<string, unknown>, opts?: { signal?: AbortSignal }) => Promise<unknown> } };
 
@@ -180,10 +182,17 @@ export function toResponsesInput(messages: Msg[]): Array<Record<string, unknown>
         items.push({ role: m.role, content: m.content });
         break;
       case 'assistant': {
-        // Back in the order the model produced them: its reasoning first, then
-        // the reply's prose and calls.
-        const reasoning = m.toolCalls?.[0]?.extra?.[REASONING_KEY];
-        if (Array.isArray(reasoning)) items.push(...(reasoning as Array<Record<string, unknown>>));
+        // A turn that reasoned goes back exactly as the model produced it,
+        // provided its calls are still the ones it made.
+        const replay = m.toolCalls?.[0]?.extra?.[REPLAY_KEY];
+        if (Array.isArray(replay)) {
+          const items_ = replay as Array<Record<string, unknown>>;
+          const replayedIds = items_.filter((i) => i['type'] === 'function_call').map((i) => i['call_id']);
+          if (replayedIds.length === m.toolCalls!.length && replayedIds.every((id, k) => id === m.toolCalls![k]!.id)) {
+            items.push(...items_);
+            break;
+          }
+        }
         if (m.content) items.push({ role: 'assistant', content: m.content });
         for (const t of m.toolCalls ?? []) {
           items.push({ type: 'function_call', call_id: t.id, name: t.name, arguments: JSON.stringify(t.args) });
@@ -233,24 +242,45 @@ export function fromResponsesOutput(res: Record<string, unknown>): Turn {
     cutOff && o['type'] === 'function_call' && o['status'] !== undefined && o['status'] !== 'completed';
   const all = Array.isArray(res['output']) ? (res['output'] as Array<Record<string, unknown>>) : [];
   const dropped = all.filter(unfinished).map((o) => String(o['name'] ?? 'unnamed'));
-  const output = all.filter((o) => !unfinished(o));
-  const reasoning = output.filter((o) => o['type'] === 'reasoning');
   const texts: string[] = [];
   const toolCalls: ToolCall[] = [];
-  for (const o of output) {
+  // The items to hand back next turn, in order. A reasoning item is kept only
+  // once the item it led to is: reasoning before a dropped call, or at the end
+  // of a cut-off reply, has nothing to follow it and would be refused.
+  const replay: Array<Record<string, unknown>> = [];
+  let pending: Array<Record<string, unknown>> = [];
+  let reasoned = false;
+  for (const o of all) {
+    if (o['type'] === 'reasoning') {
+      pending.push(o);
+      continue;
+    }
+    if (unfinished(o)) {
+      pending = [];
+      continue;
+    }
+    let item: Record<string, unknown> | null = null;
     if (o['type'] === 'message' && Array.isArray(o['content'])) {
-      for (const c of o['content'] as Array<Record<string, unknown>>) {
-        if (c['type'] === 'output_text' && typeof c['text'] === 'string') texts.push(c['text']);
+      const text = (o['content'] as Array<Record<string, unknown>>)
+        .filter((c) => c['type'] === 'output_text' && typeof c['text'] === 'string')
+        .map((c) => c['text'] as string)
+        .join('');
+      if (text) {
+        texts.push(text);
+        item = { role: 'assistant', content: text };
       }
     } else if (o['type'] === 'function_call') {
-      toolCalls.push({
-        id: String(o['call_id'] ?? o['id']),
-        name: String(o['name']),
-        args: safeParse(String(o['arguments'] ?? '{}')),
-        ...(toolCalls.length === 0 && reasoning.length > 0 ? { extra: { [REASONING_KEY]: reasoning } } : {}),
-      });
+      const id = String(o['call_id'] ?? o['id']);
+      const args = String(o['arguments'] ?? '{}');
+      toolCalls.push({ id, name: String(o['name']), args: safeParse(args) });
+      item = { type: 'function_call', call_id: id, name: String(o['name']), arguments: args };
     }
+    if (!item) continue;
+    if (pending.length) reasoned = true;
+    replay.push(...pending, item);
+    pending = [];
   }
+  if (reasoned && toolCalls.length) toolCalls[0] = { ...toolCalls[0]!, extra: { [REPLAY_KEY]: replay } };
   const usage = (res['usage'] ?? {}) as {
     input_tokens?: number;
     output_tokens?: number;
@@ -280,7 +310,7 @@ async function chatResponses(client: unknown, model: string, messages: Msg[], to
       input: toResponsesInput(messages),
       max_output_tokens: opts.maxTokens ?? RESPONSES_MAX_OUTPUT_TOKENS,
       // Stateless: the endpoint keeps nothing, and the reasoning comes back
-      // encrypted so the next turn can replay it (REASONING_KEY).
+      // encrypted so the next turn can replay it (REPLAY_KEY).
       store: false,
       include: ['reasoning.encrypted_content'],
       ...(tools.length

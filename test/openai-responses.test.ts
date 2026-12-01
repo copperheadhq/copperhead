@@ -97,7 +97,13 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
         ['call_a', 'read_file', { path: 'docs/SPEC.md' }],
         ['call_b', 'read_file', { path: 'docs/BOM.md' }],
       ]);
-      expect(t1.toolCalls[0]!.extra).toEqual({ responsesReasoning: [REASONING] });
+      expect(t1.toolCalls[0]!.extra).toEqual({
+        responsesReplay: [
+          REASONING,
+          { type: 'function_call', call_id: 'call_a', name: 'read_file', arguments: '{"path":"docs/SPEC.md"}' },
+          { type: 'function_call', call_id: 'call_b', name: 'read_file', arguments: '{"path":"docs/BOM.md"}' },
+        ],
+      });
       expect(t1.toolCalls[1]!.extra).toBeUndefined();
       expect(t1.usage).toEqual({ inputTokens: 2417, outputTokens: 40, cachedInputTokens: 0, cacheWriteTokens: 2414 });
       msgs.push({ role: 'assistant', content: t1.text, toolCalls: t1.toolCalls });
@@ -122,16 +128,29 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
     expect(t.toolCalls[0]!.args).toEqual({ _raw: '{not json' });
   });
 
-  it('replays a turn in the order the model produced it: reasoning, then prose, then calls', () => {
-    const calls = [
-      { id: 'c', name: 'read_file', args: {}, extra: { responsesReasoning: [REASONING] } },
-      { id: 'd', name: 'read_file', args: { path: 'x' } },
-    ];
-    expect(toResponsesInput([{ role: 'assistant', content: 'checking', toolCalls: calls }])).toEqual([
+  it('replays a turn in the order the model produced it, interleaved reasoning included', () => {
+    const second = { type: 'reasoning', id: 'rs_2', summary: [], encrypted_content: 'second-blob' };
+    const turn = fromResponsesOutput({
+      output: [
+        REASONING,
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'checking' }] },
+        second,
+        { type: 'function_call', call_id: 'c', name: 'read_file', arguments: '{}' },
+        { type: 'function_call', call_id: 'd', name: 'read_file', arguments: '{"path":"x"}' },
+      ],
+    });
+    expect(turn.text).toBe('checking');
+    expect(toResponsesInput([{ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls }])).toEqual([
       REASONING,
       { role: 'assistant', content: 'checking' },
+      second,
       { type: 'function_call', call_id: 'c', name: 'read_file', arguments: '{}' },
       { type: 'function_call', call_id: 'd', name: 'read_file', arguments: '{"path":"x"}' },
+    ]);
+    // Calls that are no longer the ones the model made fall back to prose, then calls.
+    expect(toResponsesInput([{ role: 'assistant', content: 'checking', toolCalls: [turn.toolCalls[0]!] }])).toEqual([
+      { role: 'assistant', content: 'checking' },
+      { type: 'function_call', call_id: 'c', name: 'read_file', arguments: '{}' },
     ]);
   });
 
@@ -142,11 +161,16 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
       output: [
         REASONING,
         { type: 'function_call', status: 'completed', call_id: 'a', name: 'read_file', arguments: '{"path":"a"}' },
+        { type: 'reasoning', id: 'rs_b', summary: [], encrypted_content: 'before-the-cut' },
         { type: 'function_call', status: 'incomplete', call_id: 'b', name: 'read_file', arguments: '{"pa' },
       ],
     });
     expect(t.toolCalls.map((c) => c.id)).toEqual(['a']);
-    expect(t.toolCalls[0]!.extra).toEqual({ responsesReasoning: [REASONING] });
+    // The reasoning that led to the dropped call goes with it: replayed alone,
+    // with nothing after it, the endpoint would refuse it.
+    expect(t.toolCalls[0]!.extra).toEqual({
+      responsesReplay: [REASONING, { type: 'function_call', call_id: 'a', name: 'read_file', arguments: '{"path":"a"}' }],
+    });
     expect(t.nudge).toBe(CUT_OFF_NUDGE);
     // The finished call runs; the dropped one is named after its result, and a
     // finish in the same reply would be held back (#296).
