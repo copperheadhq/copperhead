@@ -40,31 +40,41 @@ describe('sexp parser', () => {
     expect(r2.get('2')).toBe('GND');
   });
 
-  it('attaches a label in a wire interior when the wire is unambiguous', async () => {
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('attaches a label to an unambiguous wire interior (%s)', async (_lineEnding, newline) => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
       const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
-      const source = await readFile(sch, 'utf8');
-      const withoutEndLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\n/gms, '');
+      const source = (await readFile(sch, 'utf8')).replace(/\r?\n/g, newline);
+      const withoutEndLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\r?\n/gms, '');
+      expect(withoutEndLabels).not.toContain('"KEY_DAH"');
       const wire = (x1: number, y1: number, x2: number, y2: number) =>
         `(wire (pts (xy ${x1} ${y1}) (xy ${x2} ${y2})))`;
-      const label = '(global_label "KEY_DAH" (shape input) (at 111.76 101.6 180))';
       const lines = [wire(127, 101.6, 96.52, 101.6), wire(96.52, 101.6, 96.52, 106.68)];
-      const fixture = (extra = '') => `${withoutEndLabels.slice(0, withoutEndLabels.lastIndexOf(')'))}
-        ${lines.join('\n')}
-        ${label}
-        ${extra}
-      )`;
+      const diagonal = [
+        wire(127, 101.6, 116.84, 106.68),
+        wire(116.84, 106.68, 106.68, 96.52),
+        wire(106.68, 96.52, 96.52, 106.68),
+      ];
+      const fixture = (wires: string[], labelY = 101.6) => `${withoutEndLabels.slice(0, withoutEndLabels.lastIndexOf(')'))}
+        ${wires.join('\n')}
+        (global_label "KEY_DAH" (shape input) (at 111.76 ${labelY} 180))
+      )`.replace(/\r?\n/g, newline);
+      const labeledPins = async () => (await pinNets(sch))
+        .filter((p) => p.net === 'KEY_DAH').map((p) => `${p.ref}.${p.pinNumber}`).sort();
 
-      await writeFile(sch, fixture());
-      const labeledPins = await pinNets(sch);
-      expect(labeledPins.filter((p) => p.net === 'KEY_DAH').map((p) => `${p.ref}.${p.pinNumber}`).sort())
-        .toEqual(['R2.1', 'U1.5']);
+      await writeFile(sch, fixture(lines));
+      expect(await labeledPins()).toEqual(['R2.1', 'U1.5']);
 
-      // A label inside two distinct wire groups cannot choose the right one.
-      await writeFile(sch, fixture(wire(111.76, 97, 111.76, 104)));
-      const ambiguousPins = await pinNets(sch);
-      expect(ambiguousPins.filter((p) => p.net === 'KEY_DAH')).toEqual([]);
+      await writeFile(sch, fixture(diagonal));
+      expect(await labeledPins()).toEqual(['R2.1', 'U1.5']);
+
+      // The anchor lies inside the bounding box but away from the wire itself.
+      await writeFile(sch, fixture(diagonal, 100.33));
+      expect(await labeledPins()).toEqual([]);
+
+      // KiCad 9 and 10 disagree at an unjoined crossing. Avoid inferring a connection here.
+      await writeFile(sch, fixture([...lines, wire(111.76, 97, 111.76, 104)]));
+      expect(await labeledPins()).toEqual([]);
     } finally {
       await cleanup();
     }
