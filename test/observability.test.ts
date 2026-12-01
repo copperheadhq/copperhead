@@ -138,7 +138,10 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
         { turn: 2, in: 1000, out: 200, cached: 800 },
       ]);
       const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
-      expect(summary).toContain('(800 cached)');
+      // The summary carries the same breakdown as run-end: totals and every turn.
+      expect(summary).toMatch(/in \(800 cached, 950 written\) \//);
+      expect(summary).toContain('1: 1000/200 (0 cached, 950 written)');
+      expect(summary).toContain('2: 1000/200 (800 cached)');
     } finally {
       await cleanup();
     }

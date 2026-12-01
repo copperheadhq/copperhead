@@ -59,6 +59,15 @@ export interface RunSummaryData {
   stats?: RunStats;
 }
 
+/** " (800 cached, 950 written)", naming only the figures the provider reported. */
+function cacheNote(cached: number | undefined, written: number | undefined, fmt: (n: number) => string): string {
+  const parts = [
+    ...(cached !== undefined ? [`${fmt(cached)} cached`] : []),
+    ...(written !== undefined ? [`${fmt(written)} written`] : []),
+  ];
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
 function renderRunStats(s: RunStats): string[] {
   return [
     `## Run stats`,
@@ -66,10 +75,10 @@ function renderRunStats(s: RunStats): string[] {
     `- **Exit path:** ${s.exitPath}`,
     `- **Turns:** ${s.turnsUsed} / ${s.maxTurns}`,
     `- **Repair cycles:** ${s.repairCyclesUsed} / ${s.maxRepairCycles}`,
-    `- **Tokens:** ${fmtTokens(s.tokensIn)} in${s.cachedTokensIn !== undefined ? ` (${fmtTokens(s.cachedTokensIn)} cached)` : ''} / ${fmtTokens(s.tokensOut)} out`,
+    `- **Tokens:** ${fmtTokens(s.tokensIn)} in${cacheNote(s.cachedTokensIn, s.cacheWriteTokensIn, fmtTokens)} / ${fmtTokens(s.tokensOut)} out`,
     `- **Duration:** ${fmtDuration(s.durationMs)}`,
     ...(s.perTurn.length
-      ? [`- **Per turn:** ${s.perTurn.map((t) => `${t.turn}: ${t.in}/${t.out}`).join(' · ')}`]
+      ? [`- **Per turn:** ${s.perTurn.map((t) => `${t.turn}: ${t.in}/${t.out}${cacheNote(t.cached, t.written, String)}`).join(' · ')}`]
       : []),
   ];
 }
