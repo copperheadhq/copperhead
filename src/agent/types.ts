@@ -50,7 +50,9 @@ export interface Turn {
    * A correction for a turn whose reply was cut short (#320): the model wrote
    * harness-only blocks (`[result of …]`, `[user]`) after its tool calls, so
    * that tail was discarded. The loop sends it to the model with the results of
-   * the calls that did run. Text-protocol providers set it; others never do.
+   * the calls that did run. Text-protocol providers set it, and so does the
+   * Responses path for a reply cut off at the output cap that still finished
+   * some calls (naming the ones it dropped).
    */
   notice?: string;
   /** The text that was cut with it, for the transcript only (never sent to the model). */

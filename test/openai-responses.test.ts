@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   CUT_OFF_NUDGE,
   OpenAIProvider,
+  cutOffNotice,
   RESPONSES_MAX_OUTPUT_TOKENS,
   fromResponsesOutput,
   toResponsesInput,
@@ -147,9 +148,13 @@ describe('OpenAIProvider: compat Responses API (AC-3.24)', () => {
     expect(t.toolCalls.map((c) => c.id)).toEqual(['a']);
     expect(t.toolCalls[0]!.extra).toEqual({ responsesReasoning: [REASONING] });
     expect(t.nudge).toBe(CUT_OFF_NUDGE);
+    // The finished call runs, so the loop sends the notice after its result.
+    expect(t.notice).toBe(cutOffNotice(['read_file']));
+    expect(t.notice).toMatch(/unfinished call to "read_file" did not run/);
     const empty = fromResponsesOutput({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [REASONING] });
     expect(empty.toolCalls).toEqual([]);
     expect(empty.nudge).toMatch(/cut off at the output token limit/);
+    expect(empty.notice).toBeUndefined();
   });
 
   it('throws on a failed reply, or one stopped for any reason but the output cap', () => {
