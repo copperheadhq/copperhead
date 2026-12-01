@@ -3,12 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, cp, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { SymbolSource } from '../src/kicad/draft/symsource.js';
-import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
-import { draftSchematicPlacement } from '../src/kicad/draft/engine.js';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { SymbolSource } from '../src/schematic-engine/symsource.js';
+import { validateIntent, type SchematicIntent } from '../src/schematic-engine/ir.js';
+import { draftSchematicPlacement } from '../src/schematic-engine/engine.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 import { readSheetGeometry } from '../src/kicad/sexp.js';
-import { CAPTION_SIZE } from '../src/kicad/emit.js';
+import { CAPTION_SIZE } from '../src/schematic-engine/emit.js';
 import { measureWiringStyle } from '../src/kicad/score.js';
 
 /**

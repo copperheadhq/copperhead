@@ -18,7 +18,7 @@
  * engine can be pointed at real designs (see draft-real-corpus.test.ts).
  */
 import { children, child, isList, parseSexp, type SexpNode } from '../../src/kicad/sexp.js';
-import type { SchematicIntent } from '../../src/kicad/draft/ir.js';
+import type { SchematicIntent } from '../../src/schematic-engine/ir.js';
 
 const atom = (n: SexpNode[] | undefined, i: number): string | undefined => {
   const v = n?.[i];

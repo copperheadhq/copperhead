@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { checkLegibility } from '../src/kicad/legibility.js';
 import { scoreSchematic } from '../src/kicad/score.js';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 
 /**
  * The three-tier golden benchmark corpus (design D8).

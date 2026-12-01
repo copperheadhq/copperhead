@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SymbolSource } from '../draft/symsource.js';
+import { SymbolSource } from '../../schematic-engine/index.js';
 import { FootprintResolver } from '../footprints.js';
 import { libraryCache } from '../cache.js';
 import { MANIFEST_FILENAME, parseManifest, type ManifestFinding, type PartsManifest } from './manifest.js';

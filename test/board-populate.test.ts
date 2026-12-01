@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execa } from 'execa';
 import { bootstrapKicadProject } from '../src/kicad/bootstrap.js';
-import { draftSchematic, symLibTableRows } from '../src/kicad/draft/draft.js';
+import { draftSchematic, symLibTableRows } from '../src/schematic-engine/draft.js';
 import { exportNetlist, resolveKicadCli } from '../src/kicad/cli.js';
 import { expandUri, libTableRows } from '../src/kicad/libtable.js';
 import { kicadLoadError, runDrc, runErc } from '../src/kicad/cli.js';
@@ -24,7 +24,7 @@ import {
   parseNetlist,
   populateBoard,
 } from '../src/kicad/populate.js';
-import { SymbolSource } from '../src/kicad/draft/symsource.js';
+import { SymbolSource } from '../src/schematic-engine/symsource.js';
 import { isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
 import { bomFootprintRows } from '../src/memory/bom-table.js';

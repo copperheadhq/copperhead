@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { execa } from 'execa';
 import type { RunOptions } from '../src/agent/loop.js';
 import { bootstrapKicadProject } from '../src/kicad/bootstrap.js';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 import { boardFootprints, populateBoard, moveFootprint } from '../src/kicad/populate.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';
 import { seededKicadConfig } from './helpers.js';

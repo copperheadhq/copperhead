@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { parseManifest, MANIFEST_VERSION } from '../src/kicad/parts/manifest.js';
 import { passiveDefault, allPassiveFootprints, isPassivePrefix } from '../src/kicad/parts/passives.js';
 import { validatePartsManifest, formatManifestFindings, subsystemHeadings } from '../src/kicad/parts/validate.js';
-import { SymbolSource } from '../src/kicad/draft/symsource.js';
+import { SymbolSource } from '../src/schematic-engine/symsource.js';
 import { FootprintResolver, footprintSearchDirs } from '../src/kicad/footprints.js';
 import { symbolSearchDirs, resolveLibrarySymbol } from '../src/kicad/symlib.js';
 

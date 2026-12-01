@@ -1,6 +1,6 @@
-import type { Bounds } from '../sexp.js';
-import { knum, CAPTION_SIZE, type PlacementModel, type EmitSymbol, type EmitLabel, type LabelShape } from '../emit.js';
-import { strokeTextExtent, strokeTextHeight, wrapTwoLines } from '../strokefont.js';
+import type { Bounds } from '../kicad/sexp.js';
+import { knum, CAPTION_SIZE, type PlacementModel, type EmitSymbol, type EmitLabel, type LabelShape } from './emit.js';
+import { strokeTextExtent, strokeTextHeight, wrapTwoLines } from '../kicad/strokefont.js';
 import { powerSymbolSource, pwrFlagSource, type ResolvedSymbol, type DraftPin } from './symsource.js';
 import type { SchematicIntent, IntentNet, IntentPart, ValidatedIntent } from './ir.js';
 

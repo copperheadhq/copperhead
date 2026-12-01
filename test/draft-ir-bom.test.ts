@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, cp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { validateIntent, parseIntent, looksLikeDescription } from '../src/kicad/draft/ir.js';
-import { SymbolSource } from '../src/kicad/draft/symsource.js';
+import { validateIntent, parseIntent, looksLikeDescription } from '../src/schematic-engine/ir.js';
+import { SymbolSource } from '../src/schematic-engine/symsource.js';
 import { FootprintResolver, isMechanicalPad } from '../src/kicad/footprints.js';
 import { mkdir } from 'node:fs/promises';
 

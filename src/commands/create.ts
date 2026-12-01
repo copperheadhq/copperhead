@@ -20,7 +20,7 @@ import { checkPartsManifest, partsStageComplete, partsStageGap, partsManifestPat
 import type { MissingFootprint } from '../kicad/footprints.js';
 import { listSymbols } from '../kicad/sexp.js';
 import { checkLegibility } from '../kicad/legibility.js';
-import { draftSchematicToText, defaultIntentPath } from '../kicad/draft/draft.js';
+import { draftSchematicToText, defaultIntentPath } from '../schematic-engine/index.js';
 import { isDirty, commitAll, changedFiles, fileAtCommit, headCommit, applyFailedRun, snapshot, restore, preserveFailedRun, hasFailedRun } from '../util/git.js';
 import { loadConstraints } from '../memory/constraints.js';
 import { classifyAttempt, causeNote, nextBudget, isDocsOnlyStage, renderDecisionStop, appendSummaryNote, type AttemptCause } from './stage-recovery.js';

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { draftSchematicToText } from '../src/kicad/draft/draft.js';
+import { draftSchematicToText } from '../src/schematic-engine/draft.js';
 import { findSymbolAcrossLibraries } from '../src/kicad/symlib.js';
 import { extractEmbeddedLibs } from './support/embedded-libs.js';
 import {

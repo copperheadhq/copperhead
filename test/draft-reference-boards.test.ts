@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, cp, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 import { checkLegibility } from '../src/kicad/legibility.js';
 import { runErc } from '../src/kicad/cli.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';

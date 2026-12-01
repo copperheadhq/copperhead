@@ -2,11 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { SymbolSource, SymbolResolutionError, powerNetToken, type ResolvedSymbol } from './symsource.js';
-import { parseBomTable, normalizeValue, normalizeFootprint, bomFootprintRows } from '../../memory/bom-table.js';
-import type { FootprintResolver } from '../footprints.js';
-import { checkPinsAgainstPads } from '../parts/pads.js';
-import { loadManifest, invalidManifestDetail, resolveParts } from '../parts/resolve.js';
-import { MANIFEST_FILENAME } from '../parts/manifest.js';
+import { parseBomTable, normalizeValue, normalizeFootprint, bomFootprintRows } from '../memory/bom-table.js';
+import type { FootprintResolver } from '../kicad/footprints.js';
+import { checkPinsAgainstPads } from '../kicad/parts/pads.js';
+import { loadManifest, invalidManifestDetail, resolveParts } from '../kicad/parts/resolve.js';
+import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 
 /**
  * The netlist-intent IR (`schematic.intent.json`): the compact declarative

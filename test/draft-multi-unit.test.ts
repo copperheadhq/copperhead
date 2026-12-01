@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { draftSchematicToText } from '../src/kicad/draft/draft.js';
+import { draftSchematicToText } from '../src/schematic-engine/draft.js';
 import { pinNets } from '../src/kicad/sexp.js';
 
 /**

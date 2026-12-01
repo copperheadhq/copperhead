@@ -11,8 +11,8 @@
  * pre-schematic footprint stop makes (#314).
  */
 
-import { SymbolResolutionError, type ResolvedSymbol } from '../draft/symsource.js';
-import { looksLikeDescription, unitPlacementFinding } from '../draft/ir.js';
+import { SymbolResolutionError, type ResolvedSymbol } from '../../schematic-engine/index.js';
+import { looksLikeDescription, unitPlacementFinding } from '../../schematic-engine/index.js';
 import type { FootprintResolver, MissingFootprint } from '../footprints.js';
 import { checkPinsAgainstPads } from './pads.js';
 import { isPassivePrefix, knownPackages, passiveDefault } from './passives.js';
