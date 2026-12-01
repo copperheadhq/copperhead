@@ -101,6 +101,38 @@ describe('AnthropicProvider: streamed requests with a cap a thinking model can w
   });
 });
 
+describe('a streamed reply cut off at max_tokens (AC-3.26)', () => {
+  afterEach(() => {
+    delete process.env.ANTHROPIC_BASE_URL;
+  });
+
+  it('dispatches the finished call, names the one the cap interrupted, and never runs its partial input', async () => {
+    await withStubMessages(
+      reply(
+        [
+          { type: 'thinking', thinking: 'two reads, then the edit' },
+          { type: 'tool_use', id: 'toolu_a', name: 'read_file', json: '{"path":"docs/SPEC.md"}' },
+          { type: 'tool_use', id: 'toolu_b', name: 'write_file', json: '{"path":"docs/SP' },
+        ],
+        'max_tokens',
+      ),
+      async () => {
+        const turn = await new AnthropicProvider('claude-fable-5-2', 'sk-ant-test').chat([{ role: 'user', content: 'go' }], tools);
+        expect(turn.toolCalls).toEqual([{ id: 'toolu_a', name: 'read_file', args: { path: 'docs/SPEC.md' } }]);
+        expect(turn.undispatched).toEqual({ unavailable: [], malformed: [], truncated: ['write_file'] });
+      },
+    );
+  });
+
+  it('tells the model a reply that ran out while thinking was cut off', async () => {
+    await withStubMessages(reply([{ type: 'thinking', thinking: 'still working it out' }], 'max_tokens'), async () => {
+      const turn = await new AnthropicProvider('claude-sonnet-5-5', 'sk-ant-test').chat([{ role: 'user', content: 'go' }], tools);
+      expect(turn.toolCalls).toEqual([]);
+      expect(turn.nudge).toBe(CUT_OFF_NUDGE);
+    });
+  });
+});
+
 describe('fromAnthropicMessage: a reply cut off at max_tokens (AC-3.26)', () => {
   const usage = { input_tokens: 10, output_tokens: 8192 };
   const call = (id: string, name: string, input: unknown = {}) => ({ type: 'tool_use', id, name, input });
