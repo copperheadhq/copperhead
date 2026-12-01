@@ -154,6 +154,17 @@ describe('importing a KiCad board into a layout input', () => {
     }
   });
 
+  it.each(['', '    (fill)\n'])('ignores a first fill without fill settings (%j)', (oldFill) => {
+    const zones = path.join(HERE, 'fixtures/zones');
+    const unfilled = readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8');
+    const fresh = readFileSync(path.join(zones, 'fresh.kicad_pcb'), 'utf8');
+    const before = unfilled.replaceAll('    (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))\n', oldFill);
+    const after = fresh.replaceAll('(fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))', '(fill yes)');
+    expect(before).not.toBe(unfilled);
+    expect(after).not.toBe(fresh);
+    expect(placementDiff(imported(before), { input: imported(after) }).copper).toBeUndefined();
+  });
+
   it('still reports changes to zone settings or existing IDs', () => {
     const zones = path.join(HERE, 'fixtures/zones');
     const unfilled = imported(readFileSync(path.join(zones, 'unfilled.kicad_pcb'), 'utf8'));

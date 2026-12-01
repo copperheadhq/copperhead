@@ -360,13 +360,18 @@ function zoneDefinition(source: string, span: { start: number; end: number }): s
     if (c.tag === 'fill') {
       // A first fill adds the yes flag alongside the actual fill settings.
       const fill = text.slice(from, end).replace(/^(\(\s*fill)\s+yes(?=[\s()])/, '$1');
-      text = text.slice(0, from) + fill + text.slice(end);
-    } else if (['filled_polygon', 'fill_segments', 'filled_areas_thickness', 'uuid', 'tstamp'].includes(c.tag)) {
-      // Include the removed item's indentation and line break when present.
-      const whitespace = /(?:\r?\n)?[ \t]*$/.exec(text.slice(0, from))![0];
-      from -= whitespace.length;
-      text = text.slice(0, from) + text.slice(end);
+      // A zone with no fill settings may gain the entire (fill yes) list.
+      if (!/^\(\s*fill\s*\)$/.test(fill)) {
+        text = text.slice(0, from) + fill + text.slice(end);
+        continue;
+      }
+    } else if (!['filled_polygon', 'fill_segments', 'filled_areas_thickness', 'uuid', 'tstamp'].includes(c.tag)) {
+      continue;
     }
+    // Include the removed item's indentation and line break when present.
+    const whitespace = /(?:\r?\n)?[ \t]*$/.exec(text.slice(0, from))![0];
+    from -= whitespace.length;
+    text = text.slice(0, from) + text.slice(end);
   }
   return text;
 }
