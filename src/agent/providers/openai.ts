@@ -1,5 +1,8 @@
 import { DEFAULT_API_KEY_ENV, isLocalEndpoint } from '../../config.js';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn, ToolCall } from '../types.js';
+import { CUT_OFF_NOTICE, CUT_OFF_NUDGE } from './cut-off.js';
+
+export { CUT_OFF_NOTICE, CUT_OFF_NUDGE };
 
 /** Pointing the provider at an OpenAI-compatible endpoint (design D1). */
 export interface OpenAIProviderOptions {
@@ -241,16 +244,6 @@ export function toResponsesInput(messages: Msg[]): Array<Record<string, unknown>
   }
   return items;
 }
-
-/** What the loop tells the model when its reply hit the output cap. */
-export const CUT_OFF_NUDGE =
-  'Your last reply was cut off at the output token limit before it finished, so none of its unfinished tool calls ran. ' +
-  'Take one smaller step: a shorter reply, or a single tool call with smaller arguments.';
-
-/** What the loop tells the model, after its results, when a reply was cut off after its last finished call. */
-export const CUT_OFF_NOTICE =
-  'Your last reply was cut off at the output token limit after the calls above, so nothing it wrote after them was received. ' +
-  'Continue from these results in smaller steps.';
 
 /**
  * A Responses reply as a copperhead Turn. A `failed` reply, or one left
