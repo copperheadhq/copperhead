@@ -45,7 +45,7 @@ A `PR lint` check runs on every PR and fails if a required section or the invari
 
 Before we can merge your first pull request, you must sign our [Contributor License Agreement](.github/cla/CLA.md) (CLA). This is automated: when you open a PR, the CLA bot checks whether you have signed and, if not, posts instructions. Signing is a one-time comment on the PR; it covers all your future contributions.
 
-Why a CLA and not just the Apache-2.0 inbound license: the CLA lets copperhead relicense the combined work in the future (for example, offering commercial licenses) while the project itself stays Apache-2.0. Your contributions remain yours; you grant us a broad license to them, as described in the agreement.
+Why a CLA and not just the Apache-2.0 inbound license: the CLA lets Copperhead Private Limited relicense the combined work in the future (for example, offering commercial licenses) while the project itself stays Apache-2.0. Your contributions remain yours; you grant us a broad license to them, as described in the agreement.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Copperhead Individual Contributor License Agreement
 
-Thank you for your interest in contributing to copperhead ("we" or "us").
+Thank you for your interest in contributing to copperhead, a project of Copperhead Private Limited ("we" or "us").
 
 This Contributor License Agreement ("Agreement") documents the rights granted by contributors to us. It is adapted from the Apache Software Foundation's Individual Contributor License Agreement v2.2. By signing this Agreement (via a pull request comment as instructed by the CLA bot), you accept and agree to the following terms and conditions for your present and future Contributions submitted to the project. Except for the licenses granted herein to us and recipients of software distributed by us, you reserve all right, title, and interest in and to your Contributions.
 
