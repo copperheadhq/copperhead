@@ -904,9 +904,9 @@ const flipLayer = (name: string): string =>
 
 const isSideLayer = (name: string): boolean => name.startsWith('F.') || name.startsWith('B.');
 
-/** Read the layer name from `(layer "F.Cu")` or unquoted `(layer F.Cu)`. */
+/** Read the layer name from `(layer "F.Cu")`, `(layer F.Cu)`, or `(layer "F.SilkS" knockout)`. */
 const readLayerName = (text: string): string | undefined => {
-  const m = /\(layer\b\s+(?:"([^"]+)"|([^\s()"]+))\)/.exec(text);
+  const m = /\(layer\b\s+(?:"([^"]+)"|([^\s()"]+))/.exec(text);
   return m?.[1] ?? m?.[2];
 };
 
@@ -916,11 +916,11 @@ const swapLayers = (text: string): string =>
     `(layers${body.replace(/(\s)("?)(F\.|B\.)([^\s()"]*)\2/g, (__, ws: string, qm: string, p: string, rest: string) => `${ws}${qm}${p === 'F.' ? 'B.' : 'F.'}${rest}${qm}`)})`,
   );
 
-/** Swap a single `(layer "F.…")` / `(layer F.…)` / `(layer "B.…")`. */
+/** Swap a single `(layer "F.…")`, `(layer F.…)`, or `(layer "F.…" knockout)`. */
 const swapLayer = (text: string): string =>
-  text.replace(/\(layer\b\s+(?:"([^"]+)"|([^\s()"]+))\)/g, (_, quoted: string | undefined, bare: string | undefined) => {
+  text.replace(/(\(layer\b\s+)(?:"([^"]+)"|([^\s()"]+))/g, (_, prefix: string, quoted: string | undefined, bare: string | undefined) => {
     const name = quoted ?? bare!;
-    return quoted !== undefined ? `(layer "${flipLayer(name)}")` : `(layer ${flipLayer(name)})`;
+    return quoted !== undefined ? `${prefix}"${flipLayer(name)}"` : `${prefix}${flipLayer(name)}`;
   });
 
 /**
@@ -1042,7 +1042,7 @@ function setMirror(text: string, mirror: boolean): string {
   return applyEdits(text, [removeNodeEdit(text, target.start, target.end)]);
 }
 
-/** Mirror a property / fp_text / fp_textbox: points, layer, and mirror token. */
+/** Mirror a property / fp_text / fp_text_box: points, angle, layer, and mirror token. */
 function flipTextLike(text: string): string {
   const kids = childSpans(text, text.indexOf('('));
   const edits: Edit[] = [];
@@ -1050,10 +1050,18 @@ function flipTextLike(text: string): string {
   if (at) edits.push({ start: at.start, end: at.end, text: flipAtText(text.slice(at.start, at.end), 'text') });
   else {
     for (const k of kids) {
-      if (k.tag !== 'start' && k.tag !== 'end' && k.tag !== 'mid' && k.tag !== 'center') continue;
-      const t = text.slice(k.start, k.end);
-      const m = /^\((start|end|mid|center)\s+(-?[\d.]+)\s+(-?[\d.]+)\)$/.exec(t);
-      if (m) edits.push({ start: k.start, end: k.end, text: `(${m[1]} ${m[2]} ${negateNum(m[3]!)})` });
+      if (k.tag !== 'start' && k.tag !== 'end' && k.tag !== 'mid' && k.tag !== 'center' && k.tag !== 'pts') continue;
+      edits.push({ start: k.start, end: k.end, text: mirrorPoints(text.slice(k.start, k.end), negateY) });
+    }
+    const angle = kids.find((k) => k.tag === 'angle');
+    if (angle) {
+      const m = /^\(angle\s+(-?[\d.]+)\)$/.exec(text.slice(angle.start, angle.end));
+      if (m) {
+        const next = normAngle(180 - Number(m[1]));
+        edits.push(next === 0 ? removeNodeEdit(text, angle.start, angle.end) : { start: angle.start, end: angle.end, text: `(angle ${num6(next)})` });
+      }
+    } else {
+      edits.push(insertChildEdit(text, text.length, '(angle 180)'));
     }
   }
   const layer = kids.find((k) => k.tag === 'layer');
@@ -1110,7 +1118,7 @@ export function flipFootprint(boardText: string, ref: string): string {
     if (k.tag === 'at') next = flipAtText(t, 'fp');
     else if (k.tag === 'layer') next = swapLayer(t);
     else if (k.tag === 'pad') next = flipPad(t);
-    else if (k.tag === 'property' || k.tag === 'fp_text' || k.tag === 'fp_textbox') next = flipTextLike(t);
+    else if (k.tag === 'property' || k.tag === 'fp_text' || k.tag === 'fp_text_box') next = flipTextLike(t);
     else if (k.tag === 'zone') next = flipZone(t, px);
     else if (/^fp_(line|rect|circle|arc|poly|curve)$/.test(k.tag)) next = flipGraphic(t);
     if (next !== null && next !== t) edits.push({ start: k.start, end: k.end, text: next });
