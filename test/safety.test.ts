@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { resolveInRepo, SandboxError, isKicadFile } from '../src/util/paths.js';
 import { redactSecrets } from '../src/util/redact.js';
-import { withRetry } from '../src/util/retry.js';
+import { MAX_RETRY_AFTER_MS, retryAfterMs, withRetry } from '../src/util/retry.js';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../src/agent/filetools.js';
 import { Transcript } from '../src/agent/transcript.js';
 import { isDirty, hasCommits, snapshot, restore } from '../src/util/git.js';
@@ -489,6 +489,43 @@ describe('retry', () => {
     );
     expect(res).toBe('ok');
     expect(calls).toBe(3);
+  });
+
+  it('waits at least the retry-after a 429 carries, capped, and backs off without one (AC-3.25)', async () => {
+    const limited = (headers?: unknown) => Object.assign(new Error('rate'), { status: 429, headers });
+    const errors = [
+      limited(new Headers({ 'retry-after': '20' })),
+      limited({ 'Retry-After-Ms': '1500' }),
+      limited({ 'retry-after': '600' }),
+      limited(),
+    ];
+    const waits: number[] = [];
+    const logged: number[] = [];
+    let calls = 0;
+    const res = await withRetry(
+      async () => {
+        const err = errors[calls++];
+        if (err) throw err;
+        return 'ok';
+      },
+      { retries: 4, sleep: async (ms) => void waits.push(ms), onRetry: (_a, _e, ms) => void logged.push(ms) },
+    );
+    expect(res).toBe('ok');
+    // 20 s asked; 1.5 s asked but the 2 s backoff is longer; 600 s capped; none asked → 8 s backoff.
+    expect(waits).toEqual([20_000, 2_000, MAX_RETRY_AFTER_MS, 8_000]);
+    expect(logged).toEqual(waits);
+  });
+
+  it('reads retry-after-ms, retry-after seconds and an HTTP date; anything else is no hint', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    expect(retryAfterMs({ headers: new Headers({ 'retry-after-ms': '250', 'retry-after': '9' }) }, now)).toBe(250);
+    expect(retryAfterMs({ headers: { 'retry-after': ['3'] } }, now)).toBe(3000);
+    expect(retryAfterMs({ headers: { 'retry-after': 'Tue, 01 Dec 2026 12:00:30 GMT' } }, now)).toBe(30_000);
+    expect(retryAfterMs({ headers: { 'retry-after': 'Tue, 01 Dec 2026 11:00:00 GMT' } }, now)).toBe(0);
+    expect(retryAfterMs({ headers: { 'retry-after': 'soon', 'retry-after-ms': '' } }, now)).toBeNull();
+    expect(retryAfterMs({ headers: {} }, now)).toBeNull();
+    expect(retryAfterMs(new Error('no response'), now)).toBeNull();
+    expect(retryAfterMs(null, now)).toBeNull();
   });
 
   it('does not retry non-429 errors', async () => {
