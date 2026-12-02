@@ -37,6 +37,7 @@ sidebar:
 | `constraintPacks` | `[]` | Repo-relative paths to versioned JSON constraint packs added to this project. |
 | `baseURL` | unset | Base URL of an OpenAI-compatible endpoint. Read **only** by the `compat` model route. |
 | `apiKeyEnv` | `OPENAI_API_KEY` | Name of the environment variable holding that endpoint's key. The name, never the key itself. |
+| `compatApi` | `chat` | Which OpenAI API a `compat:<id>` endpoint speaks: `chat` (Chat Completions) or `responses`. Some reasoning models, such as Azure OpenAI's gpt-6-astra, take function tools only on `responses`. |
 
 There is also a `generatedHashes` key, maintained by copperhead. It records content hashes of the generated docs so `init` can tell an untouched file from a hand-edited one. Do not edit it by hand.
 
@@ -105,6 +106,7 @@ support. All pack files are stored in the repository, so `copperhead check` rema
 | `COPPERHEAD_CURSOR_PATH` | Optional path to the Cursor Agent CLI (`agent` / `cursor-agent`). Defaults to `agent` on `PATH`. |
 | `COPPERHEAD_BASE_URL` | Optional. Overrides `baseURL`. Only the `compat` route reads it, so it never redirects a `gpt-5` run. |
 | `COPPERHEAD_API_KEY_ENV` | Optional. Overrides `apiKeyEnv`, e.g. `GROQ_API_KEY`. |
+| `COPPERHEAD_COMPAT_API` | Optional. Overrides `compatApi`: `chat` or `responses`. |
 | `NO_COLOR` | Optional. Disables ANSI colors in `doctor` output; colors are also skipped automatically when stdout is not a terminal. |
 
 A `.env` file in the working directory is read at startup, before any command resolves a model or a provider. A real environment variable always wins over the file. Copy `.env.example` to get started.
