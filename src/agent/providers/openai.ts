@@ -95,11 +95,22 @@ export class OpenAIProvider implements Provider {
           }
         : {}),
     }, opts.signal ? { signal: opts.signal } : undefined);
-    const choice = res.choices[0];
+    // Vertex AI can answer with a choice that carries no message (a stop it
+    // filtered, say), or with no choices at all: that is an empty turn, which
+    // the loop nudges, not a crash that ends the run as a provider error.
+    const choice = res.choices?.[0];
     // Capture any non-standard properties returned by the API (e.g. Gemini thought
     // signatures) so they can be echoed back on subsequent turns. Dropping them
     // causes reasoning-model backends to reject the follow-up request with 400.
-    const toolCalls = ((choice?.message.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    const parsed = ((choice?.message?.tool_calls ?? []) as unknown as Record<string, unknown>[]).map(parseToolCall);
+    // A reply stopped at max_completion_tokens was cut off (AC-3.24's rule): a
+    // call it was still writing, its last, has arguments that do not parse and
+    // never runs. A finish beside it is held back (#296), and a turn left with
+    // no call says it was cut off rather than stalling the run.
+    const cutOff = choice?.finish_reason === 'length';
+    const lastCall = parsed[parsed.length - 1];
+    const truncated = cutOff && lastCall !== undefined && '_raw' in lastCall.args ? lastCall : undefined;
+    const toolCalls = truncated ? parsed.slice(0, -1) : parsed;
     // Cached prompt tokens are a subset of prompt_tokens, billed at a fraction of
     // the input price (OpenAI, Azure OpenAI); Azure also reports the tokens a
     // request wrote to the cache, which it bills above the input price. Each is
@@ -111,16 +122,40 @@ export class OpenAIProvider implements Provider {
     const cached = details?.cached_tokens;
     const written = details?.cache_write_tokens;
     return {
-      text: choice?.message.content ?? null,
+      text: choice?.message?.content ?? null,
       toolCalls,
+      ...(cutOff && !toolCalls.length ? { nudge: CUT_OFF_NUDGE } : {}),
+      ...(cutOff && toolCalls.length && truncated ? { undispatched: { unavailable: [], malformed: [], truncated: [truncated.name] } } : {}),
+      ...(cutOff && toolCalls.length && !truncated ? { notice: CUT_OFF_NOTICE } : {}),
       usage: {
         inputTokens: res.usage?.prompt_tokens ?? 0,
-        outputTokens: res.usage?.completion_tokens ?? 0,
+        outputTokens: outputTokensOf(res.usage),
         ...(typeof cached === 'number' ? { cachedInputTokens: cached } : {}),
         ...(typeof written === 'number' ? { cacheWriteTokens: written } : {}),
       },
     };
   }
+}
+
+/**
+ * A Chat Completions reply's output tokens, thinking included. OpenAI and
+ * Azure OpenAI count reasoning tokens inside completion_tokens. Vertex AI's
+ * OpenAI-compatible endpoint reports them beside it, under
+ * completion_tokens_details.reasoning_tokens, and bills them as output; its
+ * total_tokens is then prompt + completion + reasoning, which is how the two
+ * conventions are told apart.
+ */
+export function outputTokensOf(usage: unknown): number {
+  const u = (usage ?? {}) as {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number | null } | null;
+  };
+  const completion = u.completion_tokens ?? 0;
+  const reasoning = u.completion_tokens_details?.reasoning_tokens ?? 0;
+  const beside = reasoning > 0 && u.total_tokens === (u.prompt_tokens ?? 0) + completion + reasoning;
+  return completion + (beside ? reasoning : 0);
 }
 
 function safeParse(s: string): Record<string, unknown> {
