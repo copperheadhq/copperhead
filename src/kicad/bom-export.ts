@@ -126,7 +126,7 @@ export function parseBom(md: string): BomRow[] {
         footprint: offBoard ? '' : footprintCell,
         mpn,
         manufacturer: at(row, 'manufacturer'),
-        lcsc: at(row, 'lcsc'),
+        lcsc: isMpnPlaceholder(at(row, 'lcsc')) ? '' : at(row, 'lcsc'),
         unverified: row.cells.some((c) => UNVERIFIED_RE.test(c)),
         hasMpn: !isMpnPlaceholder(mpn),
         offBoard,
@@ -339,7 +339,9 @@ export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOpti
   const { included, excluded } = partition(rows, supplier, opts.includeUnverified);
   const lines =
     supplier === 'jlcpcb'
-      ? groupBy(included, (r) => `${r.value} ${r.footprint} ${r.lcsc}`)
+      ? groupBy(included, (r) =>
+          r.lcsc ? `${r.value} ${r.footprint} ${r.lcsc}` : `${r.value} ${r.footprint}  ${r.mpn}`,
+        )
       : groupBy(included, (r) => r.mpn);
 
   let csv: string;
