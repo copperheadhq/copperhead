@@ -222,7 +222,13 @@ describe('footprintSide and flipFootprint (#544)', () => {
 \t\t(fp_text user "NOTE" (at 1 3 0) (layer "Cmts.User")
 \t\t\t(effects (font (size 1 1) (thickness 0.15)))
 \t\t)
-\t\t(fp_textbox "BOX" (start -2 -1) (end 2 3) (layer "F.SilkS")
+\t\t(fp_text user "KO" (at 0 2 0) (layer "F.SilkS" knockout)
+\t\t\t(effects (font (size 1 1) (thickness 0.15)))
+\t\t)
+\t\t(fp_text_box "BOX" (start -2 -1) (end 2 3) (layer "F.SilkS")
+\t\t\t(effects (font (size 1 1) (thickness 0.15)))
+\t\t)
+\t\t(fp_text_box "ROT" (pts (xy -2 -1) (xy 1 -3) (xy 3 -1) (xy 0 1)) (angle 45) (layer "F.SilkS")
 \t\t\t(effects (font (size 1 1) (thickness 0.15)))
 \t\t)
 \t\t(fp_line (start -1 2) (end 1 -3) (stroke (width 0.12)) (layer "F.SilkS"))
@@ -250,7 +256,10 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(once).toContain('(justify left mirror)');
     expect(once).toContain('(property "Value" "VAL" (at 0 -2 0) (layer "B.Fab")');
     expect(once).toContain('(fp_text user "NOTE" (at 1 -3 0) (layer "Cmts.User")');
-    expect(once).toContain('(fp_textbox "BOX" (start -2 1) (end 2 -3) (layer "B.SilkS")');
+    expect(once).toContain('(fp_text user "KO" (at 0 -2 0) (layer "B.SilkS" knockout)');
+    expect(once).toContain('(fp_text_box "BOX" (start -2 1) (end 2 -3) (layer "B.SilkS")');
+    expect(once).toContain('(angle 180)');
+    expect(once).toContain('(fp_text_box "ROT" (pts (xy -2 1) (xy 1 3) (xy 3 1) (xy 0 -1)) (angle 135) (layer "B.SilkS")');
     expect(once).toContain('(fp_line (start -1 -2) (end 1 3) (stroke (width 0.12)) (layer "B.SilkS"))');
     expect(once).toContain('(fp_rect (start -2 1) (end 2 -1) (stroke (width 0.1)) (layer "B.CrtYd"))');
     expect(once).toContain('(fp_circle (center 0 -1.5) (end 0.5 -1.5) (stroke (width 0.1)) (layer "B.Fab"))');
@@ -263,9 +272,13 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(once).toContain('(zone (net 0) (net_name "") (layer "B.Cu") (name "keepout")');
     expect(once).toContain('(polygon (pts (xy 102 48) (xy 95 52)))');
 
-    // User layer text must not gain mirror
-    const noteLine = once.slice(once.indexOf('(fp_text user'), once.indexOf('(fp_textbox'));
+    // User layer text must not gain mirror; knockout silk text must gain mirror
+    const noteLine = once.slice(once.indexOf('(fp_text user "NOTE"'), once.indexOf('(fp_text user "KO"'));
     expect(noteLine).not.toContain('mirror');
+    const koLine = once.slice(once.indexOf('(fp_text user "KO"'), once.indexOf('(fp_text_box "BOX"'));
+    expect(koLine).toContain('(justify mirror)');
+    const boxLine = once.slice(once.indexOf('(fp_text_box "BOX"'), once.indexOf('(fp_text_box "ROT"'));
+    expect(boxLine).toContain('(justify mirror)');
 
     expect(flipFootprint(once, 'U1')).toBe(board);
   });
