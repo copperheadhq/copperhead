@@ -112,6 +112,26 @@ interface ParsedSheet {
   root: SexpNode[];
 }
 
+/** Absolute paths of the sheet files a parsed schematic references directly. */
+function childSheets(file: string, root: SexpNode): { file: string; name: string }[] {
+  return children(root, 'sheet').flatMap((sheet) => {
+    const sub = property(sheet, 'Sheetfile') ?? property(sheet, 'Sheet file');
+    const name = property(sheet, 'Sheetname') ?? property(sheet, 'Sheet name') ?? 'sheet';
+    return sub ? [{ file: path.resolve(path.dirname(file), sub), name }] : [];
+  });
+}
+
+/** The sheet files one schematic references; empty when it cannot be read or parsed. */
+export async function referencedSheetFiles(schPath: string): Promise<string[]> {
+  try {
+    const root = parseSexp(await readFile(schPath, 'utf8'))[0];
+    if (root === undefined || !isList(root)) return [];
+    return childSheets(path.resolve(schPath), root).map((s) => s.file);
+  } catch {
+    return [];
+  }
+}
+
 async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
   const seen = new Set<string>();
   const out: ParsedSheet[] = [];
@@ -125,11 +145,7 @@ async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
       throw new Error(`not a KiCad s-expression file: ${file}`);
     }
     out.push({ filePath: abs, sheetName, root });
-    for (const sheet of children(root, 'sheet')) {
-      const sub = property(sheet, 'Sheetfile') ?? property(sheet, 'Sheet file');
-      const name = property(sheet, 'Sheetname') ?? property(sheet, 'Sheet name') ?? 'sheet';
-      if (sub) await load(path.resolve(path.dirname(abs), sub), name);
-    }
+    for (const sheet of childSheets(abs, root)) await load(sheet.file, sheet.name);
   }
   await load(rootSch, '/');
   return out;

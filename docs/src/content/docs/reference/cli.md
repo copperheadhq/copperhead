@@ -78,13 +78,15 @@ copperhead demo --dir /tmp/my-demo     # custom demo repo path
 
 Scaffolds design docs from an existing schematic. Idempotent.
 
+The schematic picked is the one named like a `.kicad_pro`, else one with a board of the same name, else one no other sheet includes. `_autosave-*` files are ignored.
+
 ```bash
 copperhead init [--path <dir>] [--force] [--no-hooks]
 ```
 
 | Option | Description |
 | --- | --- |
-| `--path <dir>` | Where to look for KiCad files. Default `.`. |
+| `--path <dir>` | Search this directory for KiCad files again, replacing the configured `schematic` and `board`. Without it, configured files that still exist are kept, and so is a `null` board (use `--path` to pick up a board added later); a first run searches the repo root. |
 | `--force` | Overwrite generated docs that have been hand-edited. |
 | `--no-hooks` | Skip installing the git pre-commit hook. |
 

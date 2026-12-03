@@ -133,16 +133,16 @@ program
 program
   .command('init')
   .description('scaffold docs/ from an existing schematic; idempotent')
-  .option('--path <dir>', 'where to look for KiCad files', '.')
+  .option('--path <dir>', 'search here for KiCad files again, replacing the configured ones')
   .option('--force', 'overwrite hand-edited generated docs')
   .option('--no-hooks', 'skip git pre-commit hook installation')
-  .action(async (opts: { path: string; force?: boolean; hooks: boolean }) => {
+  .action(async (opts: { path?: string; force?: boolean; hooks: boolean }) => {
     const repo = repoOf(program.opts());
     try {
       await kicadCliVersion();
       const res = await runInit({
         repoRoot: repo,
-        searchPath: opts.path,
+        ...(opts.path !== undefined ? { searchPath: opts.path } : {}),
         force: opts.force ?? false,
         installHooks: opts.hooks,
       });
