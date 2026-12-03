@@ -16,6 +16,9 @@ import path from 'node:path';
 /** KEY=value, optional `export ` prefix, optional matched quotes. */
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
 
+/** A value in matched quotes, optionally followed by a ` # comment`. */
+const QUOTED = /^(["'])(.*?)\1(?:\s*#.*)?$/;
+
 export function parseEnv(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const raw of text.split('\n')) {
@@ -25,11 +28,10 @@ export function parseEnv(text: string): Record<string, string> {
     if (!m) continue;
     const key = m[1]!;
     let value = m[2]!.trim();
-    const quoted =
-      (value.startsWith('"') && value.endsWith('"') && value.length > 1) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length > 1);
+    // A quoted value may be followed by a trailing comment: K="v" # note.
+    const quoted = QUOTED.exec(value);
     if (quoted) {
-      value = value.slice(1, -1);
+      value = quoted[2]!;
     } else {
       // Only strip trailing comments from unquoted values; a `#` inside quotes
       // is part of the secret.
