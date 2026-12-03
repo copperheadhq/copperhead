@@ -147,6 +147,9 @@ export function parseSlash(line: string): { cmd: string; args: string } | null {
   const bare = BARE_ALIASES[t.toLowerCase()];
   if (bare) return { cmd: bare, args: '' };
 
+  const explainLookup = /^explain[ \t]+(\S+)$/i.exec(t);
+  if (explainLookup) return { cmd: '/explain', args: explainLookup[1]! };
+
   if (!t.startsWith('/')) return null;
   // Bare `/` opens the command dropdown.
   if (t === '/') return { cmd: '/', args: '' };
