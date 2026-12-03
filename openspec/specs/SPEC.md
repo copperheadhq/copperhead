@@ -231,7 +231,7 @@ An `affects` item that targets an artifact that does not exist yet (schematic, b
 - `copperhead do "<request>"` first generates `openspec/changes/<id>/` (proposal.md, spec deltas, tasks.md), then implements against it; the ERC/DRC-clean commit archives the change. Every hardware change gets a paper trail: *why → what spec changed → what files changed → verification result*
 - `copperhead create` seeds `openspec/specs/` from the brief as stage one — requirements with scenarios ("Given the device sleeps, when idle 1 year, then battery ≥ 20%") become the testable source that SPEC.md budgets derive from
 - In `--interactive` mode, the human approves the proposal; in autonomous mode it's written and auto-approved with an `AUTO` marker — reviewable after the fact, never lost
-- `openspec validate` runs inside `copperhead check`
+- `openspec validate --all` runs inside `copperhead check`
 
 ### Trigger mechanics
 
@@ -240,10 +240,12 @@ OpenSpec is never user-triggered; copperhead drives it as subprocess tools (same
 | When | copperhead runs | Effect |
 |---|---|---|
 | `init` / `create` start | `openspec init` (once) | Scaffolds `openspec/`; agent seeds `specs/` from the brief |
-| `do` — plan step | agent writes `openspec/changes/<id>/`, then `openspec validate --change <id>` | **Edit tools stay locked until the proposal validates.** The plan step *is* the proposal |
+| `do` — plan step | `propose_change` writes the proposal, tasks, and any capability deltas to `openspec/changes/<id>/`, then `validate_change` runs OpenSpec validation | **Edit tools stay locked until the proposal validates.** The plan step *is* the proposal |
 | `do` — after ERC/DRC pass + commit | `openspec archive <id>` | Deltas merge into `specs/`; change record closed by the same code path that committed |
-| `check` | `openspec validate` | Part of the standard gate set |
+| `check` | `openspec validate --all` | Part of the standard gate set |
 | `--interactive` only | pause after proposal validation | Human y/n before edits unlock — the single manual trigger |
+
+An explicit replacement delta list removes omitted delta files created by the current run. Switching proposal IDs moves an unvalidated change created by this run to the run transcript directory. Pre-existing changes stay in the workspace.
 
 This kills the last "docs drift" failure mode: requirements (openspec) → budgets (SPEC.md) → constraints (constraints.json) → design (KiCad) form a chain where every link is checked by tooling, not memory.
 
@@ -620,7 +622,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-15.16 / AC-15.17 (work preservation)** Any run failure with touched files leaves a `copperhead failed run <run-id>` stash entry holding the work while the tree is restored byte-identical; a clean failure leaves no stash.
 - **AC-15.18 / AC-15.19 (per-stage budgets)** `stageMaxTurns` in config overrides `maxTurns` for named create-pipeline stages; absent entries change nothing.
 - **AC-15.20 – AC-15.22 (edit validation)** An `edit_file` that makes a loadable `.kicad_sch`/`.kicad_pcb` unloadable is reverted with kicad-cli's error; `.kicad_pro`/`.kicad_sym`/`.kicad_mod` edits are never probed or reverted; an already-unloadable file keeps repair edits.
-- **AC-15.23 / AC-15.24 (content-aware completion)** The schematic stage completes only with symbols present and drift-clean BOM/PINOUT (layout-draft: superseded by AC-15.38); a successful run that leaves the contract unmet halts the pipeline for resume instead of advancing.
+- **AC-15.23 / AC-15.24 (content-aware completion)** `spec-seed` requires a populated Budgets section. It records hard limits from the brief and describes adjustable subsystem allocations as planning targets. The schematic stage completes only with symbols present and drift-clean BOM/PINOUT (layout-draft: superseded by AC-15.38). Compare an intent-generated schematic to its fresh draft after normalizing both sets of line endings. A successful run that leaves the contract unmet halts the pipeline for resume instead of advancing.
 - **AC-15.25 / AC-15.26 (drift bootstrap)** Zero-symbol schematics produce no drift mismatches; `check` surfaces a non-failing warning when an empty schematic coexists with a populated BOM.md.
 - **AC-15.27 (consecutive stalls)** Only consecutive tool-less turns count toward the stopped-without-finishing failure; the counter resets on any tool call.
 - **AC-15.28 (load-failure ERC/DRC)** A missing ERC/DRC report raises an error quoting kicad-cli's own output and naming the likely load failure.
@@ -640,7 +642,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-15.42 (move_footprint)** Layout places parts with the spec-gated `move_footprint` tool (refdes, x, y, rotation), which rotates every pad and text angle with the footprint, since KiCad stores them as absolute, and moves and turns its zones, which KiCad stores in board coordinates; a part moved or turned with it (at any angle) passes DRC without `lib_footprint_mismatch`. A footprint that does not match its library is never excused as library-intrinsic.
 - **AC-15.43 (populated board verified and reversible)** A board populate wrote must pass DRC before the layout-draft stage's first agent turn; otherwise the run stops, naming the findings (and a missing global `fp-lib-table` when KiCad cannot find the libraries). The stage's agent run counts the board as touched, so it cannot finish without a passing `run_drc`. Each retry starts from the last verified board: the board an attempt committed when it still matches the schematic, so a DRC-clean placement is not redone over a documentation gap, else the pre-stage board, re-populated; and a stage that does not complete (a stop, an abort, exhausted retries, an error) leaves the last verified board: byte-identical to the pre-stage board, or, when an attempt committed, to that commit's board, so the tree never reverts HEAD.
 - **AC-15.44 (scaffold hole rules)** The scaffold project allows 0.2 mm holes, so stock footprints' thermal vias pass DRC, and its `.kicad_dru` holds every board via to a 0.3 mm drill.
-- **AC-15.45 (no programmable part, no firmware)** The firmware stage completes on source under `firmware/`, or, only when the schematic has parts and every one comes from a stock non-programmable library (`Device`, `Connector*`, `Diode*`, `Transistor_*`, `Regulator_*`, `Mechanical`, `power`, `Power_Protection`, `LED`, `Switch`, `Jumper`, `Graphic`, `Amplifier_Operational`, `Amplifier_Instrumentation`, `Comparator`, `Reference_Voltage`, `Relay`, `Timer`), on a `firmware/README.md` whose first line is `# No firmware` with a reason written below it (an HTML comment is not one). The schematic decides, not the model: a part from any other library, a project library included (`fixture:ESP32-S3-MINI`), still needs source, and a missing or partless schematic waives nothing (#377).
+- **AC-15.45 (no programmable part, no firmware)** The firmware stage completes on source under `firmware/`, or, only when the schematic has parts and every one comes from a stock non-programmable library (`Device`, `Connector*`, `Diode*`, `Transistor_*`, `Regulator_*`, `Mechanical`, `power`, `Power_Protection`, `LED`, `Switch`, `Jumper`, `Graphic`, `Amplifier_Operational`, `Amplifier_Instrumentation`, `Comparator`, `Reference_Voltage`, `Relay`, `Timer`) or is the hardware-only `Power_Management:TPS2592xx` symbol, on a `firmware/README.md` whose first line is `# No firmware` with a reason written below it (an HTML comment is not one). Any other part, including one from a project library (`fixture:ESP32-S3-MINI`), still needs source. A missing or partless schematic waives nothing (#377).
 
 ### AC-8 · Run observability (change: record-run-metadata)
 
