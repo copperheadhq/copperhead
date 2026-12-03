@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { ClaudeCodeProvider, type QueryLike, type QueryMessage } from '../src/agent/providers/claude-code.js';
+import { CachingProvider } from '../src/agent/response-cache.js';
 import { makeProvider } from '../src/agent/loop.js';
 import { AnthropicProvider } from '../src/agent/providers/anthropic.js';
-import { isRateLimit } from '../src/util/retry.js';
+import { isRateLimit, sessionLimit } from '../src/util/retry.js';
 import type { Msg, ToolSchema } from '../src/agent/types.js';
 
 const tools: ToolSchema[] = [
@@ -484,6 +488,124 @@ describe('ClaudeCodeProvider — session resume (1.1)', () => {
 });
 
 describe('ClaudeCodeProvider — errors and fallback', () => {
+  it('rejects an SDK error result even when the stream exits cleanly, without caching it', async () => {
+    const detail = 'API Error: 400 Claude Code does not support this model';
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'unknown' },
+      { ...result(), is_error: true, result: detail },
+    ]));
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-cc-error-'));
+    const cached = new CachingProvider(provider, dir);
+    try {
+      await expect(cached.chat(messages, tools)).rejects.toThrow(detail);
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await cached.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports the errors list from a non-success result', async () => {
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['first problem', 'second problem'] },
+    ]));
+    try {
+      await expect(provider.chat(messages, tools)).rejects.toThrow(/first problem.*second problem/s);
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('uses the HTTP status in the final error result when available', async () => {
+    const detail = 'API Error: 429 Too Many Requests';
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...result(), is_error: true, result: detail, api_error_status: 429 },
+    ]));
+    try {
+      await expect(provider.chat(messages, tools)).rejects.toMatchObject({ status: 429, message: expect.stringContaining(detail) });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('maps a streamed rate-limit failure to a retryable status even if the SDK subsequently throws', async () => {
+    const detail = 'API Error: oauth token bucket exhausted';
+    const provider = new ClaudeCodeProvider(undefined, async function* () {
+      yield { ...assistant(detail), error: 'rate_limit' };
+      throw new Error('Claude Code exited with code 1');
+    });
+    try {
+      const caught = await provider.chat(messages, tools).catch((err: unknown) => err);
+      expect(isRateLimit(caught)).toBe(true);
+      expect(caught).toMatchObject({ message: expect.stringContaining(detail) });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it.each([undefined, 429])('preserves the saved-login quota reset with SDK status %s', async (api_error_status) => {
+    const detail = "You've hit your limit · resets 3pm";
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'rate_limit' },
+      { ...result(), is_error: true, result: 'Request failed', api_error_status },
+    ]));
+    try {
+      const caught = await provider.chat(messages, tools).catch((err: unknown) => err);
+      expect(isRateLimit(caught)).toBe(false);
+      expect(sessionLimit(caught)).toEqual({ resetsAt: '3pm' });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('gives login guidance for rejected authentication', async () => {
+    const detail = 'API Error: saved credentials were rejected';
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'authentication_failed' }, { ...result(), is_error: true },
+    ]));
+    try {
+      await expect(provider.chat(messages, tools)).rejects.toThrow(/claude setup-token.*saved credentials were rejected/);
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('preserves the SDK explanation when the authenticated organization is not allowed', async () => {
+    const detail = 'Your organization is not allowed to use Claude Code';
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant(detail), error: 'oauth_org_not_allowed' }, { ...result(), is_error: true },
+    ]));
+    try {
+      const caught = await provider.chat(messages, tools).catch((err: unknown) => err);
+      expect(caught).toMatchObject({ status: 403, message: `claude-code: ${detail}` });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('keeps partial text when output reached the token cap and the SDK result succeeded', async () => {
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant('Partial response'), error: 'max_output_tokens' }, { ...result(12, 4), is_error: false },
+    ]));
+    try {
+      await expect(provider.chat(messages, tools)).resolves.toMatchObject({ text: 'Partial response' });
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('rejects a failed result even after partial text from an output-capped reply', async () => {
+    const provider = new ClaudeCodeProvider(undefined, fakeQuery([
+      { ...assistant('Partial response'), error: 'max_output_tokens' },
+      { ...result(), is_error: true, result: 'API Error: output cap reached' },
+    ]));
+    try {
+      await expect(provider.chat(messages, tools)).rejects.toThrow('API Error: output cap reached');
+    } finally {
+      await provider.close();
+    }
+  });
+
   it('re-throws the original SDK error so its status survives for retry (no wrapping)', async () => {
     const rateLimit = Object.assign(new Error('rate limited'), { status: 429 });
     const provider = new ClaudeCodeProvider(undefined, throwingQuery(rateLimit));
