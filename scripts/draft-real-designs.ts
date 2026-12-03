@@ -42,7 +42,7 @@ import { execa } from 'execa';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { draftSchematicToText } from '../src/kicad/draft/draft.js';
+import { draftSchematicToText } from '../src/schematic-engine/draft.js';
 import { findSymbolAcrossLibraries } from '../src/kicad/symlib.js';
 import { extractEmbeddedLibs } from '../test/support/embedded-libs.js';
 import {

@@ -216,7 +216,7 @@ draftGroup
     const json = Boolean(program.opts().json);
     try {
       const { loadConfig } = await import('./config.js');
-      const { draftSchematic, defaultIntentPath, formatSchematicDraftReport } = await import('./kicad/draft/draft.js');
+      const { draftSchematic, defaultIntentPath, formatSchematicDraftReport } = await import('./schematic-engine/index.js');
       const config = await loadConfig(repo);
       if (!config.schematic) {
         console.error('no schematic configured in .copperhead/config.json');

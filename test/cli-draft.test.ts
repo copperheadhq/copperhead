@@ -29,7 +29,7 @@ async function fixtureRepo(): Promise<{ repo: string; cleanup: () => Promise<voi
   );
   // Vendor the fixture symbols so the spawned CLI (which has no symbolDirs
   // override) resolves hermetically from the committed-style cache.
-  const { draftSchematic } = await import('../src/kicad/draft/draft.js');
+  const { draftSchematic } = await import('../src/schematic-engine/draft.js');
   const res = await draftSchematic({
     repoRoot: repo,
     schematic: 'board.kicad_sch',

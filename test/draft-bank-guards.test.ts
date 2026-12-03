@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { interiorGridPoints, segCrossesStubGrowth, splitBankRuns, type Seg, type SchematicDraftReport } from '../src/kicad/draft/engine.js';
-import { formatSchematicDraftReport } from '../src/kicad/draft/draft.js';
+import { interiorGridPoints, segCrossesStubGrowth, splitBankRuns, type Seg, type SchematicDraftReport } from '../src/schematic-engine/engine.js';
+import { formatSchematicDraftReport } from '../src/schematic-engine/draft.js';
 
 /**
  * The geometric predicates behind two mechanisms whose failure mode is a net

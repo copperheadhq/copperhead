@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::note
-Specified by the `deterministic-schematic-drafting` OpenSpec change; the binding requirements live in that change's `schematic-drafting-engine` delta spec and merge into SPEC.md on archive. The executable contract is `src/kicad/draft/ir.ts`: there is deliberately no separate JSON Schema file, because the validator is the schema and it reports violations as numbered findings rather than opaque rejections. How the engine turns this file into a sheet is described in [How schematics are drafted](/reference/schematic-drafting/).
+Specified by the `deterministic-schematic-drafting` OpenSpec change; the binding requirements live in that change's `schematic-drafting-engine` delta spec and merge into SPEC.md on archive. The executable contract is `src/schematic-engine/ir.ts`: there is deliberately no separate JSON Schema file, because the validator is the schema and it reports violations as numbered findings rather than opaque rejections. How the engine turns this file into a sheet is described in [How schematics are drafted](/reference/schematic-drafting/).
 :::
 
 `schematic.intent.json` is the single source of drafting truth: a compact, versioned JSON document naming which parts exist, which pins connect, and which subsystem each part belongs to. It contains no coordinates, ever. The deterministic engine computes every position, wire, label, power symbol, and group box from it, and re-drafting the same intent fully regenerates the sheet, byte for byte, on any machine.

@@ -24,8 +24,8 @@
  */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { extractSymbolBlock } from '../../src/kicad/draft/symsource.js';
-import { EMIT_VERSION, renameSymbolBlock } from '../../src/kicad/emit.js';
+import { extractSymbolBlock } from '../../src/schematic-engine/symsource.js';
+import { EMIT_VERSION, renameSymbolBlock } from '../../src/schematic-engine/emit.js';
 
 /** Every sheet under a project, depth-limited like projectSymbolDirs. */
 async function sheetsUnder(dir: string, depth = 0): Promise<string[]> {

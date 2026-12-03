@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { draftSchematicToText } from '../src/kicad/draft/draft.js';
-import { findWireContactMerges } from '../src/kicad/draft/engine.js';
+import { draftSchematicToText } from '../src/schematic-engine/draft.js';
+import { findWireContactMerges } from '../src/schematic-engine/engine.js';
 
 /**
  * I22 (#204): the trunk-and-branch router chose the median stub-end x as its

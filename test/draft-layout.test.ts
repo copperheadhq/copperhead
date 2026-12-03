@@ -3,13 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, mkdir, cp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { SymbolSource } from '../src/kicad/draft/symsource.js';
-import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
-import { draftSchematicPlacement } from '../src/kicad/draft/engine.js';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { SymbolSource } from '../src/schematic-engine/symsource.js';
+import { validateIntent, type SchematicIntent } from '../src/schematic-engine/ir.js';
+import { draftSchematicPlacement } from '../src/schematic-engine/engine.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 import { checkLegibility } from '../src/kicad/legibility.js';
 import { strokeTextExtent } from '../src/kicad/strokefont.js';
-import { CAPTION_SIZE } from '../src/kicad/emit.js';
+import { CAPTION_SIZE } from '../src/schematic-engine/emit.js';
 
 /**
  * Sheet-level layout passes: shelf-wrap, stacked-pin collapse, power-value

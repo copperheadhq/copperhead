@@ -1,11 +1,11 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { parseSexp, children, child, isList, type SexpNode, type Bounds } from '../sexp.js';
-import { symbolSearchDirs, findLibraryFile, findSymbolAcrossLibraries, closestSymbolNames } from '../symlib.js';
-import { EMIT_VERSION, renameSymbolBlock } from '../emit.js';
-import { libTableRows } from '../libtable.js';
-import { childSpans } from '../spans.js';
+import { parseSexp, children, child, isList, type SexpNode, type Bounds } from '../kicad/sexp.js';
+import { symbolSearchDirs, findLibraryFile, findSymbolAcrossLibraries, closestSymbolNames } from '../kicad/symlib.js';
+import { EMIT_VERSION, renameSymbolBlock } from './emit.js';
+import { libTableRows } from '../kicad/libtable.js';
+import { childSpans } from '../kicad/spans.js';
 
 /**
  * Symbol resolution for the drafting engine, with hermetic vendoring (design

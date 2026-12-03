@@ -7,7 +7,7 @@ import { formatViolations, type CheckReport } from '../kicad/report.js';
 import { listSymbols, listNets } from '../kicad/sexp.js';
 import { checkLegibility, formatLegibility } from '../kicad/legibility.js';
 import { scoreSchematic, formatScore } from '../kicad/score.js';
-import { draftSchematic, defaultIntentPath, formatSchematicDraftReport } from '../kicad/draft/draft.js';
+import { draftSchematic, defaultIntentPath, formatSchematicDraftReport } from '../schematic-engine/index.js';
 import { FootprintResolver } from '../kicad/footprints.js';
 import { checkPartsManifest, partsStageGap, partsManifestPath } from '../kicad/parts/stage.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';

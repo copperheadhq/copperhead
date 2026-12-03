@@ -80,9 +80,10 @@ copperhead/
 │   │   ├── cli.ts          # kicad-cli wrapper (erc, drc, export svg)
 │   │   ├── sexp.ts         # minimal s-expression reader (validation only)
 │   │   ├── report.ts       # ERC/DRC .rpt / JSON parser → structured violations
-│   │   ├── draft/          # deterministic drafting engine: IR → placement → routing → emission
 │   │   ├── legibility.ts   # drawing-quality checker (read-only, no subprocess)
 │   │   └── score.ts        # quantitative sheet score: metrics, weights, composite
+│   ├── schematic-engine/   # deterministic drafting engine: IR → placement → routing → emission;
+│   │                       #   code outside it imports index.ts only
 │   ├── pcb-ir/             # RFC 11 layout records: types generated from the vendored
 │   │   │                   #   schemas, canonical form + content hashes, placement diff,
 │   │   │                   #   text view, board text (read-only)

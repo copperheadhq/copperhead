@@ -5,7 +5,7 @@ import { mkdtemp, cp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dispatchTool, type RunContext } from '../src/agent/tools.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
-import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { draftSchematic } from '../src/schematic-engine/draft.js';
 import { STAGES } from '../src/commands/create.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';
 import { seededKicadConfig } from './helpers.js';
@@ -236,11 +236,13 @@ describe('stage-4 drafting contract (AC-16.20)', () => {
 describe('draft path is LLM-free by construction', () => {
   it('the draft/score module graph never imports a provider or SDK', async () => {
     for (const rel of [
-      '../src/kicad/draft/draft.ts',
-      '../src/kicad/draft/engine.ts',
-      '../src/kicad/draft/ir.ts',
-      '../src/kicad/draft/symsource.ts',
-      '../src/kicad/emit.ts',
+      '../src/schematic-engine/draft.ts',
+      '../src/schematic-engine/engine.ts',
+      '../src/schematic-engine/ir.ts',
+      '../src/schematic-engine/symsource.ts',
+      '../src/schematic-engine/emit.ts',
+      '../src/schematic-engine/index.ts',
+      '../src/util/uuid.ts',
       '../src/kicad/score.ts',
     ]) {
       const src = await readFile(path.join(HERE, rel), 'utf8');

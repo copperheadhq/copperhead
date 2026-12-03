@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { emitSchematic } from '../emit.js';
-import { parseSexp, child, isList } from '../sexp.js';
-import { childSpans, listEnd } from '../spans.js';
+import { emitSchematic } from './emit.js';
+import { parseSexp, child, isList } from '../kicad/sexp.js';
+import { childSpans, listEnd } from '../kicad/spans.js';
 import { SymbolSource } from './symsource.js';
-import type { FootprintResolver } from '../footprints.js';
+import type { FootprintResolver } from '../kicad/footprints.js';
 import { parseIntent, validateIntent, formatIrFindings, INTENT_FILENAME, type IrFinding } from './ir.js';
 import { draftSchematicPlacement, type SchematicDraftReport, type NetClass, type NetClassBasis } from './engine.js';
 
