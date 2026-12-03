@@ -14,6 +14,8 @@
 - [x] 2.4 Text on a `B.*` layer gains `(justify mirror)`; flipping back removes the token, the empty justify list, or the effects block the writer added.
 - [x] 2.5 Unit tests: fixture flip, flip-twice byte identity, synthetic graphics/custom pads/chamfers/text/zone, text with existing justify and no effects.
 
+- [x] 2.6 Match KiCad's flip of unlocked and justified text, keep the sign of a negative angle, give an added effects block the 1.27 mm font, and refuse padstacks and dimensions, with tests for each.
+
 ## 3. Tool (`src/capabilities/handlers.ts`)
 
 - [x] 3.1 Add optional `side` (`front` / `back`) to the `move_footprint` schema and validate it.
