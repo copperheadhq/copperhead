@@ -367,7 +367,9 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
     );
   }
 
-  const pcb = (kept ? configuredFile(repoRoot, config.board) : null) ?? (await pickBoard(sch, files));
+  // beside a kept schematic, `board: null` is a choice too, not a gap to fill
+  const excluded = kept !== null && config.board === null;
+  const pcb = excluded ? null : ((kept ? configuredFile(repoRoot, config.board) : null) ?? (await pickBoard(sch, files)));
   config.schematic = toConfigRel(repoRoot, sch);
   config.board = pcb ? toConfigRel(repoRoot, pcb) : null;
 
