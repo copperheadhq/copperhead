@@ -531,7 +531,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-1.4** Re-running `init` on the same repo exits 0 and changes no hand-edited file (idempotent). With modified docs and no `--force`, it refuses and lists what it would overwrite.
 - **AC-1.5** On a repo with no `.kicad_sch`, exits non-zero with a clear message (no stack trace).
 - **AC-1.6** `init` picks the schematic named like a `.kicad_pro`, else one with a board of the same name, else one no other sheet includes; `_autosave-*` files are never picked. The board is the one with the same name; otherwise only a single board no other project or schematic is named after, beside a single root schematic, and otherwise none.
-- **AC-1.7** A re-run without `--path` keeps the configured `schematic` and `board` while they exist inside the repo.
+- **AC-1.7** A re-run without `--path` keeps the configured `schematic` and `board` while they exist inside the repo; beside a kept schematic, a `null` board stays `null`.
 
 ### AC-2 · `copperhead check`
 

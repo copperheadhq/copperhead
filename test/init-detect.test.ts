@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFile, writeFile, rm, mkdir, copyFile } from 'node:fs/promises';
 import path from 'node:path';
-import { runInit } from '../src/memory/scaffold.js';
+import { runInit, InitError } from '../src/memory/scaffold.js';
 import { loadConfig } from '../src/config.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -39,6 +39,7 @@ describe('copperhead init: which KiCad files it picks', () => {
 
   it('without a project file, prefers the sheet that has a board of the same name', () =>
     withRepo(async (repo) => {
+      await rm(path.join(repo, 'hardware', 'open-key.kicad_pro'));
       await place(repo, 'hardware/amplifier.kicad_sch', null);
       expect(await detected(repo)).toEqual(['hardware/open-key.kicad_sch', 'hardware/open-key.kicad_pcb']);
     }));
@@ -58,6 +59,14 @@ describe('copperhead init: which KiCad files it picks', () => {
     withRepo(async (repo) => {
       await place(repo, 'hardware/_autosave-open-key.kicad_sch', 'hardware/_autosave-open-key.kicad_pcb');
       expect(await detected(repo)).toEqual(['hardware/open-key.kicad_sch', 'hardware/open-key.kicad_pcb']);
+    }));
+
+  it('finds no schematic when only an autosave copy exists', () =>
+    withRepo(async (repo) => {
+      await rm(path.join(repo, 'hardware'), { recursive: true });
+      await mkdir(path.join(repo, 'hw'));
+      await writeFile(path.join(repo, 'hw', '_autosave-main.kicad_sch'), '(kicad_sch)\n');
+      await expect(runInit({ repoRoot: repo })).rejects.toThrow(InitError);
     }));
 
   it('never pairs a schematic with another project board', () =>
@@ -83,6 +92,17 @@ describe('copperhead init: which KiCad files it picks', () => {
       const raw = JSON.parse(await readFile(cfg, 'utf8'));
       await writeFile(cfg, JSON.stringify({ ...raw, schematic: 'rev2/other.kicad_sch', board: 'rev2/other.kicad_pcb' }));
       expect(await detected(repo)).toEqual(['rev2/other.kicad_sch', 'rev2/other.kicad_pcb']);
+    }));
+
+  it('re-running init keeps a board the user set to null', () =>
+    withRepo(async (repo) => {
+      await runInit({ repoRoot: repo });
+      const cfg = path.join(repo, '.copperhead', 'config.json');
+      const raw = JSON.parse(await readFile(cfg, 'utf8'));
+      await writeFile(cfg, JSON.stringify({ ...raw, board: null }));
+      expect(await detected(repo)).toEqual(['hardware/open-key.kicad_sch', null]);
+      await runInit({ repoRoot: repo, searchPath: '.' });
+      expect((await loadConfig(repo)).board).toBe('hardware/open-key.kicad_pcb');
     }));
 
   it('re-detects when the configured schematic points outside the repo', () =>

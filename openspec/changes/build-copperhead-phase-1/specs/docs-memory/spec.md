@@ -34,7 +34,7 @@ Re-running `init` SHALL exit 0 and change no hand-edited file; with modified doc
 
 #### Scenario: Configured files are kept (AC-1.7)
 - **WHEN** `init` runs again without `--path` and the configured schematic still exists inside the repo
-- **THEN** `config.schematic` and an existing `config.board` are unchanged
+- **THEN** `config.schematic` and an existing or `null` `config.board` are unchanged
 
 #### Scenario: Refusal without --force (AC-1.4)
 - **WHEN** a generated doc has been hand-edited and `init` runs without `--force`

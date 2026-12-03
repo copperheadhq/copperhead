@@ -86,7 +86,7 @@ copperhead init [--path <dir>] [--force] [--no-hooks]
 
 | Option | Description |
 | --- | --- |
-| `--path <dir>` | Search this directory for KiCad files again, replacing the configured `schematic` and `board`. Without it, configured files that still exist are kept; a first run searches the repo root. |
+| `--path <dir>` | Search this directory for KiCad files again, replacing the configured `schematic` and `board`. Without it, configured files that still exist are kept, and so is a `null` board (use `--path` to pick up a board added later); a first run searches the repo root. |
 | `--force` | Overwrite generated docs that have been hand-edited. |
 | `--no-hooks` | Skip installing the git pre-commit hook. |
 
