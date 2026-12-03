@@ -115,11 +115,20 @@ interface ParsedSheet {
 async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
   const seen = new Set<string>();
   const out: ParsedSheet[] = [];
-  async function load(file: string, sheetName: string): Promise<void> {
+  const rootDir = path.dirname(path.resolve(rootSch));
+  async function load(file: string, sheetName: string, parentFile?: string): Promise<void> {
     const abs = path.resolve(file);
     if (seen.has(abs)) return;
     seen.add(abs);
-    const text = await readFile(abs, 'utf8');
+    const text = await readFile(abs, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (!parentFile || error.code !== 'ENOENT') throw error;
+      const parent = path.relative(rootDir, parentFile);
+      const missing = path.relative(rootDir, abs);
+      throw new Error(
+        `KiCad sheet "${sheetName}" in "${parent}" references missing file "${missing}"`,
+        { cause: error },
+      );
+    });
     const root = parseSexp(text)[0];
     if (root === undefined || !isList(root)) {
       throw new Error(`not a KiCad s-expression file: ${file}`);
@@ -128,7 +137,7 @@ async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
     for (const sheet of children(root, 'sheet')) {
       const sub = property(sheet, 'Sheetfile') ?? property(sheet, 'Sheet file');
       const name = property(sheet, 'Sheetname') ?? property(sheet, 'Sheet name') ?? 'sheet';
-      if (sub) await load(path.resolve(path.dirname(abs), sub), name);
+      if (sub) await load(path.resolve(path.dirname(abs), sub), name, abs);
     }
   }
   await load(rootSch, '/');
