@@ -2,9 +2,9 @@
 
 ## MODIFIED Requirements
 
-### Requirement: `move_footprint` places and flips parts
+### Requirement: Footprints move with their pads
 
-Layout SHALL place parts with the spec-gated `move_footprint` tool (refdes, x, y, optional absolute rotation, optional side). The tool SHALL move the footprint to x, y and set its rotation, adding the rotation change to every pad, property, and text angle, since KiCad stores those as absolute, and SHALL move and turn its zones, which KiCad stores in board coordinates. When `side` is `back` and the part is on the front, or `side` is `front` and the part is on the back, the tool SHALL first flip the part in place the way KiCad's left-right flip does: every `F.*` layer becomes its `B.*` match and the reverse on the footprint, pad layer lists, graphics, text, and zones; pad and graphic positions mirror; pad angles become `180 - angle`; text angles become `180 - angle` in the input's half-turn; and text on a back layer is marked `(justify mirror)`. When `side` is omitted or already current, the tool SHALL NOT flip. A flip followed by a flip back SHALL restore the board bytes. A moved or flipped part SHALL pass DRC without `lib_footprint_mismatch`, and the pcb-ir importer SHALL read a flipped part as `back`. The layout-draft prompt SHALL allow back-side placement through this tool. A footprint that does not match its library is never excused as library-intrinsic.
+Layout SHALL place parts with the spec-gated `move_footprint` tool (refdes, x, y, optional absolute rotation, optional side). The tool SHALL move the footprint to x, y and set its rotation, adding the rotation change to every pad, property, and text angle, since KiCad stores those as absolute, and SHALL move and turn its zones, which KiCad stores in board coordinates. When `side` is `back` and the part is on the front, or `side` is `front` and the part is on the back, the tool SHALL first flip the part in place the way KiCad's left-right flip does: every `F.*` layer becomes its `B.*` match and the reverse on the footprint, pad layer lists, graphics, text, and zones; pad and graphic positions mirror; pad angles become `180 - angle`; text angles become `180 - angle` in the input's half-turn (`360 - angle` for text unlocked from keep-upright); keep-upright text at an angle in `(0, 180]` swaps left with right and top with bottom in its justification; and text on a back layer is marked `(justify mirror)`. A footprint with per-layer padstack copper or a dimension SHALL NOT be flipped: the tool refuses and leaves the board as it was. When `side` is omitted or already current, the tool SHALL NOT flip. A flip followed by a flip back SHALL restore the board bytes. A moved or flipped part SHALL pass DRC without `lib_footprint_mismatch`, and the pcb-ir importer SHALL read a flipped part as `back`. The layout-draft prompt SHALL allow back-side placement through this tool. A footprint that does not match its library is never excused as library-intrinsic.
 
 #### Scenario: A part is placed on the back (AC-15.42)
 
@@ -20,6 +20,16 @@ Layout SHALL place parts with the spec-gated `move_footprint` tool (refdes, x, y
 
 - **WHEN** the flip writer runs twice on the same footprint
 - **THEN** the board is byte-identical to the board before the first flip
+
+#### Scenario: Unlocked and justified text flips as KiCad flips it (AC-15.42)
+
+- **WHEN** a flipped footprint has text unlocked from keep-upright at 90, and keep-upright `(justify left)` text at 45
+- **THEN** the first is written at 270, and the second at 135 with `(justify right mirror)`
+
+#### Scenario: A footprint the writer cannot flip is refused (AC-15.42)
+
+- **WHEN** layout calls `move_footprint` with the other `side` for a footprint with per-layer padstack copper or a dimension
+- **THEN** the tool reports the part was not moved, and the board is unchanged
 
 #### Scenario: Omitted side keeps the current side (AC-15.42)
 

@@ -933,15 +933,29 @@ function flipTextAngle(a: number): number {
   const n = normAngle(a);
   const base = n >= 180 ? 180 : 0;
   const r = ((((180 - n - base) % 180) + 180) % 180) + base;
-  return r === 360 ? 0 : r;
+  const out = r === 360 ? 0 : r;
+  return a < 0 && out ? -flipTextAngle(-a) : out;
 }
+
+/** Normalize to 0..360, or to -180..180 for an angle written negative, so a flip back restores it. */
+function keepSign(next: number, written: number): number {
+  const n = normAngle(next);
+  return written < 0 && n > 180 ? n - 360 : n;
+}
+
+/**
+ * Text KiCad does not keep upright draws its stored angle as is, so a flip
+ * negates it in full, keeping the written sign.
+ */
+const flipUnlockedAngle = (a: number): number => (a < 0 ? -normAngle(360 + a) : normAngle(360 - a));
 
 /**
  * Mirror one `(at x y [angle])` node. The footprint keeps its position and
  * takes `180 - angle`; a pad negates its local y and takes `180 - angle`; text
- * negates its local y and takes the branch-preserving `180 - angle`.
+ * negates its local y and takes the branch-preserving `180 - angle`, or
+ * `360 - angle` when it is unlocked from keep-upright.
  */
-function flipAtText(node: string, kind: 'fp' | 'pad' | 'text'): string {
+function flipAtText(node: string, kind: 'fp' | 'pad' | 'text' | 'unlocked'): string {
   const m = /^\(at\s+(-?[\d.]+)\s+(-?[\d.]+)(?:\s+(-?[\d.]+))?([\s\S]*)\)$/.exec(node);
   if (!m) return node;
   const xs = m[1]!;
@@ -949,8 +963,9 @@ function flipAtText(node: string, kind: 'fp' | 'pad' | 'text'): string {
   const a = m[3] === undefined ? 0 : Number(m[3]);
   const rest = m[4] ?? '';
   const y = kind === 'fp' ? ys : negateNum(ys);
-  const angle = kind === 'text' ? flipTextAngle(a) : normAngle(180 - a);
-  if (kind === 'text') return m[3] === undefined && angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
+  const isText = kind === 'text' || kind === 'unlocked';
+  const angle = kind === 'text' ? flipTextAngle(a) : kind === 'unlocked' ? flipUnlockedAngle(a) : keepSign(180 - a, a);
+  if (isText) return m[3] === undefined && angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
   return angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
 }
 
@@ -1009,6 +1024,20 @@ function insertChildEdit(text: string, end: number, child: string): Edit {
   return { start: close, end: close, text: ` ${child}` };
 }
 
+/** The effects block a mirrored text gets when it had none: 1.27 mm, the size KiCad loads such text at. */
+const MIRRORED_EFFECTS = '(effects (font (size 1.27 1.27)) (justify mirror))';
+
+const OPPOSITE_JUSTIFY: Record<string, string> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+
+/** Swap left/right and top/bottom in a text's justification. */
+function swapJustify(text: string): string {
+  const effects = childSpans(text, text.indexOf('(')).find((k) => k.tag === 'effects');
+  const justify = effects && childSpans(text, effects.start).find((k) => k.tag === 'justify');
+  if (!justify) return text;
+  const next = text.slice(justify.start, justify.end).replace(/\b(left|right|top|bottom)\b/g, (side) => OPPOSITE_JUSTIFY[side]!);
+  return applyEdits(text, [{ start: justify.start, end: justify.end, text: next }]);
+}
+
 /**
  * Set or clear `(justify mirror)` on a side-specific text so `B.*` text is
  * mirrored and `F.*` text is not. Text on a user layer (`Cmts.User`) keeps
@@ -1020,8 +1049,8 @@ function setMirror(text: string, mirror: boolean): string {
   if (!effects) {
     if (!mirror) return text;
     const m = /\n([ \t]*)\)$/.exec(text);
-    if (m) return applyEdits(text, [{ start: m.index, end: m.index, text: `\n${m[1]}\t(effects (justify mirror))` }]);
-    return `${text.slice(0, -1)} (effects (justify mirror)))`;
+    if (m) return applyEdits(text, [{ start: m.index, end: m.index, text: `\n${m[1]}\t${MIRRORED_EFFECTS}` }]);
+    return `${text.slice(0, -1)} ${MIRRORED_EFFECTS})`;
   }
   const ekids = childSpans(text, effects.start);
   const justify = ekids.find((k) => k.tag === 'justify');
@@ -1036,9 +1065,10 @@ function setMirror(text: string, mirror: boolean): string {
   if (!hasMirror) return text;
   const rest = jt.slice(1, -1).trim().split(/\s+/).filter((t) => t && t !== 'justify' && t !== 'mirror');
   if (rest.length) return applyEdits(text, [{ start: justify.start, end: justify.end, text: `(justify ${rest.join(' ')})` }]);
-  // the justify held only `mirror`: drop it, and the effects block if it is now empty
-  const others = ekids.filter((k) => k !== justify);
-  const target = others.length ? justify : effects;
+  // the justify held only `mirror`: drop it, and the effects block if it is now
+  // empty or is the one this writer added
+  const added = text.slice(effects.start, effects.end) === MIRRORED_EFFECTS;
+  const target = !added && ekids.some((k) => k !== justify) ? justify : effects;
   return applyEdits(text, [removeNodeEdit(text, target.start, target.end)]);
 }
 
@@ -1047,8 +1077,15 @@ function flipTextLike(text: string): string {
   const kids = childSpans(text, text.indexOf('('));
   const edits: Edit[] = [];
   const at = kids.find((k) => k.tag === 'at');
-  if (at) edits.push({ start: at.start, end: at.end, text: flipAtText(text.slice(at.start, at.end), 'text') });
-  else {
+  // keep-upright text turned past the half turn is redrawn upright, so its justification swaps
+  let swap = false;
+  if (at) {
+    const node = text.slice(at.start, at.end);
+    const unlocked = / unlocked\)$/.test(node) || kids.some((k) => k.tag === 'unlocked' && /\byes\b/.test(text.slice(k.start, k.end)));
+    const angle = normAngle(Number(/^\(at\s+\S+\s+\S+\s+(-?[\d.]+)/.exec(node)?.[1] ?? 0));
+    swap = !unlocked && angle > 0 && angle <= 180;
+    edits.push({ start: at.start, end: at.end, text: flipAtText(node, unlocked ? 'unlocked' : 'text') });
+  } else {
     for (const k of kids) {
       if (k.tag !== 'start' && k.tag !== 'end' && k.tag !== 'mid' && k.tag !== 'center' && k.tag !== 'pts') continue;
       edits.push({ start: k.start, end: k.end, text: mirrorPoints(text.slice(k.start, k.end), negateY) });
@@ -1075,7 +1112,8 @@ function flipTextLike(text: string): string {
       edits.push({ start: layer.start, end: layer.end, text: swapLayer(lt) });
     }
   }
-  const out = applyEdits(text, edits);
+  let out = applyEdits(text, edits);
+  if (swap) out = swapJustify(out);
   return mirrorTarget === null ? out : setMirror(out, mirrorTarget);
 }
 
@@ -1100,11 +1138,14 @@ export function footprintSide(boardText: string, ref: string): 'front' | 'back' 
  * left-right flip does (#544): every F.* layer becomes its B.* match and the
  * reverse on the footprint, pad layer lists, graphics, text and zones; child
  * local positions mirror in y; pad angles become `180 - angle`; text angles
- * become `180 - angle` in the input's half turn and gain `(justify mirror)`;
+ * become `180 - angle` in the input's half turn (`360 - angle` for unlocked
+ * text) and gain `(justify mirror)`, and upright text turned past the half turn
+ * swaps its justification;
  * footprint zones mirror about the footprint origin in board coordinates.
  * Pad chamfers, shape offsets, custom primitives and the footprint rotation
  * follow the same transform. Anchored splices only, and a second flip
- * restores the exact bytes.
+ * restores the exact bytes. A footprint with per-layer padstack copper or a
+ * dimension is refused, since neither is flipped here.
  */
 export function flipFootprint(boardText: string, ref: string): string {
   const fp = findFootprint(boardText, ref);
@@ -1114,6 +1155,10 @@ export function flipFootprint(boardText: string, ref: string): string {
   const edits: Edit[] = [];
   for (const k of kids) {
     const t = boardText.slice(k.start, k.end);
+    if (k.tag === 'dimension') throw new Error(`cannot flip ${ref}: it has a dimension`);
+    if (k.tag === 'pad' && childSpans(t, 0).some((c) => c.tag === 'padstack')) {
+      throw new Error(`cannot flip ${ref}: it has a padstack with per-layer copper`);
+    }
     let next: string | null = null;
     if (k.tag === 'at') next = flipAtText(t, 'fp');
     else if (k.tag === 'layer') next = swapLayer(t);

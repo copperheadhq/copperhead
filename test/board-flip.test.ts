@@ -117,7 +117,7 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flippedU1).toContain('(at 0 2.4 90)');
     expect(flippedU1).toContain('(layer "B.SilkS")');
     expect(flippedU1).toContain('(layer "B.Fab")');
-    expect(flippedU1).toContain('(effects (justify mirror))');
+    expect(flippedU1).toContain('(effects (font (size 1.27 1.27)) (justify mirror))');
     expect(flippedU1).toContain('(pad "1" smd roundrect (at -0.95 -1.1 90) (size 0.6 1.1) (layers "B.Cu" "B.Paste" "B.Mask")');
     // C1 has 270-degree text angles; half-turn stays 270 and flips back cleanly
     const flippedC1 = flipFootprint(ldo, 'C1');
@@ -253,7 +253,7 @@ describe('footprintSide and flipFootprint (#544)', () => {
     const once = flipFootprint(board, 'U1');
     expect(once).toContain('(at 100 50 180 unlocked)');
     expect(once).toContain('(property "Reference" "U1" (at 0 2 135) (layer "B.SilkS")');
-    expect(once).toContain('(justify left mirror)');
+    expect(once).toContain('(justify right mirror)');
     expect(once).toContain('(property "Value" "VAL" (at 0 -2 0) (layer "B.Fab")');
     expect(once).toContain('(fp_text user "NOTE" (at 1 -3 0) (layer "Cmts.User")');
     expect(once).toContain('(fp_text user "KO" (at 0 -2 0) (layer "B.SilkS" knockout)');
@@ -281,6 +281,81 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(boxLine).toContain('(justify mirror)');
 
     expect(flipFootprint(once, 'U1')).toBe(board);
+  });
+  const oneFootprint = (body: string, at = '(at 10 10)'): string => `(kicad_pcb
+\t(footprint "Test:Part"
+\t\t(layer "F.Cu")
+\t\t${at}
+\t\t(property "Reference" "R1" (at 0 0) (layer "F.SilkS")
+\t\t\t(effects (font (size 1 1) (thickness 0.15)))
+\t\t)
+\t\t${body}
+\t)
+)\n`;
+  const FONT = '(font (size 1 1) (thickness 0.15))';
+
+  it.each([
+    ['(unlocked yes) at 90', '(at 1 2 90) (unlocked yes)', '(at 1 -2 270) (unlocked yes)'],
+    ['(unlocked yes) at -45', '(at 1 2 -45) (unlocked yes)', '(at 1 -2 -315) (unlocked yes)'],
+    ['trailing unlocked at 45', '(at 1 2 45 unlocked)', '(at 1 -2 315 unlocked)'],
+    ['(unlocked yes) with no angle', '(at 1 2) (unlocked yes)', '(at 1 -2) (unlocked yes)'],
+  ])('flips text KiCad does not keep upright: %s', (_, before, after) => {
+    const board = oneFootprint(`(fp_text user "T" ${before} (layer "F.SilkS") (effects ${FONT} (justify left)))`);
+    const once = flipFootprint(board, 'R1');
+    expect(once).toContain(`(fp_text user "T" ${after} (layer "B.SilkS") (effects ${FONT} (justify left mirror)))`);
+    expect(flipFootprint(once, 'R1')).toBe(board);
+  });
+
+  it.each([
+    ['0', 'left', '0', 'left'],
+    ['30', 'right', '150', 'left'],
+    ['45', 'left', '135', 'right'],
+    ['90', 'left top', '90', 'right bottom'],
+    ['180', 'left', '180', 'right'],
+    ['270', 'left', '270', 'left'],
+    ['315', 'bottom', '225', 'bottom'],
+    ['-90', 'left', '-90', 'left'],
+    ['-45', 'left', '-135', 'left'],
+  ])('flips upright text at %s with (justify %s) the way KiCad does', (angle, justify, flipped, swapped) => {
+    const board = oneFootprint(`(fp_text user "T" (at 1 2 ${angle}) (layer "F.SilkS") (effects ${FONT} (justify ${justify})))`);
+    const once = flipFootprint(board, 'R1');
+    expect(once).toContain(`(fp_text user "T" (at 1 -2 ${flipped}) (layer "B.SilkS") (effects ${FONT} (justify ${swapped} mirror)))`);
+    expect(flipFootprint(once, 'R1')).toBe(board);
+  });
+
+  it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
+    const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
+    const once = flipFootprint(board, 'R1');
+    expect(flipFootprint(once, 'R1')).toBe(board);
+    if (angle === '-45') expect(once).toContain('(at 120 60 -135)');
+  });
+
+  it('gives text with no effects block the 1.27 mm size KiCad loads it at, on one line or several', () => {
+    for (const text of ['(fp_text user "T" (at 0 -1) (layer "F.SilkS"))', '(fp_text user "T" (at 0 -1) (layer "F.SilkS")\n\t\t)']) {
+      const board = oneFootprint(text);
+      const once = flipFootprint(board, 'R1');
+      expect(once.slice(once.indexOf('(fp_text user'))).toContain('(effects (font (size 1.27 1.27)) (justify mirror))');
+      expect(flipFootprint(once, 'R1')).toBe(board);
+    }
+  });
+
+  it('removes a mirror-only node that shares a line with its siblings or touches them', () => {
+    for (const gap of [' ', '']) {
+      const board = oneFootprint(`(fp_text user "T" (at 0 -1) (layer "B.SilkS") (effects ${FONT}${gap}(justify mirror)))`);
+      expect(flipFootprint(board, 'R1')).toContain(`(layer "F.SilkS") (effects ${FONT}))`);
+    }
+  });
+
+  it('leaves an (at …) it cannot parse unchanged', () => {
+    const board = oneFootprint('(fp_text user "T" (at) (layer "F.SilkS"))');
+    expect(flipFootprint(board, 'R1')).toContain('(fp_text user "T" (at) (layer "B.SilkS")');
+  });
+
+  it.each([
+    ['a padstack with per-layer copper', '(pad "1" thru_hole rect (at 0 0) (size 1 2) (drill 0.5) (layers "*.Cu") (padstack (mode front_inner_back) (layer "B.Cu" (shape oval) (size 1.4 1))))'],
+    ['a dimension', '(dimension (type aligned) (layer "F.Fab") (pts (xy 0 0) (xy 1 0)))'],
+  ])('refuses to flip a footprint with %s', (what, body) => {
+    expect(() => flipFootprint(oneFootprint(body), 'R1')).toThrow(`cannot flip R1: it has ${what}`);
   });
 });
 
@@ -341,6 +416,21 @@ describe('move_footprint handler with side (#544)', () => {
     const badRef = await dispatchTool(ctx, 'move_footprint', { ref: 'Z9', x: 15, y: 12, side: 'back' });
     expect(badRef).toContain('not moved: no footprint with refdes Z9');
     expect(await readFile(boardPath, 'utf8')).toBe(before);
+  });
+  it.each([
+    ['a duplicate refdes', '(kicad_pcb (footprint "A:B" (layer "F.Cu") (at 1 1) (property "Reference" "R1")) (footprint "A:B" (layer "F.Cu") (at 2 2) (property "Reference" "R1")))', 'more than one footprint has refdes R1'],
+    ['no (at …)', '(kicad_pcb (footprint "A:B" (layer "F.Cu") (property "Reference" "R1")))', 'R1 has no (at …) placement'],
+    ['a dimension', '(kicad_pcb (footprint "A:B" (layer "F.Cu") (at 1 1) (property "Reference" "R1") (dimension (layer "F.Fab"))))', 'cannot flip R1: it has a dimension'],
+  ])('does not move a footprint with %s when asked to flip it', async (_, board, reason) => {
+    const repo = await setupBoardRepo();
+    const boardPath = path.join(repo, 'board.kicad_pcb');
+    await writeFile(boardPath, board, 'utf8');
+    const ctx = await makeCtx(repo);
+
+    const res = await dispatchTool(ctx, 'move_footprint', { ref: 'R1', x: 15, y: 12, side: 'back' });
+    expect(res).toContain(`not moved: ${reason}`);
+    expect(await readFile(boardPath, 'utf8')).toBe(board);
+    expect(ctx.filesTouched.size).toBe(0);
   });
 });
 
