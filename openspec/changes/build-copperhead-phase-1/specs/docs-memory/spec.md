@@ -21,12 +21,20 @@
 - **WHEN** `init` runs on a repo with no `.kicad_sch`
 - **THEN** it exits non-zero with a clear message and no stack trace
 
+#### Scenario: Root schematic and its own board (AC-1.6)
+- **WHEN** `init` runs on a repo holding child sheets, `_autosave-*` copies, or several projects
+- **THEN** it picks the schematic named like a `.kicad_pro`, else one with a board of the same name, else one no other sheet includes, never an autosave copy, and never a board named after another project or schematic
+
 ### Requirement: `init` is idempotent and protects hand edits
 Re-running `init` SHALL exit 0 and change no hand-edited file; with modified docs and no `--force`, it SHALL refuse and list what it would overwrite.
 
 #### Scenario: Idempotent re-run (AC-1.4)
 - **WHEN** `init` runs twice on the same unchanged repo
 - **THEN** the second run exits 0 and no file content changes
+
+#### Scenario: Configured files are kept (AC-1.7)
+- **WHEN** `init` runs again without `--path` and the configured schematic still exists inside the repo
+- **THEN** `config.schematic` and an existing `config.board` are unchanged
 
 #### Scenario: Refusal without --force (AC-1.4)
 - **WHEN** a generated doc has been hand-edited and `init` runs without `--force`
