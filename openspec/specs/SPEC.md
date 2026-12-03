@@ -346,7 +346,9 @@ copperhead explain <refdes|net|pin>
     `R2.1`) names the net; a dotted net like `VDD1.8` still resolves as a
     net when no such part exists. Also pulls matching rows from BOM.md / PINOUT.md
     and mentions in docs/. No LLM, no network. `--json` emits the same
-    structured hit. Unknown queries exit 1 with nearby-name suggestions.
+    structured hit. Pins linked without a known name are shown as connected and
+    unnamed, and their JSON pin records include `unnamedConnection: true`.
+    Unknown queries exit 1 with nearby-name suggestions.
     The REPL exposes the same lookup as `/explain`.
 
 copperhead pcb diff <before> <after> [--blocks <dir>] [--project <id>] [--json]
