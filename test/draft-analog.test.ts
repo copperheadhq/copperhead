@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
-import { draftSchematicPlacement, searchPassBudget } from '../src/kicad/draft/engine.js';
+import { draftFitted, draftSchematicPlacement, searchPassBudget } from '../src/kicad/draft/engine.js';
 import { emitSchematic } from '../src/kicad/emit.js';
 import { pinAbsolute } from '../src/kicad/sexp.js';
 
@@ -260,5 +260,51 @@ describe('the placement search spends its passes where they can help', () => {
     }
     const p = await place({ version: 1, parts, nets });
     expect(p.report.notes.filter((n) => n.startsWith('placement search'))).toEqual([]);
+  });
+
+  it('draws a flipped test point hung from an IC pin with outward facing the stub and pinAt equal to pinAbsolute', async () => {
+    const p15Dir = path.join(HERE, 'fixtures', 'draft-opamp', 'p15-voltage-follower');
+    const intent = JSON.parse(await readFile(path.join(p15Dir, 'schematic.intent.json'), 'utf8')) as SchematicIntent;
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-tp-flip-'));
+    try {
+      const v = await validateIntent(intent, new SymbolSource(repo, [path.join(p15Dir, 'sym-lib-cache')]), null);
+      expect(v.ok, v.findings.map((f) => f.detail).join('; ')).toBe(true);
+      const origPin = v.validated!.symbols.get('TP3')!.pins[0]!;
+
+      for (const axis of ['x', 'y'] as const) {
+        const { model } = draftFitted(v.validated!, 'p15', '2020-01-01', new Map([['TP3', axis]]));
+        const sym = model.symbols.find((s) => s.ref === 'TP3')!;
+        expect(sym.mirror).toBe(axis);
+        expect(sym.at.rot % 180).toBe(90);
+
+        const pinAbs = pinAbsolute(sym.at, sym.mirror ?? null, origPin);
+        // The wire stub meets TP3.1 at pinAbsolute and exits away from TP3's center (drawn pin outward).
+        const attached = model.wires.filter(
+          (w) =>
+            (Math.abs(w.x1 - pinAbs.x) < 1e-4 && Math.abs(w.y1 - pinAbs.y) < 1e-4) ||
+            (Math.abs(w.x2 - pinAbs.x) < 1e-4 && Math.abs(w.y2 - pinAbs.y) < 1e-4),
+        );
+        expect(attached.length, `axis=${axis}: wire at pinAbsolute`).toBeGreaterThan(0);
+
+        // Drawn pin outward direction: in Connector:TestPoint, pin 1 is at (0, 0) with angle 90 (stub points down in
+        // unrotated symbol space, opposite the circle at y=+3.302). After rotating + mirroring, the stub must move
+        // away from the symbol body center (not through the body).
+        const bodyCenter = pinAbsolute(sym.at, sym.mirror ?? null, { x: 0, y: 3.302 });
+        const signEps = (d: number): number => (Math.abs(d) < 1e-4 ? 0 : Math.sign(d));
+        const wantDx = signEps(pinAbs.x - bodyCenter.x);
+        const wantDy = signEps(pinAbs.y - bodyCenter.y);
+        // TP3 sits on U1.4's rightward inline run, so its drawn pin outward must face left (-1) toward U1.4.
+        expect(wantDx, `axis=${axis}: drawn outward dx`).toBe(-1);
+        expect(wantDy, `axis=${axis}: drawn outward dy`).toBe(0);
+        for (const w of attached) {
+          const otherX = Math.abs(w.x1 - pinAbs.x) < 1e-4 && Math.abs(w.y1 - pinAbs.y) < 1e-4 ? w.x2 : w.x1;
+          const otherY = Math.abs(w.x1 - pinAbs.x) < 1e-4 && Math.abs(w.y1 - pinAbs.y) < 1e-4 ? w.y2 : w.y1;
+          expect(signEps(otherX - pinAbs.x), `axis=${axis}: stub dx`).toBe(wantDx);
+          expect(signEps(otherY - pinAbs.y), `axis=${axis}: stub dy`).toBe(wantDy);
+        }
+      }
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
   });
 });
