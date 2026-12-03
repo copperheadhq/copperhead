@@ -114,17 +114,30 @@ function rotate(x: number, y: number, deg: number): [number, number] {
  * the part: every point p becomes `to + rotate(p - from, delta)`. Left at the
  * library's origin, the zone makes KiCad report the footprint as modified.
  */
+// KiCad's own resolution (1 nm): a coarser point reads as an edited zone
+const nm = (n: number): string => String(Math.round(n * 1e6) / 1e6);
+
 function moveZonePoints(zoneText: string, from: { x: number; y: number }, to: { x: number; y: number }, delta: number): string {
   return zoneText.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, k: string, xs: string, ys: string) => {
     const [rx, ry] = rotate(Number(xs) - from.x, Number(ys) - from.y, delta);
-    // KiCad's own resolution (1 nm): a coarser point reads as an edited zone
-    const nm = (n: number): string => String(Math.round(n * 1e6) / 1e6);
     return `(${k} ${nm(to.x + rx)} ${nm(to.y + ry)})`;
   });
 }
 
 const q = (s: string): string => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
 const num = (n: number): string => String(Math.round(n * 1e4) / 1e4);
+
+interface Edit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+const applyEdits = (text: string, edits: Edit[]): string => {
+  let out = text;
+  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
+};
 
 // ---- footprint geometry -----------------------------------------------------
 
@@ -826,6 +839,19 @@ const normAngle = (a: number): number => {
 };
 const atText = (x: number, y: number, a: number): string => `(at ${num(x)} ${num(y)}${a ? ` ${num(a)}` : ''})`;
 
+/** The one footprint on the board with this refdes, as a span. */
+function findFootprint(boardText: string, ref: string): Span {
+  const open = boardText.indexOf('(kicad_pcb');
+  if (open < 0) throw new Error('not a KiCad board');
+  const owns = (s: Span): boolean => {
+    const t = boardText.slice(s.start, s.end);
+    return t.includes(`(property "Reference" ${q(ref)}`) || t.includes(`(fp_text reference ${q(ref)}`);
+  };
+  const fps = childSpans(boardText, open).filter((s) => s.tag === 'footprint' && owns(s));
+  if (fps.length !== 1) throw new Error(fps.length ? `more than one footprint has refdes ${ref}` : `no footprint with refdes ${ref} on the board`);
+  return fps[0]!;
+}
+
 /**
  * Move (and optionally rotate) one placed footprint, found by refdes (#314).
  * A KiCad board stores every pad's and text's angle as ABSOLUTE, so turning a
@@ -835,15 +861,7 @@ const atText = (x: number, y: number, a: number): string => `(at ${num(x)} ${num
  * and turn with it too. All by anchored splices only.
  */
 export function moveFootprint(boardText: string, ref: string, x: number, y: number, rotation?: number): string {
-  const open = boardText.indexOf('(kicad_pcb');
-  if (open < 0) throw new Error('not a KiCad board');
-  const owns = (s: Span): boolean => {
-    const t = boardText.slice(s.start, s.end);
-    return t.includes(`(property "Reference" ${q(ref)}`) || t.includes(`(fp_text reference ${q(ref)}`);
-  };
-  const fps = childSpans(boardText, open).filter((s) => s.tag === 'footprint' && owns(s));
-  if (fps.length !== 1) throw new Error(fps.length ? `more than one footprint has refdes ${ref}` : `no footprint with refdes ${ref} on the board`);
-  const fp = fps[0]!;
+  const fp = findFootprint(boardText, ref);
   const kids = childSpans(boardText, fp.start);
   const at = kids.find((k) => k.tag === 'at');
   if (!at) throw new Error(`${ref} has no (at …) placement`);
@@ -870,4 +888,285 @@ export function moveFootprint(boardText: string, ref: string, x: number, y: numb
   let text = boardText;
   for (const e of edits.sort((a, b) => b.start - a.start)) text = text.slice(0, e.start) + e.text + text.slice(e.end);
   return text;
+}
+
+// ---- flipping a placed footprint to the other side (#544) --------------------
+
+/** KiCad's own coordinate resolution: six decimals (1 nm) never loses a value. */
+const num6 = (n: number): string => String(Math.round(n * 1e6) / 1e6);
+
+/** Toggle a number's sign without reformatting it; zero stays `0`. */
+const negateNum = (s: string): string => (Number(s) === 0 ? '0' : s.startsWith('-') ? s.slice(1) : `-${s}`);
+
+/** `F.Cu` ↔ `B.Cu`, `F.SilkS` ↔ `B.SilkS`; every other layer is left alone. */
+const flipLayer = (name: string): string =>
+  name.startsWith('F.') ? `B.${name.slice(2)}` : name.startsWith('B.') ? `F.${name.slice(2)}` : name;
+
+const isSideLayer = (name: string): boolean => name.startsWith('F.') || name.startsWith('B.');
+
+/** Read the layer name from `(layer "F.Cu")`, `(layer F.Cu)`, or `(layer "F.SilkS" knockout)`. */
+const readLayerName = (text: string): string | undefined => {
+  const m = /\(layer\b\s+(?:"([^"]+)"|([^\s()"]+))/.exec(text);
+  return m?.[1] ?? m?.[2];
+};
+
+/** Swap F./B. inside a layer list, keeping every byte of its layout. */
+const swapLayers = (text: string): string =>
+  text.replace(/\(layers\b([\s\S]*?)\)/g, (_, body: string) =>
+    `(layers${body.replace(/(\s)("?)(F\.|B\.)([^\s()"]*)\2/g, (__, ws: string, qm: string, p: string, rest: string) => `${ws}${qm}${p === 'F.' ? 'B.' : 'F.'}${rest}${qm}`)})`,
+  );
+
+/** Swap a single `(layer "F.…")`, `(layer F.…)`, or `(layer "F.…" knockout)`. */
+const swapLayer = (text: string): string =>
+  text.replace(/(\(layer\b\s+)(?:"([^"]+)"|([^\s()"]+))/g, (_, prefix: string, quoted: string | undefined, bare: string | undefined) => {
+    const name = quoted ?? bare!;
+    return quoted !== undefined ? `${prefix}"${flipLayer(name)}"` : `${prefix}${flipLayer(name)}`;
+  });
+
+/**
+ * KiCad stores a text angle in a half turn (0..180 on a canonical board) and
+ * normalizes a flipped angle back into it. Keep the input's half turn instead,
+ * so a non-canonical `270` (the fixture has one) survives a flip and a flip
+ * back restores the exact bytes; `270` and `90` render the same text.
+ */
+function flipTextAngle(a: number): number {
+  const n = normAngle(a);
+  const base = n >= 180 ? 180 : 0;
+  const r = ((((180 - n - base) % 180) + 180) % 180) + base;
+  const out = r === 360 ? 0 : r;
+  return a < 0 && out ? -flipTextAngle(-a) : out;
+}
+
+/** Normalize to 0..360, or to -180..180 for an angle written negative, so a flip back restores it. */
+function keepSign(next: number, written: number): number {
+  const n = normAngle(next);
+  return written < 0 && n > 180 ? n - 360 : n;
+}
+
+/**
+ * Text KiCad does not keep upright draws its stored angle as is, so a flip
+ * negates it in full, keeping the written sign.
+ */
+const flipUnlockedAngle = (a: number): number => (a < 0 ? -normAngle(360 + a) : normAngle(360 - a));
+
+/**
+ * Mirror one `(at x y [angle])` node. The footprint keeps its position and
+ * takes `180 - angle`; a pad negates its local y and takes `180 - angle`; text
+ * negates its local y and takes the branch-preserving `180 - angle`, or
+ * `360 - angle` when it is unlocked from keep-upright.
+ */
+function flipAtText(node: string, kind: 'fp' | 'pad' | 'text' | 'unlocked'): string {
+  const m = /^\(at\s+(-?[\d.]+)\s+(-?[\d.]+)(?:\s+(-?[\d.]+))?([\s\S]*)\)$/.exec(node);
+  if (!m) return node;
+  const xs = m[1]!;
+  const ys = m[2]!;
+  const a = m[3] === undefined ? 0 : Number(m[3]);
+  const rest = m[4] ?? '';
+  const y = kind === 'fp' ? ys : negateNum(ys);
+  const isText = kind === 'text' || kind === 'unlocked';
+  const angle = kind === 'text' ? flipTextAngle(a) : kind === 'unlocked' ? flipUnlockedAngle(a) : keepSign(180 - a, a);
+  if (isText) return m[3] === undefined && angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
+  return angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
+}
+
+/** Mirror every `(xy|start|mid|end|center x y)` point with `map`. */
+function mirrorPoints(text: string, map: (x: string, y: string) => [string, string]): string {
+  return text.replace(/\((xy|start|mid|end|center)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, tag: string, xs: string, ys: string) => {
+    const [nx, ny] = map(xs, ys);
+    return `(${tag} ${nx} ${ny})`;
+  });
+}
+
+const negateY = (xs: string, ys: string): [string, string] => [xs, negateNum(ys)];
+
+/** The chamfer corners live in the pad's own frame, so KiCad maps them top/bottom. */
+const CHAMFER_FLIP: Record<string, string> = {
+  top_left: 'bottom_left',
+  bottom_left: 'top_left',
+  top_right: 'bottom_right',
+  bottom_right: 'top_right',
+};
+
+/** Mirror one pad: placement, layer list, shape offsets and custom primitives. */
+function flipPad(text: string): string {
+  const at = childSpans(text, text.indexOf('(')).find((k) => k.tag === 'at');
+  let out = at ? applyEdits(text, [{ start: at.start, end: at.end, text: flipAtText(text.slice(at.start, at.end), 'pad') }]) : text;
+  out = swapLayers(out);
+  out = out.replace(/\(rect_delta\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, xs: string, ys: string) => `(rect_delta ${xs} ${negateNum(ys)})`);
+  out = out.replace(/\(offset\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, xs: string, ys: string) => `(offset ${xs} ${negateNum(ys)})`);
+  out = out.replace(/\(chamfer\s+([^)]*)\)/g, (_, body: string) => {
+    const toks = body.trim().split(/\s+/).filter(Boolean).map((t) => CHAMFER_FLIP[t] ?? t);
+    return `(chamfer ${toks.join(' ')})`;
+  });
+  // custom-pad primitives (and any `(offset (xy …))`) mirror y in the pad frame
+  return mirrorPoints(out, negateY);
+}
+
+/** Mirror a graphic's points and swap its layer. */
+function flipGraphic(text: string): string {
+  return mirrorPoints(swapLayer(text), negateY);
+}
+
+/** Remove a node, taking its whole line when it sits alone on one, else one leading space. */
+function removeNodeEdit(text: string, start: number, end: number): Edit {
+  const lineStart = text.lastIndexOf('\n', start - 1);
+  if (lineStart >= 0 && /^[ \t]*$/.test(text.slice(lineStart + 1, start))) return { start: lineStart, end, text: '' };
+  if (text[start - 1] === ' ') return { start: start - 1, end, text: '' };
+  return { start, end, text: '' };
+}
+
+/** Insert a child on its own line just before a node's closing paren. */
+function insertChildEdit(text: string, end: number, child: string): Edit {
+  const close = end - 1;
+  const lineStart = text.lastIndexOf('\n', close - 1);
+  const indent = lineStart >= 0 ? text.slice(lineStart + 1, close) : '';
+  if (lineStart >= 0 && /^[ \t]*$/.test(indent)) return { start: lineStart, end: lineStart, text: `\n${indent}\t${child}` };
+  return { start: close, end: close, text: ` ${child}` };
+}
+
+/** The effects block a mirrored text gets when it had none: 1.27 mm, the size KiCad loads such text at. */
+const MIRRORED_EFFECTS = '(effects (font (size 1.27 1.27)) (justify mirror))';
+
+const OPPOSITE_JUSTIFY: Record<string, string> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+
+/** Swap left/right and top/bottom in a text's justification. */
+function swapJustify(text: string): string {
+  const effects = childSpans(text, text.indexOf('(')).find((k) => k.tag === 'effects');
+  const justify = effects && childSpans(text, effects.start).find((k) => k.tag === 'justify');
+  if (!justify) return text;
+  const next = text.slice(justify.start, justify.end).replace(/\b(left|right|top|bottom)\b/g, (side) => OPPOSITE_JUSTIFY[side]!);
+  return applyEdits(text, [{ start: justify.start, end: justify.end, text: next }]);
+}
+
+/**
+ * Set or clear `(justify mirror)` on a side-specific text so `B.*` text is
+ * mirrored and `F.*` text is not. Text on a user layer (`Cmts.User`) keeps
+ * its justification. The add/remove pair is its own inverse on the bytes.
+ */
+function setMirror(text: string, mirror: boolean): string {
+  const kids = childSpans(text, text.indexOf('('));
+  const effects = kids.find((k) => k.tag === 'effects');
+  if (!effects) {
+    if (!mirror) return text;
+    const m = /\n([ \t]*)\)$/.exec(text);
+    if (m) return applyEdits(text, [{ start: m.index, end: m.index, text: `\n${m[1]}\t${MIRRORED_EFFECTS}` }]);
+    return `${text.slice(0, -1)} ${MIRRORED_EFFECTS})`;
+  }
+  const ekids = childSpans(text, effects.start);
+  const justify = ekids.find((k) => k.tag === 'justify');
+  if (!justify) return mirror ? applyEdits(text, [insertChildEdit(text, effects.end, '(justify mirror)')]) : text;
+  const jt = text.slice(justify.start, justify.end);
+  const hasMirror = /\bmirror\b/.test(jt);
+  if (mirror) {
+    if (hasMirror) return text;
+    const inner = jt.slice(1, -1).trim();
+    return applyEdits(text, [{ start: justify.start, end: justify.end, text: `(${inner === 'justify' ? 'justify mirror' : `${inner} mirror`})` }]);
+  }
+  if (!hasMirror) return text;
+  const rest = jt.slice(1, -1).trim().split(/\s+/).filter((t) => t && t !== 'justify' && t !== 'mirror');
+  if (rest.length) return applyEdits(text, [{ start: justify.start, end: justify.end, text: `(justify ${rest.join(' ')})` }]);
+  // the justify held only `mirror`: drop it, and the effects block if it is now
+  // empty or is the one this writer added
+  const added = text.slice(effects.start, effects.end) === MIRRORED_EFFECTS;
+  const target = !added && ekids.some((k) => k !== justify) ? justify : effects;
+  return applyEdits(text, [removeNodeEdit(text, target.start, target.end)]);
+}
+
+/** Mirror a property / fp_text / fp_text_box: points, angle, layer, and mirror token. */
+function flipTextLike(text: string): string {
+  const kids = childSpans(text, text.indexOf('('));
+  const edits: Edit[] = [];
+  const at = kids.find((k) => k.tag === 'at');
+  // keep-upright text turned past the half turn is redrawn upright, so its justification swaps
+  let swap = false;
+  if (at) {
+    const node = text.slice(at.start, at.end);
+    const unlocked = / unlocked\)$/.test(node) || kids.some((k) => k.tag === 'unlocked' && /\byes\b/.test(text.slice(k.start, k.end)));
+    const angle = normAngle(Number(/^\(at\s+\S+\s+\S+\s+(-?[\d.]+)/.exec(node)?.[1] ?? 0));
+    swap = !unlocked && angle > 0 && angle <= 180;
+    edits.push({ start: at.start, end: at.end, text: flipAtText(node, unlocked ? 'unlocked' : 'text') });
+  } else {
+    for (const k of kids) {
+      if (k.tag !== 'start' && k.tag !== 'end' && k.tag !== 'mid' && k.tag !== 'center' && k.tag !== 'pts') continue;
+      edits.push({ start: k.start, end: k.end, text: mirrorPoints(text.slice(k.start, k.end), negateY) });
+    }
+    const angle = kids.find((k) => k.tag === 'angle');
+    if (angle) {
+      const m = /^\(angle\s+(-?[\d.]+)\)$/.exec(text.slice(angle.start, angle.end));
+      if (m) {
+        const next = normAngle(180 - Number(m[1]));
+        edits.push(next === 0 ? removeNodeEdit(text, angle.start, angle.end) : { start: angle.start, end: angle.end, text: `(angle ${num6(next)})` });
+      }
+    } else {
+      edits.push(insertChildEdit(text, text.length, '(angle 180)'));
+    }
+  }
+  const layer = kids.find((k) => k.tag === 'layer');
+  let mirrorTarget: boolean | null = null;
+  if (layer) {
+    const lt = text.slice(layer.start, layer.end);
+    const name = readLayerName(lt);
+    if (name) {
+      const nextLayer = flipLayer(name);
+      if (isSideLayer(nextLayer)) mirrorTarget = nextLayer.startsWith('B.');
+      edits.push({ start: layer.start, end: layer.end, text: swapLayer(lt) });
+    }
+  }
+  let out = applyEdits(text, edits);
+  if (swap) out = swapJustify(out);
+  return mirrorTarget === null ? out : setMirror(out, mirrorTarget);
+}
+
+/** Mirror a footprint's own zone, whose points are in board coordinates. */
+function flipZone(text: string, px: number): string {
+  const swapped = swapLayers(swapLayer(text));
+  return swapped.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, tag: string, xs: string, ys: string) => `(${tag} ${num6(2 * px - Number(xs))} ${ys})`);
+}
+
+/** Which copper side a placed footprint is on, read from its own layer. */
+export function footprintSide(boardText: string, ref: string): 'front' | 'back' {
+  const fp = findFootprint(boardText, ref);
+  const layer = childSpans(boardText, fp.start).find((k) => k.tag === 'layer');
+  const name = layer ? readLayerName(boardText.slice(layer.start, layer.end)) : undefined;
+  if (name === 'F.Cu') return 'front';
+  if (name === 'B.Cu') return 'back';
+  throw new Error(`${ref} is not on a copper side (layer ${name ?? 'missing'})`);
+}
+
+/**
+ * Flip one placed footprint to the other side in place, the way KiCad's
+ * left-right flip does (#544): every F.* layer becomes its B.* match and the
+ * reverse on the footprint, pad layer lists, graphics, text and zones; child
+ * local positions mirror in y; pad angles become `180 - angle`; text angles
+ * become `180 - angle` in the input's half turn (`360 - angle` for unlocked
+ * text) and gain `(justify mirror)`, and upright text turned past the half turn
+ * swaps its justification;
+ * footprint zones mirror about the footprint origin in board coordinates.
+ * Pad chamfers, shape offsets, custom primitives and the footprint rotation
+ * follow the same transform. Anchored splices only, and a second flip
+ * restores the exact bytes. A footprint with per-layer padstack copper or a
+ * dimension is refused, since neither is flipped here.
+ */
+export function flipFootprint(boardText: string, ref: string): string {
+  const fp = findFootprint(boardText, ref);
+  const kids = childSpans(boardText, fp.start);
+  const at = kids.find((k) => k.tag === 'at');
+  const px = Number(boardText.slice(at?.start ?? fp.start, at?.end ?? fp.start).match(/-?[\d.]+/)?.[0] ?? 0);
+  const edits: Edit[] = [];
+  for (const k of kids) {
+    const t = boardText.slice(k.start, k.end);
+    if (k.tag === 'dimension') throw new Error(`cannot flip ${ref}: it has a dimension`);
+    if (k.tag === 'pad' && childSpans(t, 0).some((c) => c.tag === 'padstack')) {
+      throw new Error(`cannot flip ${ref}: it has a padstack with per-layer copper`);
+    }
+    let next: string | null = null;
+    if (k.tag === 'at') next = flipAtText(t, 'fp');
+    else if (k.tag === 'layer') next = swapLayer(t);
+    else if (k.tag === 'pad') next = flipPad(t);
+    else if (k.tag === 'property' || k.tag === 'fp_text' || k.tag === 'fp_text_box') next = flipTextLike(t);
+    else if (k.tag === 'zone') next = flipZone(t, px);
+    else if (/^fp_(line|rect|circle|arc|poly|curve)$/.test(k.tag)) next = flipGraphic(t);
+    if (next !== null && next !== t) edits.push({ start: k.start, end: k.end, text: next });
+  }
+  return applyEdits(boardText, edits);
 }

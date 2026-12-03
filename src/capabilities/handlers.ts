@@ -13,7 +13,7 @@ import { checkPartsManifest, partsStageGap, partsManifestPath } from '../kicad/p
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
-import { moveFootprint } from '../kicad/populate.js';
+import { flipFootprint, footprintSide, moveFootprint } from '../kicad/populate.js';
 import { verifySchematicSymbols, searchInstalledSymbols, symbolSearchDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
 import { checkDrift } from '../memory/drift.js';
 import { saveConstraint, classifyAffectsTarget, affectsTargetExists, loadConstraints } from '../memory/constraints.js';
@@ -367,7 +367,7 @@ export const HANDLERS: HandlerDef[] = [
     schema: {
       name: 'move_footprint',
       description:
-        'Move and/or rotate one placed footprint on the board, by refdes. Always use this to place parts: it turns the pads and text with the footprint. KiCad stores pad angles as absolute, so hand-editing a footprint\'s (at X Y ROT) turns only the outline and leaves the pads facing the old way — the part no longer matches its library and fine-pitch pads short together. Requires a validated change proposal first, like edit_file.',
+        'Move, rotate and/or flip one placed footprint on the board, by refdes. Always use this to place parts: it turns the pads and text with the footprint, and with side "back" it mirrors the part to the back the way KiCad\'s own flip does. KiCad stores pad angles as absolute, so hand-editing a footprint\'s (at X Y ROT) turns only the outline and leaves the pads facing the old way — the part no longer matches its library and fine-pitch pads short together. Requires a validated change proposal first, like edit_file.',
       parameters: {
         type: 'object',
         properties: {
@@ -375,6 +375,7 @@ export const HANDLERS: HandlerDef[] = [
           x: { type: 'number', description: 'footprint origin X in mm (board coordinates)' },
           y: { type: 'number', description: 'footprint origin Y in mm (board coordinates, Y down)' },
           rotation: { type: 'number', description: 'absolute rotation in degrees (0, 90, 180, 270); omit to keep the current one' },
+          side: { type: 'string', enum: ['front', 'back'], description: 'target side; omit to keep the current side' },
         },
         required: ['ref', 'x', 'y'],
       },
@@ -388,11 +389,22 @@ export const HANDLERS: HandlerDef[] = [
       const y = Number(args.y);
       const rotation = args.rotation === undefined ? undefined : Number(args.rotation);
       if (![x, y, rotation ?? 0].every(Number.isFinite)) return 'x, y (and rotation if given) must be numbers';
+      const side = args.side === undefined ? undefined : String(args.side);
+      if (side !== undefined && side !== 'front' && side !== 'back') return 'side must be "front" or "back"';
       const abs = resolveInRepo(ctx.repoRoot, rel);
       const before = await readFile(abs, 'utf8');
       let after: string;
+      let finalSide: 'front' | 'back' | undefined;
       try {
-        after = moveFootprint(before, ref, x, y, rotation);
+        let base = before;
+        if (side !== undefined) {
+          finalSide = footprintSide(before, ref);
+          if (side !== finalSide) {
+            base = flipFootprint(before, ref);
+            finalSide = side;
+          }
+        }
+        after = moveFootprint(base, ref, x, y, rotation);
       } catch (e) {
         return `not moved: ${(e as Error).message}`;
       }
@@ -403,7 +415,8 @@ export const HANDLERS: HandlerDef[] = [
         return `move REVERTED: the board would not load in KiCad. kicad-cli says:\n${loadErr}`;
       }
       markTouched(ctx, rel);
-      return `moved ${ref} to (${x}, ${y})${rotation === undefined ? '' : ` at ${rotation}°`}; pads and text turned with it. Run run_drc after this batch of moves.`;
+      const onSide = finalSide ? ` on the ${finalSide} side` : '';
+      return `moved ${ref} to (${x}, ${y})${rotation === undefined ? '' : ` at ${rotation}°`}${onSide}; pads and text turned with it${finalSide === 'back' ? ' and mirrored to the back' : ''}. Run run_drc after this batch of moves.`;
     },
   },
   {
