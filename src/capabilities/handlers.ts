@@ -789,20 +789,38 @@ export const HANDLERS: HandlerDef[] = [
       // since the run's own run_drc refills before it counts
       const deferred = edited && ctx.readOnly === true;
       const refill = writable ? await refillEditedBoard(ctx, boardPath) : null;
-      const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), { storedFills: refill?.failed ?? deferred });
+      const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), {
+        storedFills: refill?.usesStoredFills ?? deferred,
+      });
+      const refillError = refill?.blockingError;
+      const verification: CheckReport = refillError !== undefined
+        ? {
+            ...report,
+            ok: false,
+            violations: [...report.violations, {
+              type: 'zone_refill_failed', severity: 'error', description: refillError, items: [],
+            }],
+          }
+        : report;
       if (deferred) {
         ctx.reportDrc = report;
       } else {
-        countRepairCycle(ctx, 'drc', report);
-        ctx.lastDrc = report;
-        if (report.ok) ctx.ledger.clear('drc');
+        countRepairCycle(ctx, 'drc', verification);
+        ctx.lastDrc = verification;
+        if (refillError !== undefined) {
+          ctx.ledger.clear('drc');
+          ctx.ledger.add('drc', `Pour refill failed: ${refillError}`, 'run_drc');
+        } else if (verification.ok) {
+          ctx.ledger.clear('drc');
+        }
       }
       const stale = writable ? null : await staleFillNote(ctx, boardPath, report);
       const owed = deferred
         ? "This DRC checked the pour fills stored in the board. The run's own run_drc refills them first, and only that DRC counts toward finishing."
         : null;
-      const text = [refill?.note, formatViolations(report), stale, owed].filter((s): s is string => Boolean(s)).join('\n');
-      return { ok: report.ok, text };
+      const blocked = refillError !== undefined ? 'The refill must succeed before this run can finish.' : null;
+      const text = [refill?.note, formatViolations(verification), stale, owed, blocked].filter((s): s is string => Boolean(s)).join('\n');
+      return { ok: verification.ok, text };
     },
   },
   {
