@@ -538,6 +538,8 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
 
+- **AC-2.6 (KiCad CLI deadline)** Every KiCad CLI invocation has a finite deadline. The defaults are 30 seconds for help and version, 300 seconds for refill DRC, 600 seconds for STEP exports, and 180 seconds for other operations, with a millisecond override via `COPPERHEAD_KICAD_TIMEOUT_MS`. Timeout terminates the process tree, identifies the command and time limit, fails agent ERC/DRC verification, and makes `check` exit nonzero.
+
 ### AC-17 · `copperhead explain`
 
 - **AC-17.1** `explain U1` on the open-key fixture prints the part value and the GPIO14 pin on KEY_DAH; exit 0; no LLM and no network.

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { writeFile, mkdir, appendFile, readFile } from 'node:fs/promises';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../agent/filetools.js';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
-import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount } from '../kicad/cli.js';
+import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount, KicadCliTimeoutError } from '../kicad/cli.js';
 import { formatViolations, type CheckReport } from '../kicad/report.js';
 import { listSymbols, listNets } from '../kicad/sexp.js';
 import { checkLegibility, formatLegibility } from '../kicad/legibility.js';
@@ -25,6 +25,24 @@ import type { RefusalBlocker, RunContext } from '../agent/context.js';
 import { corruptionError, markTouched, str } from './helpers.js';
 import { boardTouched, exportFillGap, fillZones, refillEditedBoard, staleFillNote, startingUnrouted } from './fills.js';
 import { hasPours } from '../kicad/zones.js';
+
+function timedOutCheck(error: unknown, source: CheckReport['source']): CheckReport {
+  if (!(error instanceof KicadCliTimeoutError)) throw error;
+  return {
+    ok: false,
+    source,
+    violations: [{ type: 'kicad_timeout', severity: 'error', description: error.message, items: [] }],
+  };
+}
+
+async function probeAfterWrite(file: string, previous: string): Promise<string | null> {
+  try {
+    return await kicadLoadError(file);
+  } catch (error) {
+    await writeFile(file, previous, 'utf8');
+    throw error;
+  }
+}
 
 /**
  * Findings that say nothing about whether a repair worked: silkscreen text (cosmetic,
@@ -83,7 +101,11 @@ export async function unroutedGuard(
   if (opts.storedFills) {
     const now = await readFile(boardPath, 'utf8').catch(() => null);
     if (now === ctx.boardAtStart) return report;
-    return holdUnrouted(report, await unroutedCount(ctx.boardAtStart).catch(() => Infinity));
+    const baseline = await unroutedCount(ctx.boardAtStart).catch((error) => {
+      if (error instanceof KicadCliTimeoutError) throw error;
+      return Infinity;
+    });
+    return holdUnrouted(report, baseline);
   }
   if (ctx.unroutedBaseline === undefined) {
     const now = await readFile(boardPath, 'utf8').catch(() => null);
@@ -97,7 +119,8 @@ export async function unroutedGuard(
     }
     try {
       ctx.unroutedBaseline = await startingUnrouted(boardPath, ctx.boardAtStart);
-    } catch {
+    } catch (error) {
+      if (error instanceof KicadCliTimeoutError) throw error;
       // the run started from a board KiCad could not load (a run that repairs
       // it, say): there is no count to hold it to, and the DRC itself still gates
       ctx.unroutedBaseline = Infinity;
@@ -343,7 +366,7 @@ export const HANDLERS: HandlerDef[] = [
         args.replace_all === true,
       );
       if (before !== null) {
-        const loadErr = await kicadLoadError(abs);
+        const loadErr = await probeAfterWrite(abs, before);
         if (loadErr) {
           const after = await readFile(abs, 'utf8');
           await writeFile(abs, before, 'utf8');
@@ -397,7 +420,7 @@ export const HANDLERS: HandlerDef[] = [
         return `not moved: ${(e as Error).message}`;
       }
       await writeFile(abs, after, 'utf8');
-      const loadErr = await kicadLoadError(abs);
+      const loadErr = await probeAfterWrite(abs, before);
       if (loadErr) {
         await writeFile(abs, before, 'utf8');
         return `move REVERTED: the board would not load in KiCad. kicad-cli says:\n${loadErr}`;
@@ -452,7 +475,7 @@ export const HANDLERS: HandlerDef[] = [
       if (!ctx.config.schematic)
         return 'no schematic configured; ERC does not apply yet — skip it until a schematic exists and is set in .copperhead/config.json';
       const schPath = path.join(ctx.repoRoot, ctx.config.schematic);
-      const report = await runErc(schPath);
+      const report = await runErc(schPath).catch((error) => timedOutCheck(error, 'erc'));
       countRepairCycle(ctx, 'erc', report);
       ctx.lastErc = report;
       if (report.ok) ctx.ledger.clear('erc');
@@ -788,8 +811,11 @@ export const HANDLERS: HandlerDef[] = [
       // against the starting board's stored fills, and that DRC satisfies no gate,
       // since the run's own run_drc refills before it counts
       const deferred = edited && ctx.readOnly === true;
-      const refill = writable ? await refillEditedBoard(ctx, boardPath) : null;
-      const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), { storedFills: refill?.failed ?? deferred });
+      const { refill, report } = await (async () => {
+        const refill = writable ? await refillEditedBoard(ctx, boardPath) : null;
+        const report = await unroutedGuard(ctx, boardPath, await runDrc(boardPath), { storedFills: refill?.failed ?? deferred });
+        return { refill, report };
+      })().catch((error) => ({ refill: null, report: timedOutCheck(error, 'drc') }));
       if (deferred) {
         ctx.reportDrc = report;
       } else {
@@ -797,7 +823,8 @@ export const HANDLERS: HandlerDef[] = [
         ctx.lastDrc = report;
         if (report.ok) ctx.ledger.clear('drc');
       }
-      const stale = writable ? null : await staleFillNote(ctx, boardPath, report);
+      const timedOut = report.violations.some((violation) => violation.type === 'kicad_timeout');
+      const stale = writable || timedOut ? null : await staleFillNote(ctx, boardPath, report);
       const owed = deferred
         ? "This DRC checked the pour fills stored in the board. The run's own run_drc refills them first, and only that DRC counts toward finishing."
         : null;

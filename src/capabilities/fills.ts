@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { RunContext } from '../agent/context.js';
-import { unroutedCount } from '../kicad/cli.js';
+import { KicadCliTimeoutError, unroutedCount } from '../kicad/cli.js';
 import type { CheckReport } from '../kicad/report.js';
 import {
   fillKey,
@@ -46,6 +46,7 @@ export async function refillEditedBoard(ctx: RunContext, boardPath: string): Pro
   try {
     fresh = await refreshZoneFills(boardPath, text);
   } catch (err) {
+    if (err instanceof KicadCliTimeoutError) throw err;
     return {
       note: `pour fills were not refreshed: ${(err as Error).message}. The DRC below checks the fills stored in the board.`,
       failed: true,
@@ -165,7 +166,8 @@ export async function startingUnrouted(boardPath: string, startText: string): Pr
   try {
     const filled = await refilledReport(boardPath, startText);
     if (filled) return filled.unrouted ?? 0;
-  } catch {
+  } catch (error) {
+    if (error instanceof KicadCliTimeoutError) throw error;
     // no refill here: count as before
   }
   return unroutedCount(startText);
