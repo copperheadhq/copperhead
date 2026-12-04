@@ -113,7 +113,8 @@ describe('Freerouting adapter discovery (design D5)', () => {
     expect(freeroutingArgs('fr.jar', 'b.dsn', 'b.ses', { threads: 1, maxPasses: 20 })).toEqual([
       '-Djava.awt.headless=true', '-jar', 'fr.jar',
       '--gui.enabled=false', '--profile.allow_telemetry=false', '--usage_and_diagnostic_data.disable_analytics=true', '--logging.file.enabled=false',
-      '--router.automatic_neckdown=false', '--router.autorouter.max_passes=20', '--router.max_threads=1',
+      '--router.automatic_neckdown=false', '--router.autorouter.fallback_strategies=none', '--router.optimizer.enabled=false',
+      '--router.autorouter.max_passes=20', '--router.max_threads=1',
       '-de', 'b.dsn', '-do', 'b.ses',
     ]);
   });

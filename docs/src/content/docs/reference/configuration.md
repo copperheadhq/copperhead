@@ -34,6 +34,7 @@ sidebar:
 | `maxTurns` | `40` | Turn budget per run. |
 | `maxRepairCycles` | `5` | Failed ERC/DRC repairs before the run rolls back to the git snapshot. A repair fails when, after an edit, a failing check has no fewer electrical findings than the one before (or, with only silkscreen findings left, no fewer findings and no fewer unrouted connections). The first failure after a clean check, a re-run without an edit, and any progress do not count. |
 | `budgets` | `{}` | Free-form hard constraints, surfaced verbatim into every run's system prompt. |
+| `router` | unset | The autorouter `route`, `create` and `auto_route` use: `engine` (`freerouting`), `freeroutingJar` (path to the jar), `threads` (`1`, so repeated runs are comparable), `maxPasses` (`20`), `timeoutSec` (`600`). Optional: without a router, boards stay unrouted and say so. See [Board routing](https://github.com/copperheadhq/copperhead#board-routing-optional). |
 | `baseURL` | unset | Base URL of an OpenAI-compatible endpoint. Read **only** by the `compat` model route. |
 | `apiKeyEnv` | `OPENAI_API_KEY` | Name of the environment variable holding that endpoint's key. The name, never the key itself. |
 | `compatApi` | `chat` | Which OpenAI API a `compat:<id>` endpoint speaks: `chat` (Chat Completions) or `responses`. Some reasoning models, such as Azure OpenAI's gpt-6-astra, take function tools only on `responses`. |
@@ -74,6 +75,8 @@ The names are yours. copperhead passes them through verbatim and expects the uni
 | `COPPERHEAD_BASE_URL` | Optional. Overrides `baseURL`. Only the `compat` route reads it, so it never redirects a `gpt-5` run. |
 | `COPPERHEAD_API_KEY_ENV` | Optional. Overrides `apiKeyEnv`, e.g. `GROQ_API_KEY`. |
 | `COPPERHEAD_COMPAT_API` | Optional. Overrides `compatApi`: `chat` or `responses`. |
+| `COPPERHEAD_FREEROUTING_JAR` | Optional. Path to the Freerouting jar, when `router.freeroutingJar` is unset. |
+| `COPPERHEAD_KICAD_PYTHON` | Optional. KiCad's own Python interpreter, for `pcbnew`. Defaults to the one bundled beside `kicad-cli`. |
 | `NO_COLOR` | Optional. Disables ANSI colors in `doctor` output; colors are also skipped automatically when stdout is not a terminal. |
 
 A `.env` file in the working directory is read at startup, before any command resolves a model or a provider. A real environment variable always wins over the file. Copy `.env.example` to get started.

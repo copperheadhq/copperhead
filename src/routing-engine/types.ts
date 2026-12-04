@@ -142,4 +142,8 @@ export interface RouteResult {
    * worse, even on a board that already had findings of its own.
    */
   introduced: string[];
+  /** Vias added to join pour islands that starved a thermal pad to the main pour (counted in `added.vias` too). */
+  stitched?: number;
+  /** Routed tracks and vias dropped because they connected nothing. */
+  tidied?: number;
 }

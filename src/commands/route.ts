@@ -41,6 +41,10 @@ export interface RouteCommandResult {
   added: CopperAdded | null;
   /** DRC finding types the route added, against the board before routing. */
   introduced: string[];
+  /** Stitching vias added for thermal pads the route starved (counted in `added.vias`). */
+  stitched?: number;
+  /** Routed tracks and vias dropped because they connected nothing. */
+  tidied?: number;
   router: RouterIdentity | null;
   /** What is missing, when no router can run. */
   missing?: MissingPiece[];
@@ -163,6 +167,8 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     unroutedConnections: r.report.unroutedConnections ?? [],
     added: r.added,
     introduced: r.introduced,
+    stitched: r.stitched ?? 0,
+    tidied: r.tidied ?? 0,
     router: r.identity,
     routedText: r.text,
     wallClockMs: Date.now() - t0,

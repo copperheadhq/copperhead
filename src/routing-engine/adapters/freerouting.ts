@@ -96,6 +96,14 @@ export const FREEROUTING_SETTINGS = [
   // fine-pitch pad, and below the board's minimum width (picopd: 36 tracks
   // at 0.10 to 0.15 mm under a 0.2 mm minimum); copperhead's DRC refuses those
   '--router.automatic_neckdown=false',
+  // when the passes stall, 2.6 retries the whole route with six fallback
+  // strategies, about as long again each, and one of them necks tracks down
+  // to 0.15 mm whatever the board allows; on a four-layer logger they took the
+  // run past the 30-minute cap and routed one connection more
+  '--router.autorouter.fallback_strategies=none',
+  // the optimizer stage (pull-tight, via removal) ran 13 minutes for two
+  // passes on that board, removed no via and routed nothing more
+  '--router.optimizer.enabled=false',
 ];
 
 /**

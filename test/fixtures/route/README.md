@@ -13,6 +13,8 @@ These fixtures are the drafting fixture (`test/fixtures/draft`) populated onto a
 | `partial.ses` | `routed.ses` without SIG_IN and without the U1-3 leg of /DIV: two connections stay unrouted. |
 | `prerouted.kicad_pcb` | `placed` plus SIG_IN already hand-routed as two KiCad 8 segments (net 3). |
 | `poured.kicad_pcb` | `placed` plus a GND pour on F.Cu over the whole board, thermal reliefs at the zone defaults. Its export keeps out two spokes for each of its four GND pads. |
+| `masked.kicad_pcb` | `placed` plus the text "Bat+" drawn in the bottom solder mask (an opening in the mask). Its export keeps tracks off B.Cu beneath it. |
+| `make-masked.py` | Writes `masked.kicad_pcb` from `placed.kicad_pcb` with KiCad's interpreter, like `make-poured.py`. |
 | `make-poured.py` | Writes `poured.kicad_pcb` from `placed.kicad_pcb` with KiCad's interpreter: `<kicad python> -I make-poured.py placed.kicad_pcb poured.kicad_pcb`. |
 | `make-ses.py` | Writes `routed.ses` and `partial.ses` from coordinates in millimetres: `python3 -I make-ses.py routed.ses full` or `… partial.ses partial`. |
 

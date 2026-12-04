@@ -32,6 +32,12 @@
 
 - [x] 3.7 Thermal spoke keepouts on the export copy (D2): for each pad that joins a pour through a thermal relief, keep the board's minimum number of its existing spokes out of the router's reach. Verify: exporting `poured` (placed plus a GND pour on F.Cu, from `make-poured.py`) keeps out two spokes for each of its four GND pads on F.Cu only, and `placed` keeps out none.
 
+- [x] 3.8 Keep the copper a session leaves out (D2 step 3): the helper's `import` re-creates every pre-route track, arc and via missing from the imported copy. Verify: a live test routes `prerouted` with the real router, keeps its hand-routed segments byte for byte, and routing the result again adds nothing.
+- [x] 3.9 Repairs after the read-back (D2 step 7): drop routed copper that connects nothing (`tidy`), and give newly starved thermal pads stitching vias (`stitch`, pads from `starvedPads` on the read-back DRC), each followed by one more splice and read-back; the route command reports `stitched` and `tidied`. Verify: unit tests for `starvedPads`; on copperbench's stripped dmxsun baseboard, the starved pads fall from 8 to 3.
+
+- [x] 3.10 Export and router settings found by re-routing real boards (D2, Context): keepouts under solder-mask openings; inner layers banned to tracks over the whole board exported as power layers; Freerouting run with `fallback_strategies=none` and the optimizer off; `tidy` also drops routed vias joined on fewer than two layers; class clearances cover the board's hole clearance; split pours are stitched (`splitPours`), keeping only vias that reduce KiCad's unconnected count. Verify: `masked` keeps tracks off B.Cu under its mask text; the adapter's command line test; the routing survey in `docs/` (task 9.2).
+- [x] 3.11 Point coordinates are copied out as integers before KiCad frees the items they came from (the restore read freed memory, which made a re-route of a routed board fail intermittently). Verify: the live `prerouted` test passes repeatedly.
+
 ## 4. Constraints to net classes
 
 - [x] 4.1 `record_constraint`: add optional `kind` (`track-width` | `clearance`) and `nets`, validated against the schematic netlist when one exists. Update the schema in `define.ts` and the storage in `src/memory/constraints.ts`, so old registries still load. Verify: unit tests for AC-24.19 (stored, with obligations opened) and AC-24.20 (unknown net refused, registry unchanged).
@@ -67,6 +73,8 @@
 ## 9. Measurement
 
 - [ ] 9.1 With a router installed, rerun the planned EDA Bench baseline (the 7 cheapest tasks) for the two copperhead configurations in #541, before and after this change. Report per task the score, the caps that fired, unrouted connections and the DRC result in the PR. Verify: the table is posted on #541.
+
+- [ ] 9.2 Routing survey: strip and re-route the copperhead org's boards (its own designs and the example-boards mirror), compare each with its maker's routing (completion, DRC, track length, vias, time), and publish the table and renders in the docs. Verify: the page builds and every number on it comes from a run's output.
 
 ## Workflow follow-up
 

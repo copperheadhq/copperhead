@@ -21,7 +21,7 @@ import { adapterFor, discoverRouter } from './discovery.js';
 import { RouteError, RouterUnavailableError } from './errors.js';
 import { routerEnv } from './process.js';
 import { spliceRoutedCopper } from './splice.js';
-import { exportDsn, importSes } from './specctra.js';
+import { dropDangling, exportDsn, importSes, stitchIslands } from './specctra.js';
 import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterEnv } from './types.js';
 
 const RULE_FILES = ['.kicad_pro', '.kicad_dru'];
@@ -60,6 +60,39 @@ async function drcOf(scratch: string, text: string): Promise<CheckReport> {
  * Throws RouterUnavailableError before anything is exported when no router can
  * run, and RouteError when routing, the splice or the read-back fails.
  */
+/**
+ * The thermal pads a DRC finds starved that the start board did not, as
+ * `<ref>:<pad>:<layer>` for the stitch: from findings such as "Thermal relief
+ * connection to zone incomplete (layer B.Cu; ...)" naming "PTH pad 8 [GND] of U2".
+ */
+export function starvedPads(report: CheckReport, start: CheckReport): string[] {
+  const keys = (r: CheckReport): string[] =>
+    r.violations.flatMap((v) => {
+      if (v.type !== 'starved_thermal') return [];
+      const layer = /\(layer ([^;)\s]+)/.exec(v.description)?.[1];
+      return v.items.flatMap((i) => {
+        const pad = /\bpad (\S+) \[[^\]]*\] of (\S+)/i.exec(i.description);
+        return pad && layer ? [`${pad[2]}:${pad[1]}:${layer}`] : [];
+      });
+    });
+  const before = new Set(keys(start));
+  return [...new Set(keys(report))].filter((k) => !before.has(k)).sort();
+}
+
+/**
+ * The nets whose pour a DRC finds split: an unrouted connection with a pour
+ * piece at either end ("GND: a zone at (157.5, 79.6) to a zone at ..."). The
+ * stitch tries a via in each of their smaller pieces.
+ */
+export function splitPours(report: CheckReport): string[] {
+  const nets = new Set<string>();
+  for (const c of report.unroutedConnections ?? []) {
+    const m = /^(.*): (.*) to (.*)$/.exec(c);
+    if (m && (m[2]!.startsWith('a zone') || m[3]!.startsWith('a zone'))) nets.add(m[1]!);
+  }
+  return [...nets].sort();
+}
+
 export async function routeBoard(boardPath: string, text?: string, opts: RouteOptions = {}): Promise<RouteResult> {
   const config = opts.config ?? {};
   const env: RouterEnv = routerEnv(config, opts.env);
@@ -99,21 +132,44 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
     for (const ext of RULE_FILES) if (existsSync(path.join(dir, stem + ext))) await copyFile(path.join(dir, stem + ext), path.join(impDir, stem + ext));
     const imported = path.join(impDir, `${stem}.kicad_pcb`);
     await importSes(env, availability.python, scratch, ses, imported);
-    const importedText = await readFile(imported, 'utf8');
 
     // 3. splice, refill, read back
-    const splice = spliceRoutedCopper(before.text, importedText);
-    const after = await refreshed(scratch, splice.text);
-    const report = await drcOf(scratch, after.text);
-    const reference = after.refreshed && hasPours(importedText) ? (await refreshed(imported, importedText)).report : await runDrc(imported);
-    const worse = reference ? spliceRegressions(report, reference) : [];
-    if (worse.length) {
-      throw new RouteError(`KiCad reads the spliced board differently from the routed copy (${worse.join(', ')}); nothing was written`);
+    const spliceAndCheck = async () => {
+      const importedText = await readFile(imported, 'utf8');
+      const splice = spliceRoutedCopper(before.text, importedText);
+      const after = await refreshed(scratch, splice.text);
+      const report = await drcOf(scratch, after.text);
+      const reference = after.refreshed && hasPours(importedText) ? (await refreshed(imported, importedText)).report : await runDrc(imported);
+      const worse = reference ? spliceRegressions(report, reference) : [];
+      if (worse.length) {
+        throw new RouteError(`KiCad reads the spliced board differently from the routed copy (${worse.join(', ')}); nothing was written`);
+      }
+      // what routing made worse, against the same board before routing (unrouted aside: that is the point)
+      const introduced = spliceRegressions(report, startReport).filter((w) => !w.startsWith('unconnected items'));
+      return { splice, after, report, introduced };
+    };
+    let checked = await spliceAndCheck();
+    // 4. routed copper that connects nothing is dropped, then one more read-back
+    let tidied = 0;
+    if (checked.introduced.some((w) => w.startsWith('track_dangling') || w.startsWith('via_dangling'))) {
+      const pre = path.join(dir, 'before-route.kicad_pcb');
+      await writeFile(pre, before.text, 'utf8');
+      tidied = (await dropDangling(env, availability.python, imported, pre)).removed;
+      if (tidied > 0) checked = await spliceAndCheck();
     }
-
+    // 5. thermal pads the route starved, and pours it left split, get stitching vias, then one more read-back
+    let stitched = 0;
+    const starved = checked.introduced.some((w) => w.startsWith('starved_thermal')) ? starvedPads(checked.report, startReport) : [];
+    const targets = [...starved, ...splitPours(checked.report).map((net) => `zone:${net}`)];
+    if (targets.length) {
+      const stitch = await stitchIslands(env, availability.python, imported, targets);
+      if (stitch.stitched > 0) {
+        stitched = stitch.stitched;
+        checked = await spliceAndCheck();
+      }
+    }
+    const { splice, after, report, introduced } = checked;
     const unroutedAfter = report.unrouted ?? 0;
-    // what routing made worse, against the same board before routing (unrouted aside: that is the point)
-    const introduced = spliceRegressions(report, startReport).filter((w) => !w.startsWith('unconnected items'));
     return {
       text: after.text,
       report,
@@ -131,6 +187,8 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
       },
       fillsRefreshed: before.refreshed && after.refreshed,
       introduced,
+      stitched,
+      tidied,
     };
   });
 }

@@ -33,3 +33,23 @@ export async function exportDsn(env: RouterEnv, python: KicadPython, board: stri
 export async function importSes(env: RouterEnv, python: KicadPython, board: string, ses: string, out: string): Promise<void> {
   await helper(env, python, ['import', board, ses, out], 'the Specctra session import');
 }
+
+/**
+ * Give starved thermal pads (`<ref>:<pad>:<layer>`, from the read-back DRC)
+ * stitching vias to the pour on another layer, in place on `board` (the
+ * imported scratch copy). Returns how many vias were added and how many pads
+ * are still short of spokes.
+ */
+export async function stitchIslands(env: RouterEnv, python: KicadPython, board: string, pads: string[]): Promise<{ stitched: number; unstitched: number }> {
+  const reply = await helper(env, python, ['stitch', board, board, ...pads], 'the thermal stitch');
+  return { stitched: Number(reply.stitched ?? 0), unstitched: Number(reply.unstitched ?? 0) };
+}
+
+/**
+ * Drop the routed tracks and vias that connect nothing from `board` (the
+ * imported scratch copy), in place, leaving every item already in `before`.
+ */
+export async function dropDangling(env: RouterEnv, python: KicadPython, board: string, before: string): Promise<{ removed: number }> {
+  const reply = await helper(env, python, ['tidy', board, before, board], 'the dangling copper tidy');
+  return { removed: Number(reply.removed ?? 0) };
+}

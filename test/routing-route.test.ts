@@ -103,6 +103,21 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
+  it('keeps the router out from under openings drawn in the solder mask (design D2)', async () => {
+    if (!python) return;
+    const keepouts = (dsn: string, layer: string): number => dsn.split(`(keepout "" (polygon ${layer} `).length - 1;
+    const { dir, pcb, cleanup } = await project('masked.kicad_pcb');
+    try {
+      await exportDsn(routerEnv(), python, pcb, path.join(dir, 'out.dsn'));
+      const dsn = await readFile(path.join(dir, 'out.dsn'), 'utf8');
+      // "Bat+" in the bottom mask keeps tracks off B.Cu beneath it, and only there
+      expect(keepouts(dsn, 'B.Cu')).toBe(4 + 1);
+      expect(keepouts(dsn, 'F.Cu')).toBe(4);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
   it('routes a placed board, splices only new copper, and never writes the file (AC-24.1, AC-24.3, AC-24.9)', async () => {
     if (!python) return;
     const { pcb, cleanup } = await project();
@@ -248,6 +263,27 @@ describe.skipIf(!process.env.COPPERHEAD_TEST_ROUTER)('routeBoard with the real r
       // single-threaded runs are reproducible (task 1.3)
       const again = await routeBoard(pcb, undefined, { availability });
       expect(again.identity.sesSha256).toBe(r.identity.sesSha256);
+      expect(again.text).toBe(r.text);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
+  it('keeps copper routed before it, which the router leaves out of its session (AC-24.4)', async () => {
+    const { discoverRouter } = await import('../src/routing-engine/discovery.js');
+    const availability = await discoverRouter({});
+    expect(availability.ok).toBe(true);
+    const { pcb, cleanup } = await project('prerouted.kicad_pcb');
+    try {
+      const before = await readFile(pcb, 'utf8');
+      const r = await routeBoard(pcb, undefined, { availability });
+      expect(r.outcome).toBe('routed');
+      expect(r.introduced).toEqual([]);
+      // the hand-routed SIG_IN segments are still there, byte for byte, with new copper only after them
+      expect(r.text.startsWith(before.slice(0, before.lastIndexOf(')')))).toBe(true);
+      // routing it again finds nothing to add
+      const again = await routeBoard(pcb, r.text, { availability });
+      expect(again.added).toEqual({ segments: 0, arcs: 0, vias: 0 });
       expect(again.text).toBe(r.text);
     } finally {
       await cleanup();
