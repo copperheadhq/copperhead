@@ -81,4 +81,6 @@ export interface Provider {
   readonly name: string;
   chat(messages: Msg[], tools: ToolSchema[], opts?: ChatOpts): Promise<Turn>;
   close?(): Promise<void>;
+  /** Return a fresh instance with clean session/cursor state for a nested skill sub-run. */
+  isolated?(): Provider;
 }

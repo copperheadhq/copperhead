@@ -14,6 +14,11 @@ export interface CatalogTool {
   handler: (ctx: RunContext, args: Record<string, unknown>) => Promise<ToolResult>;
 }
 
+export interface SkillToolCall {
+  name: string;
+  result: ToolResult;
+}
+
 export interface CatalogSkill {
   kind: 'skill';
   name: string;
@@ -26,7 +31,11 @@ export interface CatalogSkill {
   gateProvided: boolean;
   tools: string[];
   prompt: (ctx: RunContext, args: Record<string, unknown>) => string;
-  isComplete: (ctx: RunContext, args: Record<string, unknown>) => Promise<boolean> | boolean;
+  isComplete: (
+    ctx: RunContext,
+    args: Record<string, unknown>,
+    results?: readonly SkillToolCall[],
+  ) => Promise<boolean> | boolean;
   maxTurns?: number;
 }
 
@@ -46,7 +55,11 @@ export interface SkillInit {
   viewHint: ViewHint;
   tools: string[];
   prompt: (ctx: RunContext, args: Record<string, unknown>) => string;
-  isComplete: (ctx: RunContext, args: Record<string, unknown>) => Promise<boolean> | boolean;
+  isComplete: (
+    ctx: RunContext,
+    args: Record<string, unknown>,
+    results?: readonly SkillToolCall[],
+  ) => Promise<boolean> | boolean;
   maxTurns?: number;
   gate?: (ctx: RunContext) => boolean;
 }
