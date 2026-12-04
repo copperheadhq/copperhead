@@ -1,0 +1,136 @@
+/**
+ * routeBoard (add-autoroute-stage, design D2 to D4): route a placed board on
+ * a scratch copy and return its text with only the new copper spliced in.
+ *
+ *   scratch copy beside the project's rule files
+ *   -> refresh pour fills (the router sees planes, not stale fills)
+ *   -> export DSN (existing copper fixed) -> router -> import SES
+ *   -> splice new copper into the original text -> refresh fills again
+ *   -> read the result back through KiCad and compare with the import
+ *
+ * Never writes the design file; callers decide whether to.
+ */
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { runDrc } from '../kicad/cli.js';
+import type { CheckReport } from '../kicad/report.js';
+import { hasPours, inScratchProject, refreshZoneFills, spliceRegressions, ZoneRefillUnavailableError } from '../kicad/zones.js';
+import { adapterFor, discoverRouter } from './discovery.js';
+import { RouteError, RouterUnavailableError } from './errors.js';
+import { routerEnv } from './process.js';
+import { spliceRoutedCopper } from './splice.js';
+import { exportDsn, importSes } from './specctra.js';
+import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterEnv } from './types.js';
+
+const RULE_FILES = ['.kicad_pro', '.kicad_dru'];
+
+/** sha256 of a DSN with its first line (which names the scratch path) normalised. */
+export function dsnHash(dsn: string): string {
+  return createHash('sha256').update(dsn.replace(/^\(pcb\s+"[^"]*"/, '(pcb "board.dsn"')).digest('hex');
+}
+
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+
+/**
+ * Refresh pour fills on `text` beside `scratch`'s rule files. Unavailable
+ * refill (KiCad 8, teardrop zones) keeps stored fills and says so; any other
+ * refill failure fails the route (#523's rule: never fall back on a real error).
+ */
+async function refreshed(scratch: string, text: string): Promise<{ text: string; refreshed: boolean; report: CheckReport | null }> {
+  if (!hasPours(text)) return { text, refreshed: true, report: null };
+  try {
+    const r = await refreshZoneFills(scratch, text);
+    return { text: r.text, refreshed: true, report: r.report };
+  } catch (e) {
+    if (e instanceof ZoneRefillUnavailableError) return { text, refreshed: false, report: null };
+    throw new RouteError(`the pour fills could not be refreshed around the routed copper: ${(e as Error).message}`);
+  }
+}
+
+/** The DRC of a board text beside `scratch`'s rule files, using the scratch path itself. */
+async function drcOf(scratch: string, text: string): Promise<CheckReport> {
+  await writeFile(scratch, text, 'utf8');
+  return runDrc(scratch);
+}
+
+/**
+ * Route the board at `boardPath` (or `text`, its content when the caller holds it).
+ * Throws RouterUnavailableError before anything is exported when no router can
+ * run, and RouteError when routing, the splice or the read-back fails.
+ */
+export async function routeBoard(boardPath: string, text?: string, opts: RouteOptions = {}): Promise<RouteResult> {
+  const config = opts.config ?? {};
+  const env: RouterEnv = routerEnv(config, opts.env);
+  const availability = opts.availability ?? (await discoverRouter(config, opts.env));
+  if (!availability.ok) throw new RouterUnavailableError(availability.missing);
+  const adapter = opts.adapter ?? adapterFor(config);
+  const settings = {
+    threads: config.threads ?? ROUTER_DEFAULTS.threads,
+    maxPasses: config.maxPasses ?? ROUTER_DEFAULTS.maxPasses,
+    timeoutSec: config.timeoutSec ?? ROUTER_DEFAULTS.timeoutSec,
+  };
+  const original = text ?? (await readFile(boardPath, 'utf8'));
+
+  return inScratchProject(boardPath, original, async (scratch) => {
+    const dir = path.dirname(scratch);
+    const stem = path.basename(scratch, '.kicad_pcb');
+
+    // 1. the router sees current fills
+    const before = await refreshed(scratch, original);
+    const startReport = await drcOf(scratch, before.text);
+    const unroutedBefore = startReport.unrouted ?? 0;
+
+    // 2. export, route, import
+    const dsn = path.join(dir, `${stem}.dsn`);
+    const ses = path.join(dir, `${stem}.ses`);
+    await exportDsn(env, availability.python, scratch, dsn);
+    const run = await adapter.route(dsn, ses, { ...settings, cwd: dir }, env);
+    if (run.timedOut) throw new RouteError(`the router did not finish within router.timeoutSec (${settings.timeoutSec} s) and was stopped; nothing was written`);
+    if (run.exitCode !== 0 || !existsSync(ses)) {
+      throw new RouteError(
+        `the router failed (exit ${run.exitCode}${existsSync(ses) ? '' : ', no session written'})${run.outputTail ? `:\n${run.outputTail}` : ''}`,
+      );
+    }
+    // the import is saved beside its own copy of the rule files, under the same stem
+    const impDir = path.join(dir, 'imported');
+    await mkdir(impDir);
+    for (const ext of RULE_FILES) if (existsSync(path.join(dir, stem + ext))) await copyFile(path.join(dir, stem + ext), path.join(impDir, stem + ext));
+    const imported = path.join(impDir, `${stem}.kicad_pcb`);
+    await importSes(env, availability.python, scratch, ses, imported);
+    const importedText = await readFile(imported, 'utf8');
+
+    // 3. splice, refill, read back
+    const splice = spliceRoutedCopper(before.text, importedText);
+    const after = await refreshed(scratch, splice.text);
+    const report = await drcOf(scratch, after.text);
+    const reference = after.refreshed && hasPours(importedText) ? (await refreshed(imported, importedText)).report : await runDrc(imported);
+    const worse = reference ? spliceRegressions(report, reference) : [];
+    if (worse.length) {
+      throw new RouteError(`KiCad reads the spliced board differently from the routed copy (${worse.join(', ')}); nothing was written`);
+    }
+
+    const unroutedAfter = report.unrouted ?? 0;
+    // what routing made worse, against the same board before routing (unrouted aside: that is the point)
+    const introduced = spliceRegressions(report, startReport).filter((w) => !w.startsWith('unconnected items'));
+    return {
+      text: after.text,
+      report,
+      unroutedBefore,
+      unroutedAfter,
+      outcome: unroutedAfter === 0 ? 'routed' : 'partial',
+      added: splice.added,
+      identity: {
+        engine: adapter.name,
+        version: run.version,
+        threads: settings.threads,
+        maxPasses: settings.maxPasses,
+        dsnSha256: dsnHash(await readFile(dsn, 'utf8')),
+        sesSha256: sha256(await readFile(ses, 'utf8')),
+      },
+      fillsRefreshed: before.refreshed && after.refreshed,
+      introduced,
+    };
+  });
+}

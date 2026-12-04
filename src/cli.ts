@@ -181,6 +181,26 @@ program
   .action(checkAction);
 
 program
+  .command('route')
+  .description("route the board's unrouted connections with the configured autorouter; no LLM, no network")
+  .option('--write', 'write the routed board when the route made progress and adds no DRC finding')
+  .action(async (opts: { write?: boolean }) => {
+    const repo = repoOf(program.opts());
+    const json = Boolean(program.opts().json);
+    try {
+      const { runRoute, formatRoute } = await import('./commands/route.js');
+      const res = await runRoute(repo, { write: Boolean(opts.write) });
+      const { routedText: _routed, ...shown } = res;
+      console.log(json ? JSON.stringify(shown, null, 2) : formatRoute(res));
+      // 0: fully routed and clean; 2: no router here; 1: anything else
+      process.exit(res.ok ? 0 : res.outcome === 'unavailable' ? 2 : 1);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+
+program
   .command('explain')
   .description('look up a refdes, net, or pin in the schematic and docs; no LLM, no network')
   .argument('<query>', 'refdes (U1), net (GND), or pin (U1.GPIO14 / R2.1)')

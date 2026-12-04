@@ -1,0 +1,219 @@
+# Design: add-autoroute-stage
+
+## Context
+
+See proposal.md for the problem. These are the facts the design rests on. The first three were checked on this branch's base (`fdc628a`); the rest are external and are confirmed by task 1.
+
+- `kicad-cli pcb export` (KiCad 10.0.8) has no Specctra/DSN target, and `kicad-cli pcb import` does not accept SES. KiCad's own interchange with autorouters goes only through the `pcbnew` Python module.
+- KiCad 10.0.8's **bundled** Python (on macOS, inside the app's `Python.framework`) imports `pcbnew` headless and exposes `ExportSpecctraDSN` and `ImportSpecctraSES`. #252 confirmed the same with the system Python on Ubuntu (`/usr/lib/python3/dist-packages`). No X server or running KiCad is needed.
+- A stock macOS developer machine has no Java runtime (the system `java` is the "Unable to locate a Java Runtime" stub). The no-router path is therefore the common case, not an edge case.
+- **Confirmed by task 1.2 on KiCad 10.0.8 (bundled Python 3.9):**
+  - The signatures are `ExportSpecctraDSN(BOARD, path) -> bool`, `ImportSpecctraSES(BOARD, path) -> bool` and `SaveBoard(path, BOARD, aSkipSettings=False) -> bool`. `LoadBoard(path)` reads the `.kicad_pro` beside the board.
+  - Net classes from `.kicad_pro` (`net_settings.classes` plus `netclass_patterns`) are exported as `(class <name> <nets…> (rule (width <µm>) (clearance <µm>)))`. A 0.5 mm / 0.3 mm `Power` class came out as `(width 500) (clearance 300)`.
+  - The DSN starts `(pcb "<absolute dsn path>" …`, so its hash depends on the scratch path. D9 hashes the DSN with that first line normalised.
+  - `ImportSpecctraSES` returns `False` on a session without a `(library_out …)` section.
+  - `SaveBoard` writes the current format (`version 20260206`, nets by name, `(embedded_fonts no)`) whatever the input format, so the imported copy is only ever read, never kept.
+  - `ImportSpecctraSES` **deletes the board's existing unlocked tracks and vias** and replaces them with the session's wiring. On `test/fixtures/route/prerouted.kicad_pcb`, the board had 2 tracks before importing `routed.ses` and 29 after. D2 therefore locks existing copper on the scratch copy before export, so the router treats it as fixed, and the splice refuses an import that lacks any original copper item.
+  - Every pcbnew call prints a harmless `wxApp` "traits" assert on stderr. The helper's success is judged by its JSON result line and exit code, never by an empty stderr.
+- Freerouting is a GPL-3.0 Java application with a headless CLI that takes a DSN and writes an SES.
+- **Confirmed by tasks 1.1 and 1.3 on Freerouting 2.6.0 (released 2026-11-25):**
+  - The flags are `-de <dsn>`, `-do <ses>`, `-mp <passes>` and `-mt <threads>`, with settings overrides in the form `--section.key=value`. Every run logs `Freerouting v<version>`, which is where the adapter reads the version from.
+  - 2.6.0 is compiled for **Java 25** (class-file version 69); on Java 21 it fails with `UnsupportedClassVersionError`. The adapter therefore asks the jar itself (`-h` probe) rather than assuming a minimum, and reports the Java it needs (class-file version N is Java N − 44).
+  - **Telemetry is on by default** (`profile.allow_telemetry: true`, analytics enabled). Every run passes `--profile.allow_telemetry=false --usage_and_diagnostic_data.disable_analytics=true --logging.file.enabled=false --gui.enabled=false`. With all network denied (`sandbox-exec … (deny network*)`), 2.6.0 routes the fixture to the same session byte for byte.
+  - Freerouting writes its settings file to the user's application-support folder on first run. That is outside the repo and holds no design data.
+  - Single-thread runs on one DSN give byte-identical sessions (three runs compared, and a 4-thread run on this small board matched too). D9's reproducibility claim holds at the default `threads: 1`.
+  - The DSN does **not** carry the board's copper-to-edge clearance. On the fixture, Freerouting ran two GND tracks 0.44 mm from the edge against a 0.5 mm rule; the read-back DRC caught it and the route was refused. The export copy therefore gets keepout strips along every Edge.Cuts edge, as wide as the edge clearance (see D2). They exist only on the export copy.
+  - The DSN also leaves out other geometry that DRC enforces, found by re-routing real EDA Bench boards:
+    - **Copper graphics** (a solder jumper's bridge polygon, board-level copper shapes and text): a route ran 0.1 mm from JP1's bridge.
+    - **Unplated holes' clearance:** a route ran 0.38 mm from a USB-C peg hole with a 0.5 mm clearance.
+
+    The export copy gets keepouts for both, like the board edge.
+  - Freerouting **narrows tracks as they enter fine-pitch pads** (`router.automatic_neckdown`, on by default), down to 0.10 mm under a 0.2 mm board minimum: 36 `track_width` findings on picopd. Every run passes `--router.automatic_neckdown=false`. 2.6.0 also deprecates `-mp`/`-mt` in favour of `--router.autorouter.max_passes` and `--router.max_threads`, which the adapter uses.
+  - KiCad's SES import gives new items random uuids and saves them in an order that follows those uuids, so the same session imports in a different order on each run. The splice inserts new copper in a canonical geometric order, which makes the board text byte-identical across repeated routes.
+- Routing is a search, and Freerouting's optimiser is multi-threaded. With more than one thread, two runs on the same DSN can produce different copper.
+- The pcbnew Python API crashes in `ZONE_FILLER.Fill` when run headless (#494's design). Pours are filled by `kicad-cli`, never by the router helper.
+- The repo's board writers splice spans located by `src/kicad/spans.ts` and never serialize a parse tree (SPEC §1.3). The zone filler (`src/kicad/zones.ts`) already works on a scratch copy beside the project's rule files, splices only what changed, and checks the splice by reading it back through KiCad.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- `create` produces a fully routed, DRC-clean board on a machine with Java and Freerouting installed.
+- Every routed board differs from its placed board only by new copper and refreshed fills.
+- Without a router, the behaviour is today's, and the draft says why it is unrouted.
+- One routing engine, behind one public API, serves the pipeline step, the `auto_route` tool and `doctor`. The autorouter itself sits behind an adapter interface, so it can be replaced (D0).
+
+**Non-Goals:**
+
+- Writing our own router. Copperhead delegates routing (SPEC §1.2).
+- Optimising placement for routability. The agent still places by rule; a placer is #497's territory.
+- Differential-pair length or phase tuning. A routed pair is named in Draft quality as untuned.
+- A TypeScript DSN emitter or a circuit-json path (#231). The adapter boundary allows them later.
+- Making routing completeness a `check` or fab gate (`add-fab-release-gate` task 1.1).
+
+## Decisions
+
+### D0: The routing engine is a folder with one public API, and routers are adapters
+
+The structure mirrors `src/schematic-engine/` (#542). The router has two boundaries.
+
+**Outer boundary: `src/routing-engine/index.ts`.** This is the only file code outside the folder may import:
+
+```ts
+// src/routing-engine/index.ts
+export { routeBoard } from './route.js';                 // D2: scratch copy → route → splice → refill → read-back
+export { discoverRouter } from './discovery.js';         // D5: availability, used by create, auto_route, doctor
+export { RouteError, RouterUnavailableError } from './errors.js';
+export { netClassGaps } from './netclass.js';            // D8: constraints vs .kicad_pro, checked before routing
+export type { RouteResult, RouteOptions, RouterIdentity, RouterAvailability, RouteOutcome } from './types.js';
+```
+
+The callers are `src/commands/create.ts` (the route step), `src/capabilities/handlers.ts` (`auto_route`), `src/commands/doctor.ts`, and `src/agent/runmeta.ts` (types only). `test/routing-engine-boundary.test.ts` fails when a file under `src/` outside the folder imports anything else from it. It uses the #542 boundary test's matcher, widened to catch side-effect imports, per the #542 review. Tests and dev scripts may import internals.
+
+**Inner boundary: the router adapter.** Routing is done through Specctra DSN in, SES out. Everything KiCad-specific (export, import, splice, fills, read-back) sits on the engine's side of that line, and a router only ever sees a DSN file:
+
+```ts
+// src/routing-engine/types.ts
+export interface RouterAdapter {
+  readonly name: string;                                   // 'freerouting'
+  discover(env: RouterEnv): Promise<AdapterAvailability>;  // { ok: true, version } | { ok: false, missing, hints }
+  route(dsnPath: string, sesPath: string, opts: AdapterRunOptions): Promise<AdapterRun>;
+  // AdapterRunOptions: threads, maxPasses, timeoutSec, signal; AdapterRun: { version, stdoutTail, exitCode }
+}
+```
+
+`adapters/freerouting.ts` is the only adapter in this change. A second router (a different jar, a native binary, or a future in-process TypeScript router reading the same DSN) is a new file in `adapters/` plus a `router.engine` config value. It needs no change in `create`, the tool or `doctor`. If a TypeScript DSN emitter later replaces the `pcbnew` export, it replaces `specctra.ts` behind the same `routeBoard` contract.
+
+Folder layout:
+
+```text
+src/routing-engine/
+  index.ts              public API (the only import target outside the folder)
+  types.ts, errors.ts   RouteResult, RouterIdentity, RouterAdapter, RouteError, RouterUnavailableError
+  route.ts              routeBoard: D2 orchestration, D3 read-back, D4 fill ordering
+  discovery.ts          D1 interpreter search + adapter.discover, cached per process
+  specctra.ts           DSN export / SES import through the helper
+  specctra-helper.py    argument-only pcbnew script, run with KiCad's Python -I
+  splice.ts             new segment/arc/via spans into the original text, net-form mapping
+  netclass.ts           D8 constraint vs net-class check
+  adapters/freerouting.ts
+```
+
+**Dependencies run one way.** The engine imports from `src/kicad/` (cli, spans, zones, report), `src/memory/constraints.ts` (types) and `src/util/`. Nothing in `src/kicad/` imports the engine. The engine never imports `src/agent/`, `src/capabilities/` or any provider. It is LLM-free and network-free, and its files are added to the LLM-free guard list in `test/draft-tools.test.ts` (or a sibling guard), as #542 did for the schematic engine.
+
+**Shared utility.** The splice needs deterministic uuids, as the schematic emitter and board populate do. `uuidv5` moves to `src/util/uuid.ts` and all three import it from there, so neither engine depends on the other's API.
+
+Alternatives: keeping the router in `src/kicad/route.ts`. That repeats the problem #542 fixed: callers would import whichever internal they needed, and the adapter seam would exist only by convention.
+
+### D1: The interchange runs in KiCad's own Python, as a short-lived helper
+
+`src/routing-engine/specctra-helper.py` takes only arguments (`export <board> <dsn>` or `import <board> <ses> <out>`). It imports `pcbnew`, loads the scratch board, and calls `ExportSpecctraDSN` or `ImportSpecctraSES` followed by `SaveBoard`, always on the scratch copy. It is run with `-I` (isolated mode), so neither the user's site-packages nor the working directory can shadow modules.
+
+The interpreter is found in this order:
+1. `COPPERHEAD_KICAD_PYTHON`.
+2. The Python bundled with the KiCad install that the resolved `kicad-cli` belongs to: macOS `KiCad.app/Contents/Frameworks/Python.framework/Versions/*/bin/python3`, Windows `bin/python.exe`.
+3. `python3` with the distro's `pcbnew` on its path (Linux).
+
+A candidate counts only if it imports `pcbnew` and both Specctra functions exist, and its `pcbnew.Version()` matches the version `kicad-cli` reports.
+
+Alternatives:
+- **A TypeScript DSN emitter.** It avoids Python, but it reimplements KiCad's padstack and keepout export, and SES import would still need KiCad. #252 suggests keeping SWIG as the oracle, so SWIG goes first and an emitter can replace the export half later behind the same interface.
+- **Driving pcbnew's GUI.** That isn't headless.
+
+### D2: Route a scratch copy, splice only the new copper back
+
+`routeBoard(boardPath, text?, opts)` does the following:
+1. Writes the board text to a fresh temp directory under its own name, beside copies of `<stem>.kicad_pro` and `<stem>.kicad_dru`, as the zone filler does.
+2. Locks every existing track, arc and via on the scratch copy (the helper's `export` does this before `ExportSpecctraDSN`, so KiCad writes them as protected wiring). On that export copy only, it also adds what DRC enforces and the DSN omits:
+   - keepout strips along each Edge.Cuts edge, as wide as the copper-to-edge clearance;
+   - keepouts over every copper graphic (footprint or board shapes, copper text), grown by the default clearance;
+   - keepout discs around unplated holes, of drill radius plus their hole clearance;
+   - net-class track widths raised to the board's minimum. Then it exports the DSN, runs the router, and imports the SES into a second scratch file. `SaveBoard` reformats that file in KiCad 10's style; that is fine because it is only read.
+3. Collects the top-level `segment`, `arc` and `via` items of the imported copy, keyed by their content less the uuid, that are not in the original.
+4. Inserts each one, with a deterministic uuid derived from its content, before the original board's closing parenthesis. Footprints, pads, nets, the net table and existing copper are never touched.
+5. Refreshes the pour fills on the spliced text through `refreshZoneFills` (D4).
+6. Reads the result back through KiCad and checks it (D3).
+
+It returns `{ text, report, unroutedBefore, unroutedAfter, identity, introduced }`, or raises. `introduced` lists the DRC finding types the route added, compared with the same board just before routing. `auto_route` decides on it rather than on a fully clean DRC, so a board's pre-existing findings don't block a route that adds none (real boards usually have some). The pipeline still requires a clean DRC, because its placed board passed one before routing. It `RouterUnavailableError` / `RouteError`. It never writes `boardPath`.
+
+Net references in the imported items are rewritten to the original board's own form: a net code on KiCad 8/9 boards, a name on KiCad 10 boards. This uses the original net table, so the format version never changes. A net in the import that the original does not have fails the route. So does an original copper item with no geometric match in the import, which would mean the router moved copper it was told was fixed. Items are matched on type, layer, coordinates rounded to 1 nm, width or size and drill, and net name, never on text, because the imported copy is in KiCad 10 syntax and the original may not be.
+
+Alternatives:
+- **Copying the imported board over the original.** That reformats and upgrades the whole file (the PR #478 problem).
+- **Re-serializing a parse tree.** That breaks the no-round-trip invariant.
+
+### D3: The splice is checked by reading it back through KiCad
+
+The spliced text is run through DRC beside the rule files. Its unrouted count and findings, by type, must equal those of the imported copy. If they differ, the splice is wrong (a missed item, or a net mapped wrongly) and the route fails, naming the difference (AC-24.5). The router's own claims are not trusted; DRC on the spliced text is the only measure.
+
+### D4: Pours are refilled after routing, and the router sees no stale fill
+
+Freerouting treats pours in the DSN as planes, so the router has to see each pour's outline, not stale fill polygons. The export runs on a scratch copy whose pours have been refreshed by `refreshZoneFills` first. After the splice, fills are refreshed again, because new tracks cut into the pours, and the final DRC and unrouted count read those fills.
+
+Without refill support (KiCad 8, or teardrops stored as zones, per #494 D10), routing still runs. The final DRC then reads stored fills, and the result says the fills were not refreshed. #523's rule applies: a refill failure other than "unavailable" fails the route instead of falling back.
+
+### D5: Unavailability is a typed result, decided before any export
+
+`RouterUnavailableError extends RouteError` carries `missing: ('pcbnew' | 'java' | 'freerouting')[]` and one install hint for each. Discovery is cached per process. The checks are:
+- **pcbnew:** D1's interpreter search.
+- **Java:** run `java -version` (JAVA_HOME's `java` first, else PATH). The macOS stub's "Unable to locate a Java Runtime" counts as missing. When Java and the jar are both present, a `-h` probe of the jar reports its version, or the Java it needs when this one is too old.
+- **Freerouting:** `router.freeroutingJar` in config, then `COPPERHEAD_FREEROUTING_JAR`. Copperhead never downloads it: the jar is GPL-3.0 and the user installs it. The hint names the release page and both settings.
+
+`doctor` calls the same discovery (AC-24.26). The pipeline and `auto_route` treat `RouterUnavailableError` differently from `RouteError` (D6, D7).
+
+### D6: Pipeline step, run after the agent's placement passes
+
+The layout-draft attempt runs as today until the agent's `finish` passes its gates. In `create.ts`, after a successful attempt and before `isComplete`, the pipeline then:
+- **Router unavailable:** records the reason in the run metadata and passes it to the completion check, which requires Draft quality to name it (AC-24.15/16). The board stays as placed.
+- **Net-class rules unmet** (D8): routing does not run. The attempt is treated as failed, with a gap naming the constraint, and the next attempt's prompt gets it.
+- **Otherwise:** calls `routeBoard`. On full success it writes the board, runs DRC, and commits it as the attempt's verified board. On partial success, failure or a DRC regression it writes nothing, so the board is still the placed board the attempt committed. It then sends the router's report (the nets still unrouted, and why) into the next attempt as the failure cause. Stage recovery's existing attempt budget and escalation apply unchanged.
+
+Routing happens outside the agent run, but it writes the board only after `finish` gated the placement, and its own DRC is gated the same way. It never writes through `edit_file`. The stage is the change the pipeline already authorised (the populate step writes the board under the same authority).
+
+Why the pipeline step and the tool both exist: the step makes routing happen whether or not the model remembers to ask for it. The tool lets the agent re-route after it moves parts in a repair cycle, so a partial route does not cost a whole attempt.
+
+### D7: `auto_route` is an ordinary board edit
+
+It is spec-gated, like `fill_zones` (AC-22.13). It is defined in `define.ts`, so it is absent from the tool list until edits unlock, and it is not a capability of any read-only skill. On success it writes the board through the same path as `move_footprint`: the board is snapshotted for rollback, marked touched, and the last DRC result is invalidated. On `RouteError` or `RouterUnavailableError` it writes nothing and returns the reason. Its description tells the agent the router honours net classes and that it should place first and route last.
+
+### D8: Width and clearance budgets become net-class rules the router reads
+
+`record_constraint` gains optional `kind` (`track-width` | `clearance`) and `nets` (validated against the netlist, AC-24.19/20). Before routing, a deterministic check reads the scratch project's `.kicad_pro` (`net_settings.classes` and `netclass_patterns`, plus netclass assignments) and, for each constraint with `kind` and `nets`, resolves every named net's class and compares that class's `track_width` or `clearance` with `min`.
+
+The agent sets the classes by editing the `.kicad_pro` JSON with `edit_file`. That file is already in its sandbox, and the edit is spec-gated like any other. A dedicated `set_net_class` tool is left for later if the model proves unreliable at this.
+
+`ExportSpecctraDSN` writes net classes into the DSN as `(class …)` rules with width and clearance, so the router honours them. AC-24.18 checks this end to end on the copper.
+
+Alternatives: parsing widths out of free-text constraint values. That is ambiguous and can't be validated, which is why #328's B-21 was invisible.
+
+### D9: Deterministic settings, recorded
+
+The defaults are `router.threads: 1`, `router.maxPasses: 20` and `router.timeoutSec: 600`, all configurable. A single thread makes repeated runs on one DSN comparable. If task 1.3 shows that Freerouting at one thread is still not byte-stable, the design records that and keeps the hashes as the explanation rather than claiming reproducibility.
+
+The run metadata records the router version (from the jar's manifest or its `--version`), threads, passes, the DSN and SES sha256, the unrouted counts before and after, and the outcome. On timeout the process tree is killed (execa's `forceKillAfterDelay` with `cleanup`), and the route fails with the limit named. This is the same mechanism #524 proposes for kicad-cli.
+
+### D10: Prompt and Draft quality
+
+The stage-5 prompt drops "route power and short critical nets". It tells the agent that:
+- routing runs after its placement;
+- its levers are placement, the outline, and net classes;
+- it may call `auto_route` after moving parts to re-route.
+
+The Draft quality requirement adds:
+- **When routed:** the router and its version, and that differential pairs are untuned.
+- **When unavailable:** the reason, the install hint, and the unrouted count.
+
+The completion check verifies that the unavailable label is present; it does not check prose quality.
+
+## Risks / Trade-offs
+
+- **Python inside a TypeScript CLI.** The helper is about 40 lines and runs only in KiCad's own interpreter, but interpreter discovery differs on each OS. Mitigations: the `COPPERHEAD_KICAD_PYTHON` override, the version-match check, and a `doctor` report. Linux distros that ship `kicad-cli` without `python3-pcbnew` will show "router unavailable".
+- **Java as a dependency.** Most developer machines lack it, so most first runs degrade. The label and the `doctor` hint keep that honest. Bundling a JRE is rejected because of size and licensing.
+- **The router can fail where a human would not.** Dense boards, poor placement, and fine-pitch BGAs fan out badly. A partial route goes back to the agent with the nets named; repeated failure exhausts the stage's attempts as today and stops for a human. That is correct, but it can make `create` stop later than it does now (today it "completes" with ratsnest).
+- **DSN export quirks.** Custom pad shapes, keepouts inside footprints (antenna areas), and board-edge clearance are exported by KiCad's own code, so they are as good as KiCad's, not ours. The live test covers the ESP32 keepout fixture.
+- **Run time.** Freerouting on a large board can take minutes. The run is bounded by `timeoutSec`, and that cost is paid only when a router is installed.
+- **Licensing.** Freerouting is GPL-3.0. It is run as a separate, user-installed process and never linked, vendored or downloaded by copperhead, so the Apache-2.0 package is unaffected. The README states this.
+
+## Migration Plan
+
+There is no data migration. Boards and projects without a router behave as today, apart from the required Draft quality label. A resume on a board the previous version left unrouted, on a machine with a router, re-enters layout-draft: completion now requires zero unrouted connections, so the stage is no longer complete. The routing step then runs on the committed placement.

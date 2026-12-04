@@ -33,6 +33,8 @@ import type { Provider } from '../agent/types.js';
 import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
 import { copper, dim, ok, stageLine, warn } from '../agent/theme.js';
+import { describeMissing, discoverRouter } from '../routing-engine/index.js';
+import { labelsRouterUnavailable, routeAfterPlacement, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
 import { openspecInit } from '../openspec/cli.js';
 import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
 import { bomSymbolDossier } from '../kicad/dossier.js';
@@ -337,7 +339,7 @@ export const STAGES: Stage[] = [
         ? '(at the repository root)'
         : '(that exact repo-relative path; a LAYOUT.md anywhere else, including the repository root, is not read)';
       return (
-        `Stage 5: first-draft layout. Every schematic part is already on the board with its exact library footprint, pad nets assigned, packed on a grid inside the outline (the populate step did this from the schematic before your first turn; a board it has just written passed DRC and starts fully unrouted, and when the stage resumes on a board populated earlier, run run_drc first to see where it stands). Your job is placement and routing, not geometry: move and rotate each part with move_footprint (never hand-edit a footprint's (at …): KiCad stores pad angles as absolute, so a hand rotation leaves the pads facing the old way and shorts them), and resize the Edge.Cuts outline to the brief's envelope. Everything else on the board is an anchored edit_file on the .kicad_pcb, and that is expected, not a workaround: tracks, vias, zones, the outline, and the (at …) inside a part's Reference or Value property (the label's own position, not the footprint's), which is how a silkscreen overlap is fixed. A zone you add is its outline only: run_drc fills every copper pour with KiCad's own filler on a board this run changed, so never write filled_polygon data yourself. Rules: connectors on edges, decoupling at IC pins, ESD at connectors, keepouts honored. Never add, delete, or rewrite a footprint, pad, or net — the stage gate compares every footprint and pad net against the schematic and fails on any difference. Route power and short critical nets; leave the rest as ratsnest. Run run_drc after each batch of moves: it must be clean, and it reports unrouted connections as a count, not a failure — leaving nets as ratsnest is allowed, but a run that ends with more unrouted connections than the board started with fails, since that means a connection was broken — and findings inside a single library footprint (its own pads and holes) as a separate list you cannot fix and must not try to: name them in Draft quality. The populated board counts as this stage's edit, so finishing needs a clean run_drc, run_erc, and check_drift even if you move nothing. Then write the "## Draft quality" section in ${layoutDoc} ${where}: exactly what is fine, how many connections are still unrouted, and what a human or specialist tool should redo. Non-optimal is acceptable; unlabeled non-optimal is not.`
+        `Stage 5: first-draft layout. Every schematic part is already on the board with its exact library footprint, pad nets assigned, packed on a grid inside the outline (the populate step did this from the schematic before your first turn; a board it has just written passed DRC and starts fully unrouted, and when the stage resumes on a board populated earlier, run run_drc first to see where it stands). Your job is placement and routing intent, not geometry and not hand-routing: the pipeline routes the board with an autorouter after your placement passes (see "Routing on this machine" below). Move and rotate each part with move_footprint (never hand-edit a footprint's (at …): KiCad stores pad angles as absolute, so a hand rotation leaves the pads facing the old way and shorts them), and resize the Edge.Cuts outline to the brief's envelope. Everything else on the board is an anchored edit_file on the .kicad_pcb, and that is expected, not a workaround: zones, the outline, and the (at …) inside a part's Reference or Value property (the label's own position, not the footprint's), which is how a silkscreen overlap is fixed. Do not write tracks or vias by hand: the router writes the copper. Track widths and clearances come from net classes: put every width or clearance budget the constraint registry records with nets into the project .kicad_pro (net_settings classes and netclass_patterns), since the router honours net classes and does not run while one is unmet. A zone you add is its outline only: run_drc fills every copper pour with KiCad's own filler on a board this run changed, so never write filled_polygon data yourself. Rules: connectors on edges, decoupling at IC pins, ESD at connectors, keepouts honored. Never add, delete, or rewrite a footprint, pad, or net — the stage gate compares every footprint and pad net against the schematic and fails on any difference. Place for routability: short, uncrossed connections and room around dense parts. Run run_drc after each batch of moves: it must be clean, and it reports unrouted connections as a count, not a failure (your placement is routed after you finish; a run that ends with more unrouted connections than the board started with fails, since that means a connection was broken; after moving parts on a routed board, call auto_route to re-route) — and findings inside a single library footprint (its own pads and holes) as a separate list you cannot fix and must not try to: name them in Draft quality. The populated board counts as this stage's edit, so finishing needs a clean run_drc, run_erc, and check_drift even if you move nothing. Then write the "## Draft quality" section in ${layoutDoc} ${where}: exactly what is fine, what a human should review or redo, and, when no router can run on this machine, that the router is unavailable, why, and how many connections are still unrouted (the pipeline adds the autorouting line itself when it routes). Non-optimal is acceptable; unlabeled non-optimal is not.`
       );
     },
   },
@@ -444,15 +446,6 @@ async function boardMatchesSchematic(
     return { ok: false, detail: `the board does not match the schematic: ${parts.join('; ')}` };
   } catch (e) {
     return { ok: false, detail: (e as Error).message };
-  }
-}
-
-/** The board passes DRC (a board KiCad cannot load does not). */
-async function boardDrcOk(root: string, board: string): Promise<boolean> {
-  try {
-    return (await runDrc(path.join(root, board))).ok;
-  } catch {
-    return false;
   }
 }
 
@@ -570,18 +563,36 @@ export async function layoutDocGap(root: string, docs: string): Promise<string |
  * schematic stage: a run killed after Draft quality was written but before a
  * clean run_drc must not resume as complete and get its board committed
  * unverified. Cheapest first, since finish asks on every attempt: a file
- * read, then a netlist export, then a full DRC. `drcFailed` is for a caller
- * that already knows the stage is incomplete: when the rest holds, DRC is
- * what failed, and running it again would only cost time.
+ * read, then a netlist export, then a full DRC.
+ *
+ * Routing (add-autoroute-stage): with a router available, the stage completes
+ * only on a fully routed board (AC-24.12). `routing: 'pending'` is the in-run
+ * finish gate, which runs before the pipeline's route step and so does not
+ * ask for it. Without a router, Draft quality must say so (AC-24.15/16).
  */
-async function layoutDraftGap(root: string, docs: string, opts: { drcFailed?: boolean } = {}): Promise<string | null> {
+async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pending' } = {}): Promise<string | null> {
   const docGap = await layoutDocGap(root, docs);
   if (docGap) return docGap;
   const config = await loadConfig(root);
   const m = await boardMatchesSchematic(root, config);
   if (!m.ok) return `${m.detail}; restore the populated footprints (never add or rewrite them) and move them instead`;
-  if (opts.drcFailed || !(await boardDrcOk(root, config.board!))) {
+  const report = await runDrc(path.join(root, config.board!)).catch(() => null);
+  if (!report?.ok) {
     return 'the board does not pass DRC; run run_drc and fix what it reports before finishing';
+  }
+  const router = await discoverRouter(config.router ?? {});
+  if (!router.ok) {
+    const layoutDoc = path.posix.join(docs, 'LAYOUT.md');
+    if (!labelsRouterUnavailable(await readFile(path.join(root, layoutDoc), 'utf8'))) {
+      return (
+        `no router can run on this machine, and the "## Draft quality" section in ${layoutDoc} does not say so: write ` +
+        `"${UNAVAILABLE_LABEL}", the reason and how to install it (${describeMissing(router.missing)}), and the unrouted count (${report.unrouted ?? 0})`
+      );
+    }
+    return null;
+  }
+  if (opts.routing !== 'pending' && (report.unrouted ?? 0) > 0) {
+    return `a router is available and the board still has ${report.unrouted} unrouted connection(s): the stage completes only on a fully routed board`;
   }
   return null;
 }
@@ -620,9 +631,10 @@ export async function contractGapDetail(stageName: string, root: string, config:
     }
   }
   if (stageName === 'layout-draft') {
-    // the same gap, in the same order, that finish was told; isComplete just ran
-    // the DRC, so it is not run again
-    const gap = await layoutDraftGap(root, (await loadConfig(root)).docs, { drcFailed: true });
+    // the same gap, in the same order, that finish was told. DRC runs again: since
+    // routing (add-autoroute-stage), a passing DRC can still leave the stage open
+    // (unrouted with a router available, or an unlabelled unavailable router).
+    const gap = await layoutDraftGap(root, (await loadConfig(root)).docs);
     return gap ? `the layout-draft contract is not met: ${gap}` : generic;
   }
   if (stageName !== 'schematic' || !config.schematic) return generic;
@@ -1268,13 +1280,15 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             // the dossier is context, never a gate — the stage runs without it
           }
         }
+        // layout-draft: what routing will do on this machine (add-autoroute-stage D10)
+        const routerBlock = stage.name === 'layout-draft' ? `\n\n${routerPromptNote(await discoverRouter(config.router ?? {}))}` : '';
         const res = await runAgentLoop({
           repoRoot: opts.repoRoot,
           model: opts.model,
           request: `create pipeline stage: ${stage.name}`,
           stagePrompt: guidance
-            ? `${basePrompt}${dossierBlock}\n\n## Recovery guidance (a previous attempt did not complete this stage — do this differently)\n${guidance}`
-            : `${basePrompt}${dossierBlock}`,
+            ? `${basePrompt}${dossierBlock}${routerBlock}\n\n## Recovery guidance (a previous attempt did not complete this stage — do this differently)\n${guidance}`
+            : `${basePrompt}${dossierBlock}${routerBlock}`,
           interactive: opts.interactive ?? false,
           allowDirty: true, // stages build on each other's uncommitted state within the pipeline
           // the populated board is this stage's mutation too: finish needs a
@@ -1289,7 +1303,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           ...(stage.name === 'layout-draft'
             ? {
                 stageGate: async () => {
-                  const gap = await layoutDraftGap(opts.repoRoot, config.docs);
+                  const gap = await layoutDraftGap(opts.repoRoot, config.docs, { routing: 'pending' });
                   return gap && `the layout-draft contract is not met: ${gap}`;
                 },
               }
@@ -1337,12 +1351,27 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         // The run's own reason rides along: the diagnosis transcript excerpt holds
         // only assistant text and tool results, so without it a hung call or a turn
         // stopped at the hard cap reaches the diagnosis as a bare "provider-error".
+        // layout-draft: once placement has passed its gates, the pipeline routes
+        // the board (add-autoroute-stage D6). A route that is not complete and
+        // clean writes nothing, and its report becomes this attempt's failure.
+        let routeFailure: string | null = null;
+        if (stage.name === 'layout-draft' && res.outcome === 'success') {
+          const step = await routeAfterPlacement({
+            repoRoot: opts.repoRoot,
+            config: await loadConfig(opts.repoRoot),
+            runDir: res.transcriptDir,
+            log: (line) => opts.log(stageLine(stage.name, line, 'ok')),
+          });
+          if (step.status === 'unavailable') opts.log(stageLine(stage.name, 'no router available here; the draft stays unrouted and Draft quality must say so', 'warn'));
+          routeFailure = step.failure ?? null;
+        }
         const failure =
           res.outcome !== 'success'
             ? `the run ended as "${res.outcome}" (${res.exitPath})${res.summary ? `: ${res.summary}` : ''}`
-            : !(await stage.isComplete(opts.repoRoot, config.docs))
-              ? await contractGapDetail(stage.name, opts.repoRoot, config)
-              : null;
+            : routeFailure ??
+              (!(await stage.isComplete(opts.repoRoot, config.docs))
+                ? await contractGapDetail(stage.name, opts.repoRoot, config)
+                : null);
         if (!failure) {
           stageDone = true;
           break;
@@ -1423,6 +1452,8 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         opts.log(stageLine(stage.name, action, 'warn'));
         await appendSummaryNote(res.transcriptDir, [`cause: ${causeText}`, `action: ${action}`]);
         guidance = diagnosis.guidance ?? `The previous attempt failed: ${failure}. ${diagnosis.reason}`;
+        // the router's own report goes to the next attempt verbatim: it names the nets to open a path for (AC-24.13)
+        if (routeFailure && !guidance.includes(routeFailure)) guidance += `\n\nFrom the route step: ${routeFailure}`;
       }
     } finally {
       if (!stageDone) await restoreVerifiedBoard();

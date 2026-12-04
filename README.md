@@ -58,6 +58,23 @@ The script is conservative by design: it never runs `sudo` and never edits shell
 - Node.js ≥ 20
 - [KiCad](https://www.kicad.org/) ≥ 8 with `kicad-cli` on PATH (on Windows and macOS, copperhead also searches standard installation directories automatically; override with `COPPERHEAD_KICAD_CLI`)
 - One model backend: a locally installed, ChatGPT-authenticated [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), a logged-in [Cursor Agent CLI](#saved-login-cursor-agent) (`agent login`), logged-in Claude Code (see [Saved login](#saved-login-claude-code)), or `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` in the environment. `check` never calls an LLM.
+- Optional, for routing the boards `create` drafts: a Java runtime (25 or later for Freerouting 2.6) and the [Freerouting](https://github.com/freerouting/freerouting/releases) jar. See [Board routing](#board-routing-optional).
+
+### Board routing (optional)
+
+`create` places the parts, then hands routing to an external autorouter: copperhead never routes by itself and never has the model hand-write tracks. It exports the placed board through KiCad's own `pcbnew` (the Python that ships with KiCad), runs Freerouting headless on a scratch copy, and splices only the new tracks and vias into your board, after DRC passes. In a `do` run, the agent can call `auto_route` after moving parts.
+
+1. Install the Java runtime your Freerouting release needs: Java 25 or later for Freerouting 2.6 (for example [Eclipse Temurin](https://adoptium.net/)). Put it on PATH or set `JAVA_HOME`; `copperhead doctor` says if the Java it finds is too old for your jar.
+2. Download a Freerouting release jar and point copperhead at it, in `.copperhead/config.json`:
+
+   ```json
+   { "router": { "freeroutingJar": "/path/to/freerouting-2.6.0.jar" } }
+   ```
+
+   or with `COPPERHEAD_FREEROUTING_JAR`. Optional keys: `threads` (default 1), `maxPasses` (20), `timeoutSec` (600).
+3. Run `copperhead doctor`: the `router` line says whether KiCad's pcbnew, Java and the jar were found.
+
+Routing is optional. Without a router, `create` still finishes the layout draft, leaves the connections as ratsnest, and says so in `docs/LAYOUT.md` under Draft quality. Freerouting is GPL-3.0: copperhead runs it as a separate program you install and never downloads, bundles or links it. Freerouting sends usage analytics by default; copperhead turns its telemetry and analytics off on every run, and routing works with no network. Track widths and clearances come from your project's net classes, and a width budget recorded for named nets must be met by their net class before the router runs. Differential pairs are routed but not length-tuned.
 
 ## Quick start
 
@@ -119,7 +136,7 @@ copperhead skill list                # registered skills (no LLM)
 copperhead skill run generate-report # read-only design report (needs a model)
 copperhead check                     # ERC + DRC + doc-drift + spec validation; no LLM calls (alias: verify)
 copperhead explain U1                # look up a refdes, net, or pin from the schematic and docs; no LLM
-copperhead doctor                    # env preflight: node, kicad-cli, git, openspec, provider credential; no LLM/network
+copperhead doctor                    # env preflight: node, kicad-cli, git, openspec, provider credential, router (optional); no LLM/network
 copperhead sync [--dry-run]          # verify the whole design state, resolve drift
 copperhead create --brief brief.md   # brief → full output package
 copperhead export bom --supplier jlcpcb   # supplier-ready ordering file from docs/BOM.md
@@ -210,7 +227,7 @@ and LLM calls happen exactly where the CLI already makes them.
 
 ## What it is not
 
-- **Not an autorouter.** Routing stays human or delegated; copperhead produces the DRC-clean draft that layout tools optimize from.
+- **Not an autorouter.** Routing stays human or delegated: `create` delegates it to an external router you install (see [Board routing](#board-routing-optional)), and copperhead produces the DRC-clean draft that layout tools optimize from.
 - **Not a new editor.** No walled garden; your KiCad install remains the editor.
 - **Not the engineer of record.** A human signs off; the agent never claims a design is fab-ready beyond "ERC/DRC clean".
 
@@ -252,7 +269,7 @@ Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and 
 ## Project layout
 
 - [`AGENTS.md`](AGENTS.md): repository instructions loaded automatically by Codex and compatible coding agents; [`CLAUDE.md`](CLAUDE.md) provides the corresponding Claude Code guidance
-- [`src/`](src/): CLI ([`cli.ts`](src/cli.ts), [`commands/`](src/commands/)), the provider-agnostic agent loop ([`agent/`](src/agent/)), the `kicad-cli` wrapper and s-expression reader ([`kicad/`](src/kicad/)), and doc/constraint memory ([`memory/`](src/memory/))
+- [`src/`](src/): CLI ([`cli.ts`](src/cli.ts), [`commands/`](src/commands/)), the provider-agnostic agent loop ([`agent/`](src/agent/)), the `kicad-cli` wrapper and s-expression reader ([`kicad/`](src/kicad/)), the board routing engine behind one public API ([`routing-engine/`](src/routing-engine/)), and doc/constraint memory ([`memory/`](src/memory/))
 - [`integrations/`](integrations/README.md): MCP host configuration and the companion Claude Code skill
 - [`test/`](test/): offline suite plus [`fixtures/`](test/fixtures/), a tiny known-good KiCad project
 - [`openspec/specs/SPEC.md`](openspec/specs/SPEC.md): the full technical specification, including binary acceptance criteria

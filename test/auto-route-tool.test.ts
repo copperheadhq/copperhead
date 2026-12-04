@@ -1,0 +1,246 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execa } from 'execa';
+import type { KicadPython, RouterAdapter, RouterAvailability } from '../src/routing-engine/types.js';
+import { footprintSearchDirs } from '../src/kicad/footprints.js';
+import { seededKicadConfig } from './helpers.js';
+
+/**
+ * add-autoroute-stage design D7, AC-24.21 to AC-24.25: `auto_route` is a
+ * spec-gated board edit. The routing engine is real (KiCad's pcbnew and
+ * kicad-cli); the router is a fake that hands back a recorded session.
+ */
+const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
+const BOARD = 'demo-board.kicad_pcb';
+
+const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null }));
+vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
+  const fake: RouterAdapter = {
+    name: 'fake',
+    discover: async () => ({ ok: true, version: 'fake-1' }),
+    route: async (_dsn, ses) => {
+      await copyFile(path.join(FIX, routing.session), ses);
+      return { version: 'fake-1', exitCode: 0, outputTail: '' };
+    },
+  };
+  const available = (): RouterAvailability =>
+    routing.available
+      ? { ok: true, engine: 'fake', version: 'fake-1', python: routing.python! }
+      : { ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install a Java runtime, version 21 or later' }] };
+  return {
+    ...real,
+    discoverRouter: async () => available(),
+    routeBoard: (...a: Parameters<typeof real.routeBoard>) => real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() }),
+  };
+});
+
+const { availableTools, dispatchTool } = await import('../src/agent/tools.js');
+const { runAgentLoop } = await import('../src/agent/loop.js');
+const { ObligationsLedger } = await import('../src/agent/ledger.js');
+const { Transcript } = await import('../src/agent/transcript.js');
+const { loadConfig } = await import('../src/config.js');
+const { spliceRoutedCopper } = await import('../src/routing-engine/splice.js');
+const { findKicadPython } = await import('../src/routing-engine/discovery.js');
+const { routerEnv } = await import('../src/routing-engine/process.js');
+const { recordRouterRun } = await import('../src/agent/runmeta.js');
+type RunContext = import('../src/agent/tools.js').RunContext;
+type Msg = import('../src/agent/types.js').Msg;
+type Provider = import('../src/agent/types.js').Provider;
+type Turn = import('../src/agent/types.js').Turn;
+
+const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
+const fixture = (f: string): string => readFileSync(path.join(FIX, f), 'utf8');
+/** The placed board with the partial session's copper: two connections left (SIG_IN and the U1 leg of /DIV). */
+const partlyRouted = (): string => spliceRoutedCopper(fixture('placed.kicad_pcb'), fixture('imported-partial.kicad_pcb')).text;
+
+let seeded: { dir: string; cleanup: () => Promise<void> } | null = null;
+const savedConfigHome = process.env.KICAD_CONFIG_HOME;
+const dirs: string[] = [];
+beforeAll(async () => {
+  const found = await findKicadPython(routerEnv());
+  routing.python = found.ok ? found.python : null;
+  seeded = await seededKicadConfig((await footprintSearchDirs())[0]!);
+  process.env.KICAD_CONFIG_HOME = seeded.dir;
+}, 120_000);
+afterAll(async () => {
+  if (savedConfigHome === undefined) delete process.env.KICAD_CONFIG_HOME;
+  else process.env.KICAD_CONFIG_HOME = savedConfigHome;
+  await seeded?.cleanup();
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
+});
+beforeEach(() => {
+  routing.available = true;
+  routing.session = 'routed.ses';
+});
+
+async function repoWith(board: string, git = false): Promise<string> {
+  const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-autoroute-tool-'));
+  dirs.push(repo);
+  await writeFile(path.join(repo, BOARD), board, 'utf8');
+  await copyFile(path.join(FIX, 'placed.kicad_pro'), path.join(repo, 'demo-board.kicad_pro'));
+  await copyFile(path.join(FIX, 'placed.kicad_dru'), path.join(repo, 'demo-board.kicad_dru'));
+  await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+  await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ board: BOARD }), 'utf8');
+  if (git) {
+    await writeFile(path.join(repo, '.gitignore'), '.env\n.copperhead/runs/\n', 'utf8');
+    await execa('git', ['init', '-q'], { cwd: repo });
+    await execa('git', ['config', 'user.email', 'test@copperhead.local'], { cwd: repo });
+    await execa('git', ['config', 'user.name', 'copperhead-test'], { cwd: repo });
+    await execa('git', ['add', '-A'], { cwd: repo });
+    await execa('git', ['commit', '-q', '-m', 'fixture'], { cwd: repo });
+  }
+  return repo;
+}
+
+async function makeCtx(repo: string, unlocked: boolean): Promise<RunContext> {
+  const transcript = new Transcript(repo);
+  await transcript.init();
+  return {
+    repoRoot: repo,
+    config: await loadConfig(repo),
+    transcript,
+    ledger: new ObligationsLedger(),
+    runId: 'test-run',
+    interactive: false,
+    confirm: async () => true,
+    editsUnlocked: unlocked,
+    changeId: null,
+    proposalValidated: unlocked,
+    filesTouched: new Set(),
+    decisions: [],
+    lastErc: null,
+    lastDrc: null,
+    boardAtStart: await readFile(path.join(repo, BOARD), 'utf8'),
+    lastLegibility: null,
+    lastScore: null,
+    repairCycles: 0,
+    finishRequest: null,
+  };
+}
+
+describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
+  it('is absent until edits unlock (AC-24.21)', async () => {
+    const repo = await repoWith(fixture('placed.kicad_pcb'));
+    expect(availableTools(await makeCtx(repo, false)).map((t) => t.name)).not.toContain('auto_route');
+    expect(availableTools(await makeCtx(repo, true)).map((t) => t.name)).toContain('auto_route');
+  });
+
+  it('re-routes what is left, writes only new copper, and owes a run_drc (AC-24.22, AC-24.25)', async () => {
+    if (!routing.python) return;
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    const out = await dispatchTool(ctx, 'auto_route', {});
+    expect(out).toMatch(/^routed with fake fake-1: 6 track segment\(s\) and 2 via\(s\) added; unrouted 2 -> 0\. Only new copper was written, and it adds no DRC finding\. Run run_drc to check the board\.$/);
+    const board = await readFile(path.join(repo, BOARD), 'utf8');
+    expect(board.startsWith(start.slice(0, start.lastIndexOf(')')))).toBe(true);
+    expect(ctx.filesTouched.has(BOARD)).toBe(true);
+    expect(ctx.lastDrc).toBeNull();
+    expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'routed' })).toMatch(/run_drc|DRC/);
+    // the router run is recorded in the run's transcript (AC-24.25)
+    const events = (await readFile(ctx.transcript.jsonlPath, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { type: string; data: Record<string, unknown> });
+    const rec = events.find((e) => e.type === 'router')!.data;
+    expect(rec).toMatchObject({ source: 'auto_route', outcome: 'routed', engine: 'fake', version: 'fake-1', threads: 1, maxPasses: 20, unroutedBefore: 2, unroutedAfter: 0 });
+    expect(rec.dsnSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(rec.sesSha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('findings the board already had do not block it (AC-24.22b)', async () => {
+    if (!routing.python) return;
+    // a stray copper line 0.1 mm from the board edge: a copper_edge_clearance finding of the board's own, far from any route
+    const base = partlyRouted();
+    const at = base.lastIndexOf(')');
+    const start = base.slice(0, at) + '\t(gr_line\n\t\t(start 125 119.9)\n\t\t(end 128 119.9)\n\t\t(stroke\n\t\t\t(width 0.2)\n\t\t\t(type solid)\n\t\t)\n\t\t(layer "F.Cu")\n\t\t(uuid "0e0e0e0e-0000-4000-8000-000000000001")\n\t)\n' + base.slice(at);
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    const out = await dispatchTool(ctx, 'auto_route', {});
+    expect(out).toMatch(/^routed with fake fake-1: .*unrouted 2 -> 0\. Only new copper was written, and it adds no DRC finding \(the board had findings of its own before routing, which run_drc still reports\)\./);
+    const board = await readFile(path.join(repo, BOARD), 'utf8');
+    expect(board.startsWith(start.slice(0, start.lastIndexOf(')')))).toBe(true);
+    expect(sha(board)).not.toBe(sha(start));
+  });
+
+  it('without a router it writes nothing and says what to install (AC-24.23)', async () => {
+    routing.available = false;
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    const out = await dispatchTool(ctx, 'auto_route', {});
+    expect(out).toBe('not routed; the board was not changed. router unavailable: java: no Java runtime was found. install a Java runtime, version 21 or later');
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+    expect(ctx.filesTouched.has(BOARD)).toBe(false);
+  });
+
+  it('writes nothing when the router makes no progress', async () => {
+    if (!routing.python) return;
+    routing.session = 'partial.ses';
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/router made no progress \(2 unrouted before and after\)[\s\S]*- SIG_IN: J1\.3 to R1\.1/);
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+  });
+
+  it('a run that routed and then fails leaves the board as it started (AC-24.24)', async () => {
+    if (!routing.python) return;
+    const start = partlyRouted();
+    const repo = await repoWith(start, true);
+    let routed = '';
+    const turns: Partial<Turn>[] = [
+      {
+        toolCalls: [
+          { name: 'propose_change', args: { id: 'reroute', why: 'w', what_changes: '- route the rest', tasks: '- [ ] route' } },
+          { name: 'validate_change', args: {} },
+        ],
+      },
+      { toolCalls: [{ name: 'auto_route', args: {} }] },
+      { toolCalls: [{ name: 'read_file', args: { path: BOARD, start_line: 1, end_line: 2 } }] },
+    ];
+    let i = 0;
+    const provider: Provider = {
+      name: 'scripted',
+      async chat(messages: Msg[]): Promise<Turn> {
+        if (!routed && JSON.stringify(messages).includes('routed with fake')) routed = await readFile(path.join(repo, BOARD), 'utf8');
+        const t = turns[Math.min(i, turns.length - 1)]!;
+        i++;
+        return { text: t.text ?? null, toolCalls: (t.toolCalls ?? []).map((c, j) => ({ ...c, id: `call-${i}-${j}` })), usage: { inputTokens: 100, outputTokens: 10 } };
+      },
+    };
+    const res = await runAgentLoop({ repoRoot: repo, request: 'route the rest', model: 'gpt-5', provider, maxTurns: 4, log: () => {} });
+    expect(res.outcome).toBe('failure');
+    expect(routed).not.toBe('');
+    expect(sha(routed)).not.toBe(sha(start));
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+  });
+});
+
+describe('recordRouterRun (AC-24.25)', () => {
+  it('appends a router event and a summary section, and never throws', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-routerrec-'));
+    dirs.push(dir);
+    await writeFile(path.join(dir, 'summary.md'), '# Run summary\n', 'utf8');
+    await recordRouterRun(dir, {
+      source: 'layout-draft',
+      outcome: 'routed',
+      engine: 'freerouting',
+      version: '2.1.0',
+      threads: 1,
+      maxPasses: 20,
+      dsnSha256: 'a'.repeat(64),
+      sesSha256: 'b'.repeat(64),
+      unroutedBefore: 9,
+      unroutedAfter: 0,
+    });
+    const event = JSON.parse((await readFile(path.join(dir, 'transcript.jsonl'), 'utf8')).trim()) as { type: string; data: unknown };
+    expect(event.type).toBe('router');
+    expect(event.data).toMatchObject({ outcome: 'routed', version: '2.1.0', unroutedBefore: 9, unroutedAfter: 0 });
+    expect(await readFile(path.join(dir, 'summary.md'), 'utf8')).toContain('## Router (layout-draft)\n\n- routed: freerouting 2.1.0, threads 1, passes 20, unrouted 9 -> 0');
+    await expect(recordRouterRun('', { ...JSON.parse('{}'), outcome: 'failed' })).resolves.toBeUndefined();
+  });
+});

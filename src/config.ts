@@ -23,9 +23,42 @@ export interface LegibilityUserConfig {
   };
 }
 
+/**
+ * Optional `router` block (add-autoroute-stage): which autorouter routes the
+ * layout-draft board and how. Every key is optional; invalid values are
+ * dropped, so the engine's defaults apply (design D9).
+ */
+export interface RouterUserConfig {
+  /** Router adapter: `freerouting`. */
+  engine?: string;
+  /** The Freerouting jar (or COPPERHEAD_FREEROUTING_JAR). copperhead never downloads it. */
+  freeroutingJar?: string;
+  threads?: number;
+  maxPasses?: number;
+  timeoutSec?: number;
+}
+
+/** Keep only the well-formed `router` keys. */
+export function sanitizeRouterConfig(raw: unknown): RouterUserConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const count = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
+  const out: RouterUserConfig = {
+    ...(text(r.engine) ? { engine: text(r.engine)! } : {}),
+    ...(text(r.freeroutingJar) ? { freeroutingJar: text(r.freeroutingJar)! } : {}),
+    ...(count(r.threads) ? { threads: count(r.threads)! } : {}),
+    ...(count(r.maxPasses) ? { maxPasses: count(r.maxPasses)! } : {}),
+    ...(typeof r.timeoutSec === 'number' && r.timeoutSec > 0 ? { timeoutSec: r.timeoutSec } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
 export interface CopperheadConfig {
   schematic: string | null;
   board: string | null;
+  /** The layout-draft board router (add-autoroute-stage). */
+  router?: RouterUserConfig;
   /** Schematic legibility checker thresholds and severity overrides. */
   legibility?: LegibilityUserConfig;
   docs: string;
@@ -163,6 +196,7 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     ...(raw.generatedHashes ? { generatedHashes: raw.generatedHashes } : {}),
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
+    ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
   };
 }
 

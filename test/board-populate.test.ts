@@ -25,13 +25,30 @@ import {
   populateBoard,
 } from '../src/kicad/populate.js';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
-import { isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
+import { contractGapDetail, isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
 import { bomFootprintRows } from '../src/memory/bom-table.js';
 import { normalizeReport } from '../src/kicad/report.js';
 import { catalog } from '../src/capabilities/index.js';
 import { dispatchTool, type RunContext } from '../src/agent/tools.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
+
+/**
+ * Router discovery is stubbed so completion does not depend on whether this
+ * machine has Java and Freerouting (add-autoroute-stage): unavailable by
+ * default, as on a stock machine; a test flips it to available.
+ */
+const router = vi.hoisted(() => ({ available: false }));
+vi.mock('../src/routing-engine/index.js', async (orig) => {
+  const real = await orig<typeof import('../src/routing-engine/index.js')>();
+  return {
+    ...real,
+    discoverRouter: async () =>
+      router.available
+        ? { ok: true, engine: 'freerouting', version: '2.1.0', python: { path: 'python3', version: '10.0.8' } }
+        : { ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install a Java runtime' }] },
+  };
+});
 
 /**
  * #314: the schematic's parts reach the board with their exact footprints, or
@@ -611,8 +628,46 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   afterEach(() => {
     vi.unstubAllEnvs();
   });
+  afterEach(() => {
+    router.available = false;
+  });
   const withLayoutDoc = async (repo: string): Promise<void> =>
-    writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+    writeFile(
+      path.join(repo, 'docs', 'LAYOUT.md'),
+      '# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable: no Java runtime (install Java 21+); 9 connections unrouted.\n',
+      'utf8',
+    );
+
+  it('without a router, Draft quality must say so (AC-24.15, AC-24.16)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /no router can run on this machine, and the "## Draft quality" section in docs\/LAYOUT\.md does not say so: write "router unavailable", the reason and how to install it \(router unavailable: java: no Java runtime was found\. install a Java runtime\), and the unrouted count \(\d+\)/,
+      );
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('with a router available, an unrouted board does not complete (AC-24.12)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await withLayoutDoc(repo);
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      router.available = true;
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /a router is available and the board still has \d+ unrouted connection\(s\): the stage completes only on a fully routed board/,
+      );
+    } finally {
+      await cleanup();
+    }
+  });
 
   it("the scaffolded Draft quality placeholder never completes it, on a populated, DRC-clean board", async () => {
     const { repo, cleanup } = await draftedProject();
