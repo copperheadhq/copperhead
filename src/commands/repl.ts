@@ -489,6 +489,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       const chosen = await pickModel({
         output: output as NodeJS.WriteStream,
         keys: sessionKeys(),
+        // The dock's resize watcher repaints the whole screen first.
+        clearedOnResize: true,
       });
       if (chosen && chosen !== opts.model) {
         opts.model = chosen;

@@ -71,3 +71,26 @@ The active provider/model SHALL be resolved as: `--model` flag, then `COPPERHEAD
 #### Scenario: Flag overrides config
 - **WHEN** config.json says `"model": "gpt-5"` and the user runs `do --model claude`
 - **THEN** the Anthropic provider is used for that run
+
+### Requirement: Interactive shell input and resize
+The interactive shell SHALL wrap its input by terminal columns, SHALL NOT call a command that Enter would run unmatched, and SHALL redraw on a terminal resize without waiting for a key.
+
+#### Scenario: Wide characters wrap
+- **WHEN** a typed line of wide characters or emoji is longer than the terminal
+- **THEN** it wraps onto further rows with no row wider than the terminal and no character split
+
+#### Scenario: A runnable command is not called unmatched
+- **WHEN** `/explain U1` or the alias `/exit` is typed
+- **THEN** the slash menu does not show "(no matching commands)", and an unknown command still does
+
+#### Scenario: Resize redraws the shell
+- **WHEN** the terminal changes size while the shell waits for input
+- **THEN** the history re-wraps and the input box is painted at the new size, and lines cleared by `/clear` stay cleared
+
+#### Scenario: Resize during a mid-run question
+- **WHEN** the terminal changes size while a confirmation or turn-budget question is open
+- **THEN** the redraw waits for the answer
+
+#### Scenario: Resize with an option picker open
+- **WHEN** the terminal changes size while an option picker is open, at startup or from `/model`
+- **THEN** one copy of the menu is shown at the new width
