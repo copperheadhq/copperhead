@@ -103,9 +103,14 @@ export function textResult(text: string, viewHint: ViewHint): ToolResult {
   ) {
     return failResult('validation', text, viewHint);
   }
+  // The reasons are the whole point of this refusal, so they stay on the summary,
+  // indented under the tool line; the model still receives `text` as written.
+  if (text.startsWith('cannot finish yet')) {
+    return seal({ ...failResult('refusal', text, viewHint), summary: text.trimEnd().replace(/\n/g, '\n    ') });
+  }
   if (
     text.startsWith('refused:') ||
-    text.startsWith('cannot finish yet') ||
+    text.startsWith('no proposal yet') ||
     text.startsWith('proposal validated but human declined')
   ) {
     return failResult('refusal', text, viewHint);
