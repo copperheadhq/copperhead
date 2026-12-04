@@ -123,9 +123,13 @@ export function configPath(repoRoot: string): string {
 
 /** Throws SyntaxError for bad content: doctor tells it apart from an unreadable file. */
 function parseConfig(file: string, text: string): Partial<CopperheadConfig> {
+  // A UTF-16 byte order mark (Windows PowerShell 5's `>`) decodes as two replacement characters.
+  if (text.startsWith('\uFFFD\uFFFD')) {
+    throw new SyntaxError(`${file} is saved as UTF-16; save it as UTF-8`);
+  }
   let value: unknown;
   try {
-    // Windows PowerShell 5 and some editors save UTF-8 with a byte order mark.
+    // Some editors, and PowerShell 5's `-Encoding utf8`, save UTF-8 with a byte order mark.
     value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (err) {
     throw new SyntaxError(`${file} is not valid JSON: ${(err as Error).message}`);
