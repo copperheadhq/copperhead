@@ -7,7 +7,7 @@
  * see also DECSTBM (CSI r).
  */
 
-import { truncateVisible } from '../agent/box.js';
+import { truncateVisible, wrapVisible } from '../agent/box.js';
 
 const HIDE = '\x1b[?25l';
 const SHOW = '\x1b[?25h';
@@ -30,7 +30,58 @@ export class TerminalDock {
   /** Last set() payload, replayable after an external overdraw (animations). */
   private last: { lines: string[]; caret?: { row: number; col: number } } | null = null;
 
+  /** The current owner's redraw, run when the terminal changes size. */
+  private redraw: (() => void) | null = null;
+  /** Open holdResize() calls, and whether a resize arrived during one. */
+  private held = 0;
+  private missedResize = false;
+  private readonly onResize = (): void => {
+    if (this.held) this.missedResize = true;
+    else this.redraw?.();
+  };
+
   constructor(private readonly out: NodeJS.WriteStream) {}
+
+  /** Call `redraw` on every terminal resize, replacing any earlier watcher, until release(). */
+  watchResize(redraw: () => void): void {
+    this.unwatchResize();
+    this.redraw = redraw;
+    this.out.on?.('resize', this.onResize);
+  }
+
+  /**
+   * Put off redraws while `ask` runs: a question printed straight to the
+   * terminal is not in the history a redraw repaints, so it would be lost.
+   */
+  async holdResize<T>(ask: () => Promise<T>): Promise<T> {
+    this.held++;
+    try {
+      return await ask();
+    } finally {
+      this.held--;
+      if (!this.held && this.missedResize) {
+        this.missedResize = false;
+        this.redraw?.();
+      }
+    }
+  }
+
+  private unwatchResize(): void {
+    if (this.redraw) this.out.off?.('resize', this.onResize);
+    this.redraw = null;
+  }
+
+  /**
+   * Start over on a blank screen with `content` above: after a resize the old
+   * scroll fence and every painted row are in the wrong place. The next set()
+   * activates the dock afresh.
+   */
+  reset(content: string[]): void {
+    const shown = content.flatMap((l) => wrapVisible(l, this.cols() - 1)).slice(-Math.max(1, this.rows() - 1));
+    this.out.write(`${SYNC_ON}${REGION_RESET}\x1b[2J\x1b[H${shown.map((l) => `${l}\n`).join('')}${SYNC_OFF}`);
+    this.dockH = 0;
+    this.parked = false;
+  }
 
   cols(): number {
     return typeof this.out.columns === 'number' && this.out.columns ? this.out.columns : 80;
@@ -140,6 +191,7 @@ export class TerminalDock {
 
   /** Drop the fence, clear the dock rows, and restore the cursor. */
   release(): void {
+    this.unwatchResize();
     if (!this.dockH) {
       this.out.write(SHOW);
       return;
