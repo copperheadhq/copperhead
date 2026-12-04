@@ -21,6 +21,7 @@ import { KeyReader, PASTE_OFF, PASTE_ON, promptWithSlashHints } from '../util/li
 import { TerminalDock } from '../util/dock.js';
 import { DockRenderer } from '../agent/dock-renderer.js';
 import { callout } from '../agent/box.js';
+import { interruptOwned, interruptScope } from '../util/interrupt.js';
 import { runCheck } from './check.js';
 import { demoTourText } from './demo.js';
 import {
@@ -69,6 +70,7 @@ export interface ReplOptions {
     request: string,
     log?: (line: string) => void,
     renderer?: ProgressRenderer,
+    signal?: AbortSignal,
   ) => Promise<Pick<RunResult, 'outcome'>>;
   /** Injected /check (tests). */
   runCheckCmd?: (log?: (line: string) => void) => Promise<void>;
@@ -284,8 +286,9 @@ async function statusText(opts: ReplOptions): Promise<string> {
 }
 
 function defaultRunner(opts: ReplOptions, log: (l: string) => void) {
-  return (request: string) =>
+  return (request: string, _log?: (line: string) => void, _renderer?: ProgressRenderer, signal?: AbortSignal) =>
     runAgentLoop({
+      ...(signal ? { signal } : {}),
       repoRoot: opts.repoRoot,
       request,
       model: opts.model,
@@ -385,9 +388,10 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     // terminals and would leave the user's shell fenced to a partial window.
     (output as NodeJS.WritableStream).write(`${PASTE_OFF}\x1b[r\x1b[?1049l\x1b[?25h`);
   };
-  // Ctrl+C during an agent turn terminates the process (PR semantics); make
-  // sure the terminal is never left stranded in the alternate buffer.
+  // A run takes Ctrl+C itself (interruptScope). Outside one, it terminates the
+  // process; make sure the terminal is never left stranded in the alternate buffer.
   const onSigint = (): void => {
+    if (interruptOwned()) return;
     restoreScreen();
     process.exit(130);
   };
@@ -401,9 +405,12 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   for (const line of banner(opts)) log(line);
 
   let turns = 0;
+  /** SIGTERM ends the session once the run it interrupted has rolled back. */
+  let terminated = false;
   const handleRequest = async (request: string): Promise<void> => {
+    const interrupt = interruptScope({ notify: (line) => log(warn(line)) });
     try {
-      const res = await runOne(request, log, opts.renderer);
+      const res = await runOne(request, log, opts.renderer, interrupt.signal);
       turns++;
       if (res.outcome === 'failure') {
         log(dim('(session continues — fix the issue or try another request)'));
@@ -411,6 +418,9 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     } catch (e) {
       log(err((e as Error).message));
       log(dim('(session continues)'));
+    } finally {
+      terminated = interrupt.received() === 'SIGTERM';
+      interrupt.dispose();
     }
   };
 
@@ -646,7 +656,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   let markAnimated = false;
 
   try {
-    for (;;) {
+    while (!terminated) {
       const pending = ask();
       if (!markAnimated) {
         markAnimated = true;
@@ -697,5 +707,6 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   // Cast: TS narrows the closure-assigned handle to its initializer here.
   (logFile as { end(): void } | null)?.end();
 
+  if (terminated) process.exitCode = 143;
   return { ok: true, turns };
 }
