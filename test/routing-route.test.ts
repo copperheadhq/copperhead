@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { routeBoard, dsnHash } from '../src/routing-engine/route.js';
 import { findKicadPython } from '../src/routing-engine/discovery.js';
-import { exportDsn } from '../src/routing-engine/specctra.js';
+import { exportDsn, importSes } from '../src/routing-engine/specctra.js';
 import { routerEnv, runProcess } from '../src/routing-engine/process.js';
 import { RouteError, RouterUnavailableError } from '../src/routing-engine/errors.js';
 import type { KicadPython, RouterAdapter, RouterAvailability } from '../src/routing-engine/types.js';
@@ -67,8 +67,8 @@ function fakeRouter(session: string | null, extra: Partial<{ exitCode: number; t
 const available = (): RouterAvailability => ({ ok: true, engine: 'fake', version: 'fake-1', python: python! });
 
 describe('routeBoard against KiCad (design D2-D4)', () => {
-  it('exports the DSN KiCad writes, with net classes as rules (task 3.3)', async () => {
-    if (!python) return;
+  it('exports the DSN KiCad writes, with net classes as rules (task 3.3)', async (ctx) => {
+    if (!python) return ctx.skip();
     const { dir, pcb, cleanup } = await project();
     try {
       const reply = await exportDsn(routerEnv(), python, pcb, path.join(dir, 'out.dsn'));
@@ -82,8 +82,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
-  it('keeps the router off the thermal spokes a pour already makes (design D2)', async () => {
-    if (!python) return;
+  it('keeps the router off the thermal spokes a pour already makes (design D2)', async (ctx) => {
+    if (!python) return ctx.skip();
     const keepouts = (dsn: string, layer: string): number => dsn.split(`(keepout "" (polygon ${layer} `).length - 1;
     const plain = await project();
     const poured = await project('poured.kicad_pcb');
@@ -103,8 +103,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
-  it('keeps the router out from under openings drawn in the solder mask (design D2)', async () => {
-    if (!python) return;
+  it('keeps the router out from under openings drawn in the solder mask (design D2)', async (ctx) => {
+    if (!python) return ctx.skip();
     const keepouts = (dsn: string, layer: string): number => dsn.split(`(keepout "" (polygon ${layer} `).length - 1;
     const { dir, pcb, cleanup } = await project('masked.kicad_pcb');
     try {
@@ -118,8 +118,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
-  it('routes a placed board, splices only new copper, and never writes the file (AC-24.1, AC-24.3, AC-24.9)', async () => {
-    if (!python) return;
+  it('routes a placed board, splices only new copper, and never writes the file (AC-24.1, AC-24.3, AC-24.9)', async (ctx) => {
+    if (!python) return ctx.skip();
     const { pcb, cleanup } = await project();
     try {
       const before = await readFile(pcb, 'utf8');
@@ -148,8 +148,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 180_000);
 
-  it('a partial session reports what is left', async () => {
-    if (!python) return;
+  it('a partial session reports what is left', async (ctx) => {
+    if (!python) return ctx.skip();
     const { pcb, cleanup } = await project();
     try {
       const r = await routeBoard(pcb, undefined, { adapter: fakeRouter('partial.ses'), availability: available() });
@@ -160,8 +160,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 180_000);
 
-  it('existing copper is exported fixed and kept as written (AC-24.4)', async () => {
-    if (!python) return;
+  it('existing copper is exported fixed and kept as written (AC-24.4)', async (ctx) => {
+    if (!python) return ctx.skip();
     const { pcb, cleanup } = await project('prerouted.kicad_pcb');
     try {
       const router = fakeRouter('routed.ses');
@@ -174,8 +174,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 180_000);
 
-  it('a router failure or timeout writes nothing and says why (AC-24.8)', async () => {
-    if (!python) return;
+  it('a router failure or timeout writes nothing and says why (AC-24.8)', async (ctx) => {
+    if (!python) return ctx.skip();
     const { pcb, cleanup } = await project();
     try {
       const before = await readFile(pcb, 'utf8');
@@ -190,6 +190,29 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
       await cleanup();
     }
   }, 180_000);
+});
+
+describe('restoring fixed copper after the session import (design D2)', () => {
+  it('puts back duplicate and overlapping tracks, each as many times as the board had it (review #545, finding 6)', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { dir, pcb, cleanup } = await project('prerouted.kicad_pcb');
+    try {
+      const text = await readFile(pcb, 'utf8');
+      const seg = (width: string, uuid: string): string =>
+        `\t(segment\n\t\t(start 111.17 108.96)\n\t\t(end 114.595 108.96)\n\t\t(width ${width})\n\t\t(layer "F.Cu")\n\t\t(net 3)\n\t\t(uuid "${uuid}")\n\t)\n`;
+      const at = text.lastIndexOf(')');
+      await writeFile(pcb, text.slice(0, at) + seg('0.25', '5e1f0000-0000-4000-8000-0000000000d1') + seg('0.4', '5e1f0000-0000-4000-8000-0000000000d2') + text.slice(at), 'utf8');
+      const out = path.join(dir, 'imported.kicad_pcb');
+      await importSes(routerEnv(), python, pcb, path.join(FIX, 'partial.ses'), out);
+      const imported = await readFile(out, 'utf8');
+      const copies = (width: string): number =>
+        imported.split(/\(segment\b/).filter((b) => /\(start 111\.17 108\.96\)\s*\(end 114\.595 108\.96\)/.test(b) && b.includes(`(width ${width})`)).length;
+      expect(copies('0.25')).toBe(2);
+      expect(copies('0.4')).toBe(1);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
 });
 
 describe('routeBoard without a router', () => {

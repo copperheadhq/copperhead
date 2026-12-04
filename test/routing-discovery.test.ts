@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { discoverRouter, findKicadPython, majorMinor, pythonCandidates, resetRouterDiscovery } from '../src/routing-engine/discovery.js';
-import { FREEROUTING_HINT, freeroutingArgs, javaMajor, javaNeeded, versionFromJarName, versionFromOutput } from '../src/routing-engine/adapters/freerouting.js';
+import { FREEROUTING_HINT, freerouting, freeroutingArgs, javaMajor, javaNeeded, versionFromJarName, versionFromOutput } from '../src/routing-engine/adapters/freerouting.js';
 import { RouterUnavailableError, describeMissing } from '../src/routing-engine/errors.js';
 import type { ProcessResult, RouterEnv } from '../src/routing-engine/types.js';
 import { resetKicadCliCache } from '../src/kicad/cli.js';
@@ -117,6 +117,29 @@ describe('Freerouting adapter discovery (design D5)', () => {
       '--router.autorouter.max_passes=20', '--router.max_threads=1',
       '-de', 'b.dsn', '-do', 'b.ses',
     ]);
+  });
+});
+
+describe('Freerouting adapter run (design D3)', () => {
+  it('starts a relative jar by its absolute path, since the route runs in a scratch directory (review #545, finding 2)', async () => {
+    const seen: { file: string; args: string[]; cwd?: string }[] = [];
+    const env: RouterEnv = {
+      config: { freeroutingJar: 'tools/freerouting-2.6.0.jar' },
+      env: { JAVA_HOME: 'jdk' },
+      exists: () => true,
+      list: () => [],
+      run: async (file, args, opts) => {
+        seen.push({ file, args, cwd: opts?.cwd });
+        return { exitCode: 0, stdout: 'INFO   Freerouting v2.6.0 (build-date: 2026-11-25)', stderr: '' };
+      },
+    };
+    const run = await freerouting.route('/scratch/b.dsn', '/scratch/b.ses', { threads: 1, maxPasses: 20, timeoutSec: 600, cwd: '/scratch' }, env);
+    expect(run.version).toBe('2.6.0');
+    const { file, args, cwd } = seen[0]!;
+    expect(cwd).toBe('/scratch');
+    expect(args[args.indexOf('-jar') + 1]).toBe(path.resolve('tools/freerouting-2.6.0.jar'));
+    expect(path.isAbsolute(file)).toBe(true);
+    expect(file).toBe(path.resolve('jdk', 'bin', process.platform === 'win32' ? 'java.exe' : 'java'));
   });
 });
 

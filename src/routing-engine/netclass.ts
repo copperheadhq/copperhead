@@ -7,7 +7,10 @@
  * router runs, every such net's class in the project `.kicad_pro` must meet
  * the constraint's `min`. This reads the project file; it never writes it.
  */
-import type { ConstraintRegistry } from '../memory/constraints.js';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { constraintsPath, loadConstraints, type ConstraintRegistry } from '../memory/constraints.js';
 
 export interface NetClassGap {
   constraint: string;
@@ -71,6 +74,33 @@ export function netClassGaps(project: string | object, constraints: ConstraintRe
     }
   }
   return gaps;
+}
+
+/** The layout-budget check for a board: its gaps, or why it could not be made. */
+export type LayoutBudgets = { gaps: NetClassGap[] } | { unreadable: string };
+
+/**
+ * The gaps between the recorded layout constraints and the net classes of
+ * the project beside `boardPath` (same stem, `.kicad_pro`). A board with no
+ * project file has no net classes, so every layout constraint on it is a
+ * gap. A registry or project file that will not parse is `unreadable`, and
+ * the caller must not route: treating it as "no constraints" would route
+ * nets narrower than recorded budgets.
+ */
+export async function layoutBudgets(repoRoot: string, boardPath: string): Promise<LayoutBudgets> {
+  let registry: ConstraintRegistry;
+  try {
+    registry = await loadConstraints(repoRoot);
+  } catch (e) {
+    return { unreadable: `${path.relative(repoRoot, constraintsPath(repoRoot))} could not be read (${(e as Error).message}); fix it so routing can honour the layout budgets` };
+  }
+  const project = boardPath.replace(/\.kicad_pcb$/i, '.kicad_pro');
+  if (!existsSync(project)) return { gaps: netClassGaps({}, registry) };
+  try {
+    return { gaps: netClassGaps(await readFile(project, 'utf8'), registry) };
+  } catch (e) {
+    return { unreadable: `${path.basename(project)} could not be read (${(e as Error).message}), so its net classes cannot be checked against the layout budgets` };
+  }
 }
 
 /** One line per gap, for an attempt's failure cause and the stage prompt. */

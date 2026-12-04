@@ -86,6 +86,16 @@ describe('spliceRoutedCopper (AC-24.3, AC-24.4)', () => {
     expect(() => spliceRoutedCopper(moved, importedPrerouted)).toThrow(/changed copper that was fixed.*segment on SIG_IN/);
   });
 
+  it('refuses a blind or micro via rather than writing it as a through via (review #545, finding 11)', () => {
+    const at = importedRouted.indexOf('\t(via');
+    for (const [form, type] of [['\t(via blind', 'blind'], ['\t(via micro', 'micro']] as const) {
+      const odd = importedRouted.slice(0, at) + form + importedRouted.slice(at + '\t(via'.length);
+      expect(() => spliceRoutedCopper(placed, odd)).toThrow(new RegExp(`placed a ${type} via, which copperhead does not splice`));
+    }
+    const typed = importedRouted.slice(0, at) + importedRouted.slice(at).replace('(at 117.4 102)', '(type blind)\n\t\t(at 117.4 102)');
+    expect(() => spliceRoutedCopper(placed, typed)).toThrow(/placed a blind via/);
+  });
+
   it('refuses a board older than KiCad 8', () => {
     expect(() => spliceRoutedCopper(placed.replace('(version 20240108)', '(version 20221018)'), importedRouted)).toThrow(/older than KiCad 8/);
   });

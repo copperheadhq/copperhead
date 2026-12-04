@@ -10,6 +10,7 @@ import { draftSchematic } from '../src/kicad/draft/draft.js';
 import { boardFootprints } from '../src/kicad/populate.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';
 import { saveConstraint } from '../src/memory/constraints.js';
+import { runDrc } from '../src/kicad/cli.js';
 import type { KicadPython, RouterAdapter, RouterAvailability } from '../src/routing-engine/types.js';
 import { seededKicadConfig } from './helpers.js';
 
@@ -119,11 +120,18 @@ async function projectAtLayoutDraft(): Promise<{ repo: string; brief: string; cl
   return { repo, brief, cleanup: () => rm(repo, { recursive: true, force: true }) };
 }
 
-/** An attempt that leaves the populated placement as it is, writes Draft quality, and commits (as a finished run does). */
+/**
+ * An attempt that leaves the populated placement as it is, writes Draft
+ * quality, and commits (as a finished run does). `{unrouted}` in the text
+ * becomes the board's unrouted count, as an agent reads it from run_drc.
+ */
 const place =
   (draftQuality = 'Grid placement from populate; connectors not yet on edges.'): Attempt =>
   async (opts) => {
-    await writeFile(path.join(opts.repoRoot, 'docs', 'LAYOUT.md'), `# Layout\n\n## Draft quality\n\n${draftQuality}\n`, 'utf8');
+    const text = draftQuality.includes('{unrouted}')
+      ? draftQuality.replace('{unrouted}', String((await runDrc(path.join(opts.repoRoot, PCB))).unrouted ?? 0))
+      : draftQuality;
+    await writeFile(path.join(opts.repoRoot, 'docs', 'LAYOUT.md'), `# Layout\n\n## Draft quality\n\n${text}\n`, 'utf8');
     await execa('git', ['add', '-A'], { cwd: opts.repoRoot });
     await execa('git', ['commit', '-q', '--allow-empty', '-m', 'layout attempt'], { cwd: opts.repoRoot });
     return 'success';
@@ -160,8 +168,8 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     vi.unstubAllEnvs();
   });
 
-  it('routes after a passing placement, commits the routed board, and completes (AC-24.10, AC-24.12)', async () => {
-    if (!routing.python) return;
+  it('routes after a passing placement, commits the routed board, and completes (AC-24.10, AC-24.12)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       layout.attempts = [place()];
@@ -176,6 +184,9 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       expect((await execa('git', ['log', '-1', '--format=%s'], { cwd: repo })).stdout).toBe('copperhead: layout-draft — autorouted with fake fake-1');
       const md = await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8');
       expect(md).toMatch(/## Draft quality\n\nGrid placement from populate; connectors not yet on edges\.\n\n- \*\*Autorouted\*\* by fake fake-1 .*24 track segment\(s\) and 5 via\(s\) added; zero unrouted connections; DRC clean/);
+      // the routing commit carries its own CHANGELOG entry, in that commit (review #545, finding 9)
+      const changelog = (await execa('git', ['show', 'HEAD:docs/CHANGELOG.md'], { cwd: repo })).stdout;
+      expect(changelog).toMatch(/## \d{4}-\d{2}-\d{2} — layout-draft: autorouted with fake fake-1\n\n- Change: n\/a\n- Files: demo-board\.kicad_pcb, docs\/LAYOUT\.md\n- Verification: 24 track segment\(s\) and 5 via\(s\) added by the router; \d+ connection\(s\) routed, zero unrouted; DRC clean/);
       // the agent was told routing happens after its placement
       expect(layout.calls[0]!.stagePrompt).toContain('## Routing on this machine\nThe router (fake fake-1) is available.');
       expect(layout.calls[0]!.stagePrompt).not.toContain('Route power and short critical nets');
@@ -185,8 +196,8 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
-  it('never routes after a failing attempt (AC-24.11)', async () => {
-    if (!routing.python) return;
+  it('never routes after a failing attempt (AC-24.11)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       layout.attempts = [async () => 'failure'];
@@ -197,8 +208,8 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
-  it('a partial route writes nothing, names what is left to the next attempt, and exhaustion keeps the verified board (AC-24.13, AC-24.14)', async () => {
-    if (!routing.python) return;
+  it('a partial route writes nothing, names what is left to the next attempt, and exhaustion keeps the verified board (AC-24.13, AC-24.14)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       verdict.value = 'retry';
@@ -221,11 +232,23 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 600_000);
 
+  it('a label without the unrouted count does not complete the stage (AC-24.15, review #545 finding 8)', async () => {
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      routing.available = false;
+      layout.attempts = [place('Grid placement. Router unavailable.')];
+      const res = await run(repo, brief);
+      expect(res.completed).not.toContain('layout-draft');
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
   it('without a router, a labelled draft completes unrouted (AC-24.15)', async () => {
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       routing.available = false;
-      layout.attempts = [place('Grid placement. Router unavailable: no Java runtime, install Java 21 or later; 9 connections unrouted.')];
+      layout.attempts = [place('Grid placement. Router unavailable: no Java runtime, install Java 21 or later; {unrouted} connections unrouted.')];
       const res = await run(repo, brief);
       expect(res.completed).toContain('layout-draft');
       expect(routing.routeCalls).toBe(0);
@@ -236,8 +259,23 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
-  it('an unmet width budget keeps the router from running and names the constraint (AC-24.17)', async () => {
-    if (!routing.python) return;
+  it('a constraint registry that will not parse keeps the router from running (review #545, finding 5)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      verdict.value = 'retry';
+      await writeFile(path.join(repo, '.copperhead', 'constraints.json'), '{\n<<<<<<< HEAD\n}', 'utf8');
+      layout.attempts = [place()];
+      await run(repo, brief);
+      expect(routing.routeCalls).toBe(0);
+      expect(layout.calls[1]!.stagePrompt!).toMatch(/the router did not run: \.copperhead[\\/]constraints\.json could not be read/);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
+  it('an unmet width budget keeps the router from running and names the constraint (AC-24.17)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       verdict.value = 'retry';

@@ -188,12 +188,11 @@ program
     const repo = repoOf(program.opts());
     const json = Boolean(program.opts().json);
     try {
-      const { runRoute, formatRoute } = await import('./commands/route.js');
+      const { runRoute, formatRoute, exitCodeOf } = await import('./commands/route.js');
       const res = await runRoute(repo, { write: Boolean(opts.write) });
       const { routedText: _routed, ...shown } = res;
       console.log(json ? JSON.stringify(shown, null, 2) : formatRoute(res));
-      // 0: fully routed and clean; 2: no router here; 1: anything else
-      process.exit(res.ok ? 0 : res.outcome === 'unavailable' ? 2 : 1);
+      process.exit(exitCodeOf(res));
     } catch (err) {
       console.error((err as Error).message);
       process.exit(1);

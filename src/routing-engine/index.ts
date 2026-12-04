@@ -11,8 +11,8 @@
 export { routeBoard } from './route.js';
 export { discoverRouter, resetRouterDiscovery } from './discovery.js';
 export { RouteError, RouterUnavailableError, describeMissing } from './errors.js';
-export { netClassGaps, formatNetClassGaps } from './netclass.js';
-export type { NetClassGap } from './netclass.js';
+export { netClassGaps, formatNetClassGaps, layoutBudgets } from './netclass.js';
+export type { LayoutBudgets, NetClassGap } from './netclass.js';
 export type {
   CopperAdded,
   MissingPiece,

@@ -34,7 +34,7 @@ import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
 import { copper, dim, ok, stageLine, warn } from '../agent/theme.js';
 import { describeMissing, discoverRouter } from '../routing-engine/index.js';
-import { labelsRouterUnavailable, routeAfterPlacement, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
+import { routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
 import { openspecInit } from '../openspec/cli.js';
 import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
 import { bomSymbolDossier } from '../kicad/dossier.js';
@@ -583,10 +583,12 @@ async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pen
   const router = await discoverRouter(config.router ?? {});
   if (!router.ok) {
     const layoutDoc = path.posix.join(docs, 'LAYOUT.md');
-    if (!labelsRouterUnavailable(await readFile(path.join(root, layoutDoc), 'utf8'))) {
+    const left = routerUnavailableGaps(await readFile(path.join(root, layoutDoc), 'utf8'), router.missing, report.unrouted ?? 0);
+    if (left.length) {
       return (
         `no router can run on this machine, and the "## Draft quality" section in ${layoutDoc} does not say so: write ` +
-        `"${UNAVAILABLE_LABEL}", the reason and how to install it (${describeMissing(router.missing)}), and the unrouted count (${report.unrouted ?? 0})`
+        `"${UNAVAILABLE_LABEL}", the reason and how to install it (${describeMissing(router.missing)}), and the unrouted count (${report.unrouted ?? 0}). ` +
+        `It is missing ${left.join(', ')}`
       );
     }
     return null;

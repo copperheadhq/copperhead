@@ -18,13 +18,14 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null }));
+const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null }));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
     name: 'fake',
     discover: async () => ({ ok: true, version: 'fake-1' }),
     route: async (_dsn, ses) => {
+      await routing.during?.();
       await copyFile(path.join(FIX, routing.session), ses);
       return { version: 'fake-1', exitCode: 0, outputTail: '' };
     },
@@ -77,6 +78,7 @@ afterAll(async () => {
 beforeEach(() => {
   routing.available = true;
   routing.session = 'routed.ses';
+  routing.during = null;
 });
 
 async function repoWith(board: string, git = false): Promise<string> {
@@ -131,8 +133,8 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     expect(availableTools(await makeCtx(repo, true)).map((t) => t.name)).toContain('auto_route');
   });
 
-  it('re-routes what is left, writes only new copper, and owes a run_drc (AC-24.22, AC-24.25)', async () => {
-    if (!routing.python) return;
+  it('re-routes what is left, writes only new copper, and owes a run_drc (AC-24.22, AC-24.25)', async (t) => {
+    if (!routing.python) return t.skip();
     const start = partlyRouted();
     const repo = await repoWith(start);
     const ctx = await makeCtx(repo, true);
@@ -151,8 +153,8 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     expect(rec.sesSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('findings the board already had do not block it (AC-24.22b)', async () => {
-    if (!routing.python) return;
+  it('findings the board already had do not block it (AC-24.22b)', async (t) => {
+    if (!routing.python) return t.skip();
     // a stray copper line 0.1 mm from the board edge: a copper_edge_clearance finding of the board's own, far from any route
     const base = partlyRouted();
     const at = base.lastIndexOf(')');
@@ -177,8 +179,31 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     expect(ctx.filesTouched.has(BOARD)).toBe(false);
   });
 
-  it('writes nothing when the router makes no progress', async () => {
-    if (!routing.python) return;
+  it('a constraint registry that will not parse, or constraints with no project file, block it (review #545, finding 5)', async () => {
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    await writeFile(path.join(repo, '.copperhead', 'constraints.json'), '{ "a": ', 'utf8');
+    const out = await dispatchTool(await makeCtx(repo, true), 'auto_route', {});
+    expect(out).toMatch(/^not routed; the board was not changed\. \.copperhead[\\/]constraints\.json could not be read/);
+    await writeFile(path.join(repo, '.copperhead', 'constraints.json'), JSON.stringify({ 'vcc-width': { kind: 'track-width', nets: ['VCC'], min: 0.5 } }), 'utf8');
+    await rm(path.join(repo, 'demo-board.kicad_pro'));
+    expect(await dispatchTool(await makeCtx(repo, true), 'auto_route', {})).toContain('vcc-width: net VCC is in net class Default, whose track width is not set');
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+  });
+
+  it('does not overwrite a board saved while it was being routed (review #545, finding 7)', async (t) => {
+    if (!routing.python) return t.skip();
+    const repo = await repoWith(partlyRouted());
+    const edited = partlyRouted() + '\n';
+    routing.during = () => writeFile(path.join(repo, BOARD), edited, 'utf8');
+    const run = await makeCtx(repo, true);
+    expect(await dispatchTool(run, 'auto_route', {})).toMatch(/^not routed; the board was not changed: demo-board\.kicad_pcb changed on disk while it was being routed/);
+    expect(await readFile(path.join(repo, BOARD), 'utf8')).toBe(edited);
+    expect(run.filesTouched.has(BOARD)).toBe(false);
+  });
+
+  it('writes nothing when the router makes no progress', async (t) => {
+    if (!routing.python) return t.skip();
     routing.session = 'partial.ses';
     const start = partlyRouted();
     const repo = await repoWith(start);
@@ -187,8 +212,8 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
   });
 
-  it('a run that routed and then fails leaves the board as it started (AC-24.24)', async () => {
-    if (!routing.python) return;
+  it('a run that routed and then fails leaves the board as it started (AC-24.24)', async (t) => {
+    if (!routing.python) return t.skip();
     const start = partlyRouted();
     const repo = await repoWith(start, true);
     let routed = '';

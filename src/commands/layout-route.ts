@@ -10,7 +10,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { runDrc } from '../kicad/cli.js';
 import { formatViolations } from '../kicad/report.js';
 import { isDraftQualityHeading } from '../kicad/fab.js';
-import { loadConstraints } from '../memory/constraints.js';
+import { appendChangelog } from '../memory/changelog.js';
 import { commitAll } from '../util/git.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import type { CopperheadConfig } from '../config.js';
@@ -18,21 +18,39 @@ import {
   describeMissing,
   discoverRouter,
   formatNetClassGaps,
-  netClassGaps,
+  layoutBudgets,
   routeBoard,
   RouteError,
   RouterUnavailableError,
   type RouterAdapter,
+  type MissingPiece,
   type RouterAvailability,
 } from '../routing-engine/index.js';
 
 /** The label Draft quality must carry when no router could run (AC-24.15). */
 export const UNAVAILABLE_LABEL = 'router unavailable';
 
-/** Does the Draft quality section say the router was unavailable? */
-export function labelsRouterUnavailable(layoutMd: string): boolean {
-  const section = draftQualityBody(layoutMd);
-  return section !== null && /router\s+(?:was\s+|is\s+)?unavailable/i.test(section);
+/** How Draft quality may name each missing piece. */
+const PIECE_NAMES: Record<MissingPiece['what'], RegExp> = {
+  java: /\bjava\b/i,
+  freerouting: /\bfreerouting\b/i,
+  pcbnew: /\bpcbnew\b|\bkicad(?:'s)?\s+python\b/i,
+};
+
+/**
+ * What the Draft quality section leaves out of the unavailable label
+ * (AC-24.15): the label itself, each missing piece by name, how to install
+ * it, and the board's unrouted count. Empty when it says all of that. It
+ * checks that each is there, not how well it is written (design D10).
+ */
+export function routerUnavailableGaps(layoutMd: string, missing: MissingPiece[], unrouted: number): string[] {
+  const section = draftQualityBody(layoutMd) ?? '';
+  const gaps: string[] = [];
+  if (!/router\s+(?:was\s+|is\s+)?unavailable/i.test(section)) gaps.push(`the label "${UNAVAILABLE_LABEL}"`);
+  for (const m of missing) if (!PIECE_NAMES[m.what].test(section)) gaps.push(`what is missing (${m.what})`);
+  if (!/\binstall/i.test(section)) gaps.push('how to install it');
+  if (!new RegExp(`(?<![\\d.])${unrouted}(?![\\d.])`).test(section)) gaps.push(`the unrouted count (${unrouted})`);
+  return gaps;
 }
 
 /** The Draft quality section's body, or null when there is none. */
@@ -120,8 +138,13 @@ export async function routeAfterPlacement(opts: {
 
   // D8: layout budgets must be in the net classes the router reads
   const project = boardPath.replace(/\.kicad_pcb$/i, '.kicad_pro');
-  const registry = await loadConstraints(repoRoot).catch(() => ({}));
-  const gaps = existsSync(project) ? netClassGaps(await readFile(project, 'utf8'), registry) : [];
+  const budgets = await layoutBudgets(repoRoot, boardPath);
+  if ('unreadable' in budgets) {
+    const failure = `the router did not run: ${budgets.unreadable}`;
+    await recordRouterRun(opts.runDir, { ...baseRecord(availability.engine), outcome: 'blocked', detail: failure });
+    return { status: 'blocked', failure };
+  }
+  const gaps = budgets.gaps;
   if (gaps.length) {
     const failure = `the router did not run: the project's net classes do not meet the layout constraints. Set them in ${path.basename(project)} (net_settings), then finish again:\n${formatNetClassGaps(gaps)}`;
     await recordRouterRun(opts.runDir, { ...baseRecord(availability.engine), outcome: 'blocked', detail: failure });
@@ -167,6 +190,11 @@ export async function routeAfterPlacement(opts: {
   }
 
   // fully routed and clean: write, confirm in place, label, commit
+  if ((await readFile(boardPath, 'utf8')) !== before) {
+    const failure = `${config.board} changed on disk while it was being routed, so the route was not written`;
+    await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
+    return { status: 'failed', failure };
+  }
   await writeFile(boardPath, result.text, 'utf8');
   const inPlace = await runDrc(boardPath).catch((e: unknown) => e as Error);
   if (inPlace instanceof Error || !inPlace.ok || (inPlace.unrouted ?? 0) > 0) {
@@ -177,9 +205,9 @@ export async function routeAfterPlacement(opts: {
     return { status: 'failed', failure };
   }
   const layoutDoc = path.join(repoRoot, config.docs, 'LAYOUT.md');
+  const { segments, arcs, vias } = result.added;
   if (existsSync(layoutDoc)) {
     const md = await readFile(layoutDoc, 'utf8');
-    const { segments, arcs, vias } = result.added;
     await writeFile(
       layoutDoc,
       appendToDraftQuality(md, [
@@ -189,6 +217,14 @@ export async function routeAfterPlacement(opts: {
       'utf8',
     );
   }
+  // the routing commit is a design change of its own: it gets a CHANGELOG entry
+  // (best effort, as the loop's: bookkeeping never costs a verified board its commit)
+  await appendChangelog(repoRoot, config, {
+    changeId: null,
+    request: `layout-draft: autorouted with ${record.engine} ${record.version}`,
+    files: [config.board!, ...(existsSync(layoutDoc) ? [path.posix.join(config.docs, 'LAYOUT.md')] : [])],
+    verification: `${segments + arcs} track segment(s) and ${vias} via(s) added by the router; ${result.unroutedBefore} connection(s) routed, zero unrouted; DRC clean`,
+  }).catch((e: unknown) => opts.log(`warning: changelog append failed (${(e as Error).message}); committing the routed board without a changelog entry`));
   await commitAll(repoRoot, `copperhead: layout-draft — autorouted with ${record.engine} ${record.version}`);
   await recordRouterRun(opts.runDir, record);
   opts.log(`routed: ${result.unroutedBefore} connection(s) by ${record.engine} ${record.version}, DRC clean`);

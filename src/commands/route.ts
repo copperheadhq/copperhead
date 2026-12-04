@@ -4,20 +4,21 @@
  * the only programs it starts are KiCad's Python, kicad-cli and the local
  * router. It writes the board only with `write`, and only when the route made
  * progress and added no DRC finding, the same rule as the `auto_route` tool.
+ * With `write` it also runs the configured schematic's ERC and reports it.
  * copperbench's router track drives it (`--write --json`).
  */
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
-import { loadConstraints } from '../memory/constraints.js';
+import { runErc } from '../kicad/cli.js';
 import { Transcript } from '../agent/transcript.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import {
   describeMissing,
   discoverRouter,
   formatNetClassGaps,
-  netClassGaps,
+  layoutBudgets,
   routeBoard,
   RouteError,
   type CopperAdded,
@@ -48,6 +49,12 @@ export interface RouteCommandResult {
   router: RouterIdentity | null;
   /** What is missing, when no router can run. */
   missing?: MissingPiece[];
+  /**
+   * With --write: the configured schematic's ERC, run beside the route's DRC
+   * and reported, never a block (routing changes only the board). Null when
+   * no schematic is configured; `error` when ERC could not run.
+   */
+  erc?: { ok: boolean; findings: number; types: string[]; error?: string } | null;
   /** Why routing failed or was blocked. */
   error?: string;
   /** The router that was to run, when routing did not get as far as an identity (failed, blocked, unavailable). */
@@ -102,6 +109,7 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
     added: result.added,
     introduced: result.introduced,
     unroutedConnections: result.unroutedConnections,
+    ...(result.erc !== undefined ? { erc: result.erc } : {}),
     wallClockMs: result.wallClockMs,
   });
   return result;
@@ -114,6 +122,11 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
  * running; `router-error` when routing itself failed; `route-incomplete` for a
  * route left partial or adding a DRC finding.
  */
+/** The process exit code: 0 for a full route that adds no DRC finding, 2 when no router can run here, 1 for anything else. */
+export function exitCodeOf(r: RouteCommandResult): 0 | 1 | 2 {
+  return r.ok ? 0 : r.outcome === 'unavailable' ? 2 : 1;
+}
+
 export function exitPathOf(r: RouteCommandResult): string {
   if (r.ok) return 'done';
   if (r.outcome === 'unavailable') return 'router-unavailable';
@@ -141,9 +154,13 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     };
   }
   const engine = { engine: availability.engine, version: availability.version };
-  const project = boardPath.replace(/\.kicad_pcb$/i, '.kicad_pro');
-  const gaps = existsSync(project) ? netClassGaps(await readFile(project, 'utf8'), await loadConstraints(repoRoot).catch(() => ({}))) : [];
-  if (gaps.length) return { ...empty(config.board, t0), ok: false, outcome: 'blocked', error: formatNetClassGaps(gaps), engine };
+  const budgets = await layoutBudgets(repoRoot, boardPath);
+  if ('unreadable' in budgets) return { ...empty(config.board, t0), ok: false, outcome: 'blocked', error: budgets.unreadable, engine };
+  if (budgets.gaps.length) return { ...empty(config.board, t0), ok: false, outcome: 'blocked', error: formatNetClassGaps(budgets.gaps), engine };
+  // with --write, the design's ERC is run and reported beside the route's DRC
+  // (verification-gated out, SPEC §1.3); routing never changes the schematic,
+  // so findings the schematic already has do not block the board's write
+  const erc = opts.write ? await schematicErc(repoRoot, config.schematic) : undefined;
 
   const before = await readFile(boardPath, 'utf8');
   let r;
@@ -151,13 +168,21 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     r = await routeBoard(boardPath, before, { config: config.router ?? {}, availability });
   } catch (e) {
     if (!(e instanceof RouteError)) throw e;
-    return { ...empty(config.board, t0), ok: false, outcome: 'failed', error: e.message, engine };
+    return { ...empty(config.board, t0), ok: false, outcome: 'failed', error: e.message, engine, ...(erc !== undefined ? { erc } : {}) };
   }
   const progress = r.unroutedAfter < r.unroutedBefore;
   const clean = r.introduced.length === 0;
-  const written = Boolean(opts.write) && progress && clean;
+  let written = Boolean(opts.write) && progress && clean;
+  let error: string | undefined;
+  if (written && (await readFile(boardPath, 'utf8')) !== before) {
+    // saved while the router ran (in KiCad, say): writing would discard that edit
+    written = false;
+    error = `${config.board} changed on disk while it was being routed, so the route was not written; route it again`;
+  }
   if (written) await writeFile(boardPath, r.text, 'utf8');
   return {
+    ...(error ? { error } : {}),
+    ...(erc !== undefined ? { erc } : {}),
     ok: r.outcome === 'routed' && clean,
     outcome: r.outcome,
     written,
@@ -175,6 +200,17 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
   };
 }
 
+/** The configured schematic's ERC, summarised for the route's report; null without a schematic. */
+async function schematicErc(repoRoot: string, schematic: string | null): Promise<NonNullable<RouteCommandResult['erc']> | null> {
+  if (!schematic) return null;
+  try {
+    const r = await runErc(path.join(repoRoot, schematic));
+    return { ok: r.ok, findings: r.violations.length, types: [...new Set(r.violations.map((v) => v.type))].sort() };
+  } catch (e) {
+    return { ok: false, findings: 0, types: [], error: (e as Error).message };
+  }
+}
+
 /** The human summary `copperhead route` prints. */
 export function formatRoute(r: RouteCommandResult): string {
   if (r.outcome === 'unavailable' || r.outcome === 'blocked' || (r.outcome === 'failed' && !r.router)) {
@@ -187,6 +223,15 @@ export function formatRoute(r: RouteCommandResult): string {
     r.introduced.length ? `the route adds DRC findings: ${r.introduced.join(', ')}` : 'the route adds no DRC finding',
     r.written ? `wrote ${r.board}` : 'board not written' + (r.introduced.length ? ' (the route adds findings)' : r.unroutedAfter === r.unroutedBefore ? ' (no progress)' : ' (pass --write to write it)'),
   ];
+  if (r.erc) {
+    lines.push(
+      r.erc.error
+        ? `warning: ERC could not run on the schematic (${r.erc.error}); the board was judged on DRC alone`
+        : r.erc.ok
+          ? 'the schematic passes ERC'
+          : `warning: the schematic has ${r.erc.findings} ERC finding(s) (${r.erc.types.join(', ')}); routing does not change it, so they do not block the write`,
+    );
+  }
   if (r.unroutedConnections.length) lines.push('still unrouted:', ...r.unroutedConnections.map((c) => `  ${c}`));
   return lines.join('\n');
 }

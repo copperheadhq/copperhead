@@ -5,12 +5,10 @@
  * with the run). Never writes on a failed, blocked or unclean route.
  */
 import { readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { formatViolations } from '../kicad/report.js';
-import { loadConstraints } from '../memory/constraints.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import type { RunContext } from '../agent/context.js';
-import { describeMissing, discoverRouter, formatNetClassGaps, netClassGaps, routeBoard, RouteError } from '../routing-engine/index.js';
+import { describeMissing, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
 import { markTouched } from './helpers.js';
 
 const blank = (engine: string): Omit<RouterRecord, 'outcome'> => ({
@@ -34,16 +32,21 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
     await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'unavailable', detail: why });
     return { ok: false, text: `not routed; the board was not changed. ${why}` };
   }
-  const project = boardPath.replace(/\.kicad_pcb$/i, '.kicad_pro');
-  const gaps = existsSync(project) ? netClassGaps(await readFile(project, 'utf8'), await loadConstraints(ctx.repoRoot).catch(() => ({}))) : [];
+  const budgets = await layoutBudgets(ctx.repoRoot, boardPath);
+  if ('unreadable' in budgets) {
+    await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'blocked', detail: budgets.unreadable });
+    return { ok: false, text: `not routed; the board was not changed. ${budgets.unreadable}` };
+  }
+  const gaps = budgets.gaps;
   if (gaps.length) {
     const why = formatNetClassGaps(gaps);
     await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'blocked', detail: why });
     return { ok: false, text: `not routed; the board was not changed. Set these net classes in the project .kicad_pro first:\n${why}` };
   }
+  const before = await readFile(boardPath, 'utf8');
   let r;
   try {
-    r = await routeBoard(boardPath, undefined, { config, availability });
+    r = await routeBoard(boardPath, before, { config, availability });
   } catch (e) {
     if (!(e instanceof RouteError)) throw e;
     await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'failed', detail: e.message });
@@ -71,6 +74,11 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
   if (r.unroutedAfter >= r.unroutedBefore) {
     await recordRouterRun(runDir, { ...record, detail: 'no progress; nothing written' });
     return { ok: false, text: `not routed; the board was not changed: the router made no progress (${r.unroutedBefore} unrouted before and after).${leftText}` };
+  }
+  if ((await readFile(boardPath, 'utf8')) !== before) {
+    const why = `${rel} changed on disk while it was being routed`;
+    await recordRouterRun(runDir, { ...record, outcome: 'failed', detail: `${why}; nothing written` });
+    return { ok: false, text: `not routed; the board was not changed: ${why}, so writing the route would discard that edit. Call auto_route again.` };
   }
   await writeFile(boardPath, r.text, 'utf8');
   markTouched(ctx, rel);

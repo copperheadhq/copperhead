@@ -141,13 +141,15 @@ Routes the board's unrouted connections with the configured autorouter (Freerout
 
 Each run writes a transcript under `.copperhead/runs/<ts>/`, with the routed board beside it as `routed.kicad_pcb` whether or not it was written.
 
+"Adds no DRC finding" is judged finding by finding against the board before routing: a finding the board already had does not block the route, and a new one is not excused by an old one of the same type going away. The route is not run while `.copperhead/constraints.json` or the board's `.kicad_pro` will not parse, or while a recorded track-width or clearance budget is not met by the net class it applies to (`outcome: blocked`). `--write` does not write over a board that was saved while it was being routed; route it again. With `--write` it also runs ERC on the configured schematic and reports it beside the route; since routing does not change the schematic, its findings are a warning and do not block the write.
+
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Every connection is routed and the route added no DRC finding. |
 | `1` | Routing left connections open, added a DRC finding, or failed. |
 | `2` | No router can run here (no Java, no Freerouting jar, or no KiCad `pcbnew`). |
 
-With `--json`, prints `outcome` (`routed`, `partial`, `failed`, `blocked` or `unavailable`), `written`, `unroutedBefore`, `unroutedAfter`, `unroutedConnections`, `added` (segments, arcs, vias), `introduced` (DRC finding types the route added), `stitched`, `tidied`, the `router` identity (engine, version, threads, passes, DSN and session hashes), and `wallClockMs`.
+With `--json`, prints `outcome` (`routed`, `partial`, `failed`, `blocked` or `unavailable`), `written`, `unroutedBefore`, `unroutedAfter`, `unroutedConnections`, `added` (segments, arcs, vias), `introduced` (DRC finding types the route added), `stitched`, `tidied`, `erc` (with `--write`: the schematic's ERC result, `null` when no schematic is configured), the `router` identity (engine, version, threads, passes, DSN and session hashes), and `wallClockMs`.
 
 ## `copperhead explain`
 

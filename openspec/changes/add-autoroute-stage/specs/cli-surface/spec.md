@@ -25,6 +25,16 @@
 - **WHEN** `copperhead route --write` runs and the route adds no DRC finding
 - **THEN** the board holds the new copper, and every earlier byte is kept
 
+#### Scenario: Clean is judged finding by finding (AC-24.28)
+
+- **WHEN** a board already has a dangling track, and the route joins it but leaves a new dangling track elsewhere
+- **THEN** the route counts as adding a finding: `--write` does not write it, and the command exits 1; findings the board had before routing, and still has, change neither
+
+#### Scenario: ERC is reported with a write (AC-24.28)
+
+- **WHEN** `copperhead route --write --json` runs on a project whose configured schematic has ERC findings
+- **THEN** the output and the run's transcript carry the schematic's ERC result, and the route is written or not on its DRC alone
+
 ### Requirement: `check` never routes
 
 `copperhead check` (and `verify`) SHALL NOT run the board router, start a Java process, or write tracks, whatever the router's availability. Its unrouted count SHALL be reported as before.

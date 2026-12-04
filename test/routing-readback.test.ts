@@ -48,8 +48,8 @@ afterAll(async () => {
 });
 
 describe('read-back check (AC-24.5)', () => {
-  it('a splice that drops a track fails, naming the difference, and returns no text', async () => {
-    if (!python) return;
+  it('a splice that drops a track fails, naming the difference, and returns no text', async (ctx) => {
+    if (!python) return ctx.skip();
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-readback-'));
     try {
       await copyFile(path.join(FIX, 'placed.kicad_pcb'), path.join(dir, 'b.kicad_pcb'));

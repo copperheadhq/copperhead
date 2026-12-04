@@ -341,7 +341,6 @@ copperhead review [design] --out <dir> [--source …] [--fab …] [--fab-profile
     by SIGINT or SIGTERM.
 
 copperhead explain <refdes|net|pin>
-copperhead route [--write]               # route the board's unrouted connections with the configured autorouter (AC-24.28); no LLM, no network
     Deterministic lookup: a refdes (`U1`) lists value, footprint, pins, and
     connected nets; a net (`GND`) lists attached pins; a pin (`U1.GPIO14` or
     `R2.1`) names the net; a dotted net like `VDD1.8` still resolves as a
@@ -349,6 +348,8 @@ copperhead route [--write]               # route the board's unrouted connection
     and mentions in docs/. No LLM, no network. `--json` emits the same
     structured hit. Unknown queries exit 1 with nearby-name suggestions.
     The REPL exposes the same lookup as `/explain`.
+
+copperhead route [--write]               # route the board's unrouted connections with the configured autorouter (AC-24.28); no LLM, no network
 
 copperhead pcb diff <before> <after> [--blocks <dir>] [--project <id>] [--json]
     What <after> changes relative to <before> (RFC 11 Section 6.11). Each
@@ -834,7 +835,7 @@ AC-23 is held by the open placement change (#497).
 - **AC-24.12 (fully routed completes)** With no unrouted connection and a passing DRC the stage completes, and Draft quality names the router and its version.
 - **AC-24.13 (partial goes back)** A route that leaves connections unrouted writes nothing; the next attempt's prompt names each connection and its net.
 - **AC-24.14 (exhaustion keeps the verified board)** When every attempt's route stays partial, the stage ends on the last verified board.
-- **AC-24.15 (labelled ratsnest)** Without a router, the stage completes unrouted, with Draft quality naming the missing piece, the install hint and the unrouted count.
+- **AC-24.15 (labelled ratsnest)** Without a router, the stage completes unrouted, with Draft quality naming the missing piece, the install hint and the unrouted count. A section that leaves any of these out, or states a count other than the board's, does not complete the stage.
 - **AC-24.16 (unlabelled draft)** Without a router, a Draft quality that does not say so does not complete the stage, and the gap says what to write.
 - **AC-24.17 (budget becomes a rule)** A track-width constraint with `nets` that their net class does not meet keeps the router from running and is named in the attempt's result.
 - **AC-24.18 (rule reaches the copper)** With those nets in a class of the required width, every new track on them is at least that wide.
@@ -846,7 +847,7 @@ AC-23 is held by the open placement change (#497).
 - **AC-24.24 (rollback)** A run that routed and then fails leaves the board byte-identical to its start.
 - **AC-24.25 (recorded)** Every router run records version, threads, passes, both hashes, unrouted counts and outcome in the run's transcript and summary.
 - **AC-24.26 (`doctor`)** `doctor` reports pcbnew Specctra support, Java and the router jar, each with an install hint, as optional: a missing router never makes it exit non-zero.
-- **AC-24.28 (`copperhead route`)** `copperhead route` reports the route of the configured board without writing it; with `--write` it writes only a route that made progress and adds no DRC finding. `--json` carries the outcome, the unrouted counts and connections, the copper added, the findings added and the router identity. It exits 0 only for a full, clean route, and 2 when no router can run.
+- **AC-24.28 (`copperhead route`)** `copperhead route` reports the route of the configured board without writing it; with `--write` it writes only a route that made progress and adds no DRC finding. `--json` carries the outcome, the unrouted counts and connections, the copper added, the findings added and the router identity. It exits 0 only for a full, clean route, and 2 when no router can run. "Clean" means the route adds no DRC finding, matched finding by finding against the board before routing; findings the board already had do not change the exit code, as they do not block `--write`. With `--write` it also runs ERC on the configured schematic and reports the result (`erc` in `--json` and the run's transcript); routing does not change the schematic, so ERC findings are reported and do not block the write.
 - **AC-24.27 (`check` never routes)** `check` starts no router or Java process, leaves the board unchanged, and reports the unrouted count.
 
 ### AC-5 · Viewer (Phase 2 — only if built)

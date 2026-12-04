@@ -16,6 +16,7 @@ on stderr for every call, so callers read the JSON line, not stderr.
 
 It takes only arguments and reads or writes only the paths it is given.
 """
+import collections
 import json
 import sys
 
@@ -650,11 +651,19 @@ def stitch_starved_islands(pcbnew, board, targets):
 
 
 def _track_key(pcbnew, t):
-    """A track, arc or via by its geometry, layer(s) and net name."""
+    """A track, arc or via by its geometry, size, layer(s) and net name.
+
+    Width (and a via's drill and layer pair, an arc's midpoint) are part of
+    it: a wide track laid over a narrow one between the same two points is a
+    second item, not the same one twice.
+    """
     if t.GetClass() == "PCB_VIA":
-        return ("via", t.GetPosition().x, t.GetPosition().y, t.GetNetname())
+        # the effective drill: KiCad's SES import leaves an imported via's own
+        # drill unset (-1, the default), which is the same hole as the board's 0.3 mm
+        return ("via", t.GetPosition().x, t.GetPosition().y, t.GetWidth(pcbnew.F_Cu), t.GetDrillValue(), t.TopLayer(), t.BottomLayer(), t.GetNetname())
     a, b = (t.GetStart().x, t.GetStart().y), (t.GetEnd().x, t.GetEnd().y)
-    return ("track", min(a, b), max(a, b), t.GetLayer(), t.GetNetname())
+    mid = (t.GetMid().x, t.GetMid().y) if t.GetClass() == "PCB_ARC" else None
+    return ("track", min(a, b), max(a, b), mid, t.GetWidth(), t.GetLayer(), t.GetNetname())
 
 
 def copper_record(pcbnew, t):
@@ -680,12 +689,14 @@ def restore_fixed(pcbnew, board, fixed):
     it as fixed. So on the imported copy, each track, arc or via the board had
     before the import and the session does not carry is re-created as it was.
     The splice then sees all the original copper and only the new beside it.
-    Returns how many items.
+    Counted as a multiset, so exact duplicates come back as many times as
+    the board had them. Returns how many items.
     """
-    have = {_track_key(pcbnew, t) for t in board.GetTracks()}
+    have = collections.Counter(_track_key(pcbnew, t) for t in board.GetTracks())
     restored = 0
     for rec in fixed:
-        if rec["key"] in have:
+        if have[rec["key"]] > 0:
+            have[rec["key"]] -= 1
             continue
         if rec["cls"] == "PCB_VIA":
             t = pcbnew.PCB_VIA(board)
@@ -708,7 +719,6 @@ def restore_fixed(pcbnew, board, fixed):
         t.SetNetCode(rec["net"])
         t.SetLocked(rec["locked"])
         board.Add(t)
-        have.add(rec["key"])
         restored += 1
     return restored
 

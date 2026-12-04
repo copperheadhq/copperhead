@@ -15,20 +15,25 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { runDrc } from '../kicad/cli.js';
-import type { CheckReport } from '../kicad/report.js';
+import type { CheckReport, Violation } from '../kicad/report.js';
 import { hasPours, inScratchProject, refreshZoneFills, spliceRegressions, ZoneRefillUnavailableError } from '../kicad/zones.js';
 import { adapterFor, discoverRouter } from './discovery.js';
 import { RouteError, RouterUnavailableError } from './errors.js';
 import { routerEnv } from './process.js';
 import { spliceRoutedCopper } from './splice.js';
 import { dropDangling, exportDsn, importSes, stitchIslands } from './specctra.js';
-import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterEnv } from './types.js';
+import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterAdapter, type RouterAvailability, type RouterEnv } from './types.js';
 
 const RULE_FILES = ['.kicad_pro', '.kicad_dru'];
 
-/** sha256 of a DSN with its first line (which names the scratch path) normalised. */
+/**
+ * sha256 of a DSN with what varies by machine normalised: the first line,
+ * which names the scratch path (quoted or not), and the KiCad build string
+ * in `(host_version "…")`, which differs between builds of one release.
+ */
 export function dsnHash(dsn: string): string {
-  return createHash('sha256').update(dsn.replace(/^\(pcb\s+"[^"]*"/, '(pcb "board.dsn"')).digest('hex');
+  const normal = dsn.replace(/^\(pcb\s+(?:"[^"]*"|\S+)/, '(pcb "board.dsn"').replace(/\(host_version\s+(?:"[^"]*"|[^)\s]+)\)/, '(host_version "")');
+  return createHash('sha256').update(normal).digest('hex');
 }
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -49,17 +54,51 @@ async function refreshed(scratch: string, text: string): Promise<{ text: string;
   }
 }
 
+/**
+ * KiCad's DRC of `board`, a failure to produce one (a board that will not
+ * load, a crash, a timeout) failing the route rather than escaping as a
+ * plain Error past the callers that turn a RouteError into a failed attempt.
+ */
+async function checkedDrc(board: string, what: string): Promise<CheckReport> {
+  try {
+    return await runDrc(board);
+  } catch (e) {
+    throw new RouteError(`KiCad could not check the ${what}: ${(e as Error).message}`);
+  }
+}
+
 /** The DRC of a board text beside `scratch`'s rule files, using the scratch path itself. */
-async function drcOf(scratch: string, text: string): Promise<CheckReport> {
+async function drcOf(scratch: string, text: string, what: string): Promise<CheckReport> {
   await writeFile(scratch, text, 'utf8');
-  return runDrc(scratch);
+  return checkedDrc(scratch, what);
 }
 
 /**
- * Route the board at `boardPath` (or `text`, its content when the caller holds it).
- * Throws RouterUnavailableError before anything is exported when no router can
- * run, and RouteError when routing, the splice or the read-back fails.
+ * The DRC finding types where `after` has a finding `before` did not, as
+ * `type (n vs m)`. Findings are matched by type and their items (description
+ * and position), as a multiset, so a new finding is not hidden by an old one
+ * of the same type going away: the route that joins a dangling stub and
+ * leaves another elsewhere still adds a finding.
  */
+export function newFindings(after: CheckReport, before: CheckReport): string[] {
+  const all = (r: CheckReport): Violation[] => [...r.violations, ...(r.intrinsic ?? [])];
+  const key = (v: Violation): string =>
+    `${v.type}\u0000${v.items
+      .map((i) => `${i.description}@${i.x ?? ''},${i.y ?? ''}`)
+      .sort()
+      .join('\u0000')}`;
+  const left = new Map<string, number>();
+  for (const v of all(before)) left.set(key(v), (left.get(key(v)) ?? 0) + 1);
+  const fresh = new Set<string>();
+  for (const v of all(after)) {
+    const n = left.get(key(v)) ?? 0;
+    if (n > 0) left.set(key(v), n - 1);
+    else fresh.add(v.type);
+  }
+  const count = (r: CheckReport, type: string): number => all(r).filter((v) => v.type === type).length;
+  return [...fresh].sort().map((type) => `${type} (${count(after, type)} vs ${count(before, type)})`);
+}
+
 /**
  * The thermal pads a DRC finds starved that the start board did not, as
  * `<ref>:<pad>:<layer>` for the stitch: from findings such as "Thermal relief
@@ -93,6 +132,12 @@ export function splitPours(report: CheckReport): string[] {
   return [...nets].sort();
 }
 
+/**
+ * Route the board at `boardPath` (or `text`, its content when the caller holds it).
+ * Throws RouterUnavailableError before anything is exported when no router can
+ * run, and RouteError when routing, the splice or the read-back fails: any
+ * other failure on the way is reported as a RouteError too.
+ */
 export async function routeBoard(boardPath: string, text?: string, opts: RouteOptions = {}): Promise<RouteResult> {
   const config = opts.config ?? {};
   const env: RouterEnv = routerEnv(config, opts.env);
@@ -106,13 +151,29 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
   };
   const original = text ?? (await readFile(boardPath, 'utf8'));
 
+  try {
+    return await routeInScratch(boardPath, original, env, availability, adapter, settings);
+  } catch (e) {
+    if (e instanceof RouteError) throw e;
+    throw new RouteError(`routing failed: ${(e as Error).message}`);
+  }
+}
+
+async function routeInScratch(
+  boardPath: string,
+  original: string,
+  env: RouterEnv,
+  availability: Extract<RouterAvailability, { ok: true }>,
+  adapter: RouterAdapter,
+  settings: { threads: number; maxPasses: number; timeoutSec: number },
+): Promise<RouteResult> {
   return inScratchProject(boardPath, original, async (scratch) => {
     const dir = path.dirname(scratch);
     const stem = path.basename(scratch, '.kicad_pcb');
 
     // 1. the router sees current fills
     const before = await refreshed(scratch, original);
-    const startReport = await drcOf(scratch, before.text);
+    const startReport = await drcOf(scratch, before.text, 'board before routing');
     const unroutedBefore = startReport.unrouted ?? 0;
 
     // 2. export, route, import
@@ -138,14 +199,14 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
       const importedText = await readFile(imported, 'utf8');
       const splice = spliceRoutedCopper(before.text, importedText);
       const after = await refreshed(scratch, splice.text);
-      const report = await drcOf(scratch, after.text);
-      const reference = after.refreshed && hasPours(importedText) ? (await refreshed(imported, importedText)).report : await runDrc(imported);
+      const report = await drcOf(scratch, after.text, 'routed board');
+      const reference = after.refreshed && hasPours(importedText) ? (await refreshed(imported, importedText)).report : await checkedDrc(imported, "router's own copy of the routed board");
       const worse = reference ? spliceRegressions(report, reference) : [];
       if (worse.length) {
         throw new RouteError(`KiCad reads the spliced board differently from the routed copy (${worse.join(', ')}); nothing was written`);
       }
       // what routing made worse, against the same board before routing (unrouted aside: that is the point)
-      const introduced = spliceRegressions(report, startReport).filter((w) => !w.startsWith('unconnected items'));
+      const introduced = newFindings(report, startReport);
       return { splice, after, report, introduced };
     };
     let checked = await spliceAndCheck();

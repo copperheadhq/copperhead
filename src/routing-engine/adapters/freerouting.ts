@@ -32,7 +32,8 @@ export const FREEROUTING_HINT =
 export function javaBinary(env: RouterEnv): string {
   const home = env.env.JAVA_HOME?.trim();
   if (home) {
-    const bin = path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+    // absolute, like the jar: the route runs in a scratch directory
+    const bin = path.resolve(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
     if (env.exists(bin)) return bin;
   }
   return 'java';
@@ -50,9 +51,14 @@ export function javaMajor(output: string): number | null {
   return first === 1 && m[2] ? Number(m[2]) : first;
 }
 
-/** The jar: router.freeroutingJar, else COPPERHEAD_FREEROUTING_JAR. Null when neither is set. */
+/**
+ * The jar: router.freeroutingJar, else COPPERHEAD_FREEROUTING_JAR, made
+ * absolute against the launch directory, where discovery checks and probes
+ * it: the route itself runs in a scratch directory. Null when neither is set.
+ */
 export function jarPath(env: RouterEnv): string | null {
-  return env.config.freeroutingJar?.trim() || env.env.COPPERHEAD_FREEROUTING_JAR?.trim() || null;
+  const jar = env.config.freeroutingJar?.trim() || env.env.COPPERHEAD_FREEROUTING_JAR?.trim();
+  return jar ? path.resolve(jar) : null;
 }
 
 /** A release version from the jar's file name (`freerouting-2.1.0.jar` -> `2.1.0`), or `unknown`. */

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { KicadPython, RouterAdapter, RouterAvailability } from '../src/routing-engine/types.js';
+import type { RouteCommandResult } from '../src/commands/route.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';
 import { seededKicadConfig } from './helpers.js';
 
@@ -17,13 +18,14 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null }));
+const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null }));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
     name: 'fake',
     discover: async () => ({ ok: true, version: 'fake-1' }),
     route: async (_dsn, ses) => {
+      await routing.during?.();
       await copyFile(path.join(FIX, routing.session), ses);
       return { version: 'fake-1', exitCode: 0, outputTail: '' };
     },
@@ -39,7 +41,7 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   };
 });
 
-const { runRoute, formatRoute } = await import('../src/commands/route.js');
+const { runRoute, formatRoute, exitPathOf, exitCodeOf } = await import('../src/commands/route.js');
 const { findKicadPython } = await import('../src/routing-engine/discovery.js');
 const { routerEnv } = await import('../src/routing-engine/process.js');
 
@@ -61,6 +63,7 @@ afterAll(async () => {
 beforeEach(() => {
   routing.available = true;
   routing.session = 'routed.ses';
+  routing.during = null;
 });
 
 async function repo(): Promise<string> {
@@ -75,8 +78,8 @@ async function repo(): Promise<string> {
 }
 
 describe('copperhead route', { timeout: 300_000 }, () => {
-  it('reports the route without writing unless --write is given', async () => {
-    if (!routing.python) return;
+  it('reports the route without writing unless --write is given', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const dir = await repo();
     const before = await readFile(path.join(dir, BOARD), 'utf8');
     const r = await runRoute(dir);
@@ -88,8 +91,8 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     expect(formatRoute(r)).toContain('board not written (pass --write to write it)');
   });
 
-  it('leaves its evidence in a run transcript: run-start, router, run-end', async () => {
-    if (!routing.python) return;
+  it('leaves its evidence in a run transcript: run-start, router, run-end', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const dir = await repo();
     await runRoute(dir, { write: true });
     const { readdir } = await import('node:fs/promises');
@@ -104,8 +107,8 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     expect(events[2]!.data).toMatchObject({ exitPath: 'done', written: true, introduced: [] });
   });
 
-  it('--write writes a clean route', async () => {
-    if (!routing.python) return;
+  it('--write writes a clean route', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     const dir = await repo();
     const before = await readFile(path.join(dir, BOARD), 'utf8');
     const r = await runRoute(dir, { write: true });
@@ -115,8 +118,8 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     expect(after).not.toBe(before);
   });
 
-  it('a partial route is reported with what is left, and written only when it made progress', async () => {
-    if (!routing.python) return;
+  it('a partial route is reported with what is left, and written only when it made progress', async (ctx) => {
+    if (!routing.python) return ctx.skip();
     routing.session = 'partial.ses';
     const dir = await repo();
     const r = await runRoute(dir, { write: true });
@@ -134,9 +137,106 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(before);
   });
 
+  it('--write runs the schematic\'s ERC and reports it, without letting its findings block the write (Codex, #545)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const dir = await repo();
+    // a schematic with a finding of its own: routing never changes it
+    await writeFile(path.join(dir, 'demo.kicad_sch'), readFileSync(path.join(FIX, '..', 'open-key', 'hardware', 'open-key.kicad_sch'), 'utf8'), 'utf8');
+    await writeFile(path.join(dir, '.copperhead', 'config.json'), JSON.stringify({ board: BOARD, schematic: 'demo.kicad_sch' }), 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ outcome: 'routed', written: true });
+    expect(r.erc).toMatchObject({ ok: expect.any(Boolean), findings: expect.any(Number) });
+    expect(r.erc!.error).toBeUndefined();
+    expect(formatRoute(r)).toMatch(r.erc!.ok ? /the schematic passes ERC/ : /warning: the schematic has \d+ ERC finding\(s\) .*do not block the write/);
+    // reported only with --write, and in the run's transcript
+    expect((await runRoute(dir)).erc).toBeUndefined();
+    const { readdir } = await import('node:fs/promises');
+    const runs = (await readdir(path.join(dir, '.copperhead', 'runs'))).sort();
+    const events = (await readFile(path.join(dir, '.copperhead', 'runs', runs[0]!, 'transcript.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { type: string; data: Record<string, unknown> });
+    expect(events.at(-1)!.data.erc).toEqual(r.erc);
+  });
+
+  it('without a schematic configured, --write reports erc as null', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const r = await runRoute(await repo(), { write: true });
+    expect(r.erc).toBeNull();
+  });
+
+  it('a constraint registry that will not parse blocks the route, rather than counting as no constraints (review #545, finding 5)', async () => {
+    const dir = await repo();
+    const before = await readFile(path.join(dir, BOARD), 'utf8');
+    await writeFile(path.join(dir, '.copperhead', 'constraints.json'), '{\n<<<<<<< HEAD\n}', 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ ok: false, outcome: 'blocked', written: false });
+    expect(r.error).toContain(path.join('.copperhead', 'constraints.json'));
+    expect(exitPathOf(r)).toBe('route-blocked');
+    expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(before);
+  });
+
+  it('a board with layout constraints and no project file is blocked: it has no net class to carry them (review #545, finding 5)', async () => {
+    const dir = await repo();
+    await rm(path.join(dir, 'demo-board.kicad_pro'));
+    await writeFile(path.join(dir, '.copperhead', 'constraints.json'), JSON.stringify({ 'vcc-width': { kind: 'track-width', nets: ['VCC'], min: 0.5 } }), 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ ok: false, outcome: 'blocked', written: false });
+    expect(r.error).toContain('vcc-width: net VCC is in net class Default, whose track width is not set; it must be at least 0.5 mm');
+  });
+
+  it('does not overwrite a board saved while it was being routed (review #545, finding 7)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const dir = await repo();
+    const edited = (await readFile(path.join(dir, BOARD), 'utf8')) + '\n';
+    routing.during = () => writeFile(path.join(dir, BOARD), edited, 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ outcome: 'routed', written: false });
+    expect(r.error).toContain('changed on disk while it was being routed');
+    expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(edited);
+  });
+
+  it('a board KiCad cannot check fails the route as a router error, with a run-end, instead of throwing (review #545, finding 3)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const dir = await repo();
+    const broken = (await readFile(path.join(dir, BOARD), 'utf8')).replace(/\(footprint /, '(footprint (');
+    await writeFile(path.join(dir, BOARD), broken, 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ ok: false, outcome: 'failed', written: false });
+    expect(r.error).toMatch(/^KiCad could not check the board before routing: /);
+    expect(exitPathOf(r)).toBe('router-error');
+    const { readdir } = await import('node:fs/promises');
+    const runs = await readdir(path.join(dir, '.copperhead', 'runs'));
+    const events = (await readFile(path.join(dir, '.copperhead', 'runs', runs[0]!, 'transcript.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { type: string });
+    expect(events.at(-1)!.type).toBe('run-end');
+    expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(broken);
+  });
+
   it('no board configured fails plainly', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-route-cmd-'));
     dirs.push(dir);
     expect(await runRoute(dir)).toMatchObject({ ok: false, outcome: 'failed', error: 'no board configured in .copperhead/config.json' });
   });
+});
+
+describe('copperhead route exit codes (review #545, finding 12)', () => {
+  const result = (over: Partial<RouteCommandResult>): RouteCommandResult => ({
+    ok: false, outcome: 'partial', written: false, board: BOARD, unroutedBefore: 3, unroutedAfter: 1, unroutedConnections: [], introduced: [], wallClockMs: 0, ...over,
+  } as RouteCommandResult);
+
+  it('0 only for a full route that adds no finding, 2 when no router can run, 1 otherwise', () => {
+    expect(exitCodeOf(result({ ok: true, outcome: 'routed', unroutedAfter: 0 }))).toBe(0);
+    expect(exitCodeOf(result({ outcome: 'unavailable' }))).toBe(2);
+    expect(exitCodeOf(result({ outcome: 'partial' }))).toBe(1);
+    expect(exitCodeOf(result({ outcome: 'routed', unroutedAfter: 0, introduced: ['clearance (1 vs 0)'] }))).toBe(1);
+    expect(exitCodeOf(result({ outcome: 'blocked' }))).toBe(1);
+    expect(exitCodeOf(result({ outcome: 'failed' }))).toBe(1);
+  });
+
+  it('the CLI exits 2, with JSON, when no router is configured', async () => {
+    const dir = await repo();
+    const { execa } = await import('execa');
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const env = { ...process.env, NO_COLOR: '1', COPPERHEAD_FREEROUTING_JAR: path.join(dir, 'no-such-freerouting.jar') };
+    const res = await execa('npx', ['tsx', 'src/cli.ts', '--repo', dir, '--json', 'route'], { cwd: root, reject: false, env });
+    expect(res.exitCode).toBe(2);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, outcome: 'unavailable', written: false });
+  }, 120_000);
 });

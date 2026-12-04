@@ -184,6 +184,10 @@ export function spliceRoutedCopper(original: string, imported: string): CopperSp
   let insert = '';
   for (const c of fresh) {
     if (c.net && !declared.has(c.net)) throw new RouteError(`routed copper is on net "${c.net}", which the board does not have; nothing was spliced`);
+    if (c.kind === 'via' && viaType(c.node) !== 'through') {
+      // the splice writes every via as a through via; a blind or micro via written that way would be wrong copper
+      throw new RouteError(`the router placed a ${viaType(c.node)} via, which copperhead does not splice; nothing was spliced`);
+    }
     const netRef = orig.netByCode.size ? (codeByName.get(c.net) ?? '0') : quote(c.net);
     const n = seen.get(c.key) ?? 0;
     seen.set(c.key, n + 1);
@@ -195,6 +199,13 @@ export function spliceRoutedCopper(original: string, imported: string): CopperSp
   const open = original.indexOf('(kicad_pcb');
   const close = listEnd(original, open) - 1; // the board's own closing paren
   return { text: original.slice(0, close) + insert + original.slice(close), added };
+}
+
+/** A via's type: `blind` or `micro` as a bare flag (`(via blind (at …) …)`) or a `(type …)` child, else `through`. */
+function viaType(item: Item): string {
+  const flag = item.find((x): x is string => typeof x === 'string' && (x === 'blind' || x === 'micro' || x === 'buried'));
+  const typed = atom(child(item, 'type'), 1);
+  return flag ?? (typed && typed !== 'through' ? typed : 'through');
 }
 
 /** Net names a KiCad 10 board (no net table) uses on its pads and copper. */

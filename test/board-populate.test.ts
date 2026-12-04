@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -631,12 +632,15 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   afterEach(() => {
     router.available = false;
   });
-  const withLayoutDoc = async (repo: string): Promise<void> =>
-    writeFile(
+  /** The unavailable label with the board's own unrouted count (AC-24.15), as an agent writes it at finish. */
+  const withLayoutDoc = async (repo: string): Promise<void> => {
+    const unrouted = existsSync(path.join(repo, PCB)) ? ((await runDrc(path.join(repo, PCB))).unrouted ?? 0) : 0;
+    await writeFile(
       path.join(repo, 'docs', 'LAYOUT.md'),
-      '# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable: no Java runtime (install Java 21+); 9 connections unrouted.\n',
+      `# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable: no Java runtime (install Java 21+); ${unrouted} connections unrouted.\n`,
       'utf8',
     );
+  };
 
   it('without a router, Draft quality must say so (AC-24.15, AC-24.16)', async () => {
     const { repo, cleanup } = await draftedProject();
@@ -647,6 +651,10 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
       expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
         /no router can run on this machine, and the "## Draft quality" section in docs\/LAYOUT\.md does not say so: write "router unavailable", the reason and how to install it \(router unavailable: java: no Java runtime was found\. install a Java runtime\), and the unrouted count \(\d+\)/,
       );
+      // the label alone, with no reason or count, is not enough (review #545, finding 8)
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable.\n', 'utf8');
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(/It is missing what is missing \(java\), how to install it, the unrouted count \(\d+\)$/);
       await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
     } finally {
@@ -657,8 +665,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('with a router available, an unrouted board does not complete (AC-24.12)', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       router.available = true;
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
       expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
@@ -703,8 +711,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('the populated board completes it; a renamed or swapped footprint does not', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -724,8 +732,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('a board that fails DRC does not complete it, even with every part and the LAYOUT.md section', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -742,8 +750,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('a pad moved to another net does not complete it, and populate will not keep stale nets', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
       const netlist = parseNetlist(await exportNetlist(path.join(repo, SCH)));
