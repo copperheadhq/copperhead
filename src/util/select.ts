@@ -153,7 +153,14 @@ export async function selectMenu(opts: SelectOptions): Promise<string | null> {
     lineCount = 0;
   };
 
+  // A resize may have cleared the screen under the menu: paint it anew where
+  // the cursor now is instead of moving up over the old copy.
+  const repaintAfterResize = (): void => {
+    lineCount = 0;
+    paint();
+  };
   paint();
+  output.on?.('resize', repaintAfterResize);
 
   const keys = opts.keys ?? stdinKeys(input);
   try {
@@ -186,6 +193,7 @@ export async function selectMenu(opts: SelectOptions): Promise<string | null> {
       }
     }
   } finally {
+    output.off?.('resize', repaintAfterResize);
     erase();
   }
   return null;
