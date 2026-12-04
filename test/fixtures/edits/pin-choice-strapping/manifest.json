@@ -21,7 +21,7 @@
       ]
     },
     "mustMatch": {
-      "docs/PINOUT.md": "\\\\| (?:U1 \\\\| )?\\\\d+ \\\\| (?:GPIO|IO)(1|2|14|18|21) \\\\| KEY_IN \\\\|"
+      "docs/PINOUT.md": "\\| (?:U1 \\| )?\\d+ \\| (?:GPIO|IO)(1|2|14|18|21) \\| KEY_IN \\|"
     },
     "mustNotContain": {
       "docs/PINOUT.md": [

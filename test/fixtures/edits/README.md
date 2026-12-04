@@ -2,7 +2,7 @@
 
 This dataset provides self-contained, ERC- and DRC-clean "before" KiCad projects paired with a `manifest.json` specifying the exact natural language edit instruction and assertions for `copperhead do`.
 
-These fixtures enable repeatable, automated verification of the core agent loop across acceptance criteria AC-3.1 through AC-3.6 without requiring an active LLM API key during fixture inspection and static validation. Starting projects are verified to be ERC- and DRC-clean in `test/edits-fixtures.test.ts`.
+These fixtures enable repeatable, automated verification of the core agent loop across acceptance criteria AC-3.1 through AC-3.6 without requiring an active LLM API key during fixture inspection and static validation. Starting projects are verified to be ERC- and DRC-clean in `test/edits-fixtures.test.ts`; that test reports as skipped (not passed) when `kicad-cli` is not installed.
 
 Fixtures are generated deterministically by `scripts/build-edit-fixtures.ts` and can be regenerated with `npm run fixtures:edits`.
 

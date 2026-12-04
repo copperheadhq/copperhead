@@ -141,10 +141,10 @@ function kicadPcbContent(uuid: string): string {
     (37 "F.SilkS" user "F.Silkscreen")
     (38 "B.Mask" user)
     (39 "F.Mask" user)
-    (40 "User.Drawings" user)
-    (41 "User.Comments" user)
-    (42 "User.Eco1" user)
-    (43 "User.Eco2" user)
+    (40 "Dwgs.User" user "User.Drawings")
+    (41 "Cmts.User" user "User.Comments")
+    (42 "Eco1.User" user "User.Eco1")
+    (43 "Eco2.User" user "User.Eco2")
     (44 "Edge.Cuts" user)
     (45 "Margin" user)
     (46 "B.CrtYd" user "B.Courtyard")
@@ -183,7 +183,7 @@ function kicadPcbContent(uuid: string): string {
   )
   (gr_rect (start 50 50) (end 150 120)
     (stroke (width 0.15) (type default))
-    (fill (type none))
+    (fill none)
     (layer "Edge.Cuts")
     (uuid "${uuid}")
   )
@@ -2098,7 +2098,7 @@ async function buildCase2(): Promise<void> {
         ],
       },
       mustMatch: {
-        'docs/PINOUT.md': '\\\\| (?:U1 \\\\| )?\\\\d+ \\\\| (?:GPIO|IO)(1|2|14|18|21) \\\\| KEY_IN \\\\|',
+        'docs/PINOUT.md': '\\| (?:U1 \\| )?\\d+ \\| (?:GPIO|IO)(1|2|14|18|21) \\| KEY_IN \\|',
       },
       mustNotContain: {
         'docs/PINOUT.md': [
@@ -2249,7 +2249,7 @@ Per-sheet values and reasoning (regulator, charger, RF, ...).
   let ncStr = '';
   noConnectCoords.forEach((c, idx) => {
     const hex = (idx + 1).toString(16).padStart(12, '0');
-    ncStr += `  (no_connect (at ${c[0]} ${c[1]}) (uuid "0b0b0b0b-0000-4000-8000-${hex}"))\\n`;
+    ncStr += `  (no_connect (at ${c[0]} ${c[1]}) (uuid "0b0b0b0b-0000-4000-8000-${hex}"))\n`;
   });
 
   const sch = `(kicad_sch
@@ -2610,7 +2610,7 @@ Per-sheet values and reasoning (regulator, charger, RF, ...).
   let ncStr3 = '';
   noConnectCoords3.forEach((c, idx) => {
     const hex = (idx + 1).toString(16).padStart(12, '0');
-    ncStr3 += `  (no_connect (at ${c[0]} ${c[1]}) (uuid "0b0b0b0b-0000-4000-8000-${hex}"))\\n`;
+    ncStr3 += `  (no_connect (at ${c[0]} ${c[1]}) (uuid "0b0b0b0b-0000-4000-8000-${hex}"))\n`;
   });
 
   const sch = `(kicad_sch
@@ -3285,56 +3285,56 @@ ${ESP32_S3_MINI_SYM}
   (global_label "3V3" (shape input) (at 127 91.44 180) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000001")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 118.4864 91.0286 0)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 118.4864 91.0286 0)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
   (global_label "EN" (shape input) (at 127 93.98 180) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000002")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 120.7317 93.5686 0)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 120.7317 93.5686 0)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
   (global_label "KEY_DAH" (shape input) (at 127 101.6 180) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000003")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 114.7738 101.1886 0)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 114.7738 101.1886 0)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
   (global_label "GND" (shape input) (at 127 109.22 180) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000004")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 118.4864 108.8086 0)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 118.4864 108.8086 0)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
   (global_label "3V3" (shape input) (at 88.9 91.44 90) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify left))
     (uuid "0c0c0c0c-0000-4000-8000-000000000005")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 89.3114 82.4904 90)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 89.3114 82.4904 90)
       (effects (font (size 1.27 1.27)) (justify left) hide)
     )
   )
   (global_label "EN" (shape input) (at 88.9 99.06 270) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000006")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 88.4886 105.8117 90)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 88.4886 105.8117 90)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
   (global_label "KEY_DAH" (shape input) (at 96.52 106.68 90) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify left))
     (uuid "0c0c0c0c-0000-4000-8000-000000000007")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 96.9314 94.4538 90)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 96.9314 94.4538 90)
       (effects (font (size 1.27 1.27)) (justify left) hide)
     )
   )
   (global_label "GND" (shape input) (at 96.52 114.3 270) (fields_autoplaced yes)
     (effects (font (size 1.27 1.27)) (justify right))
     (uuid "0c0c0c0c-0000-4000-8000-000000000008")
-    (property "Intersheetrefs" "\\\${INTERSHEET_REFS}" (at 96.1086 121.0517 90)
+    (property "Intersheetrefs" "\${INTERSHEET_REFS}" (at 96.1086 121.0517 90)
       (effects (font (size 1.27 1.27)) (justify right) hide)
     )
   )
@@ -3452,7 +3452,7 @@ function buildReadme(): string {
 
 This dataset provides self-contained, ERC- and DRC-clean "before" KiCad projects paired with a \`manifest.json\` specifying the exact natural language edit instruction and assertions for \`copperhead do\`.
 
-These fixtures enable repeatable, automated verification of the core agent loop across acceptance criteria AC-3.1 through AC-3.6 without requiring an active LLM API key during fixture inspection and static validation. Starting projects are verified to be ERC- and DRC-clean in \`test/edits-fixtures.test.ts\`.
+These fixtures enable repeatable, automated verification of the core agent loop across acceptance criteria AC-3.1 through AC-3.6 without requiring an active LLM API key during fixture inspection and static validation. Starting projects are verified to be ERC- and DRC-clean in \`test/edits-fixtures.test.ts\`; that test reports as skipped (not passed) when \`kicad-cli\` is not installed.
 
 Fixtures are generated deterministically by \`scripts/build-edit-fixtures.ts\` and can be regenerated with \`npm run fixtures:edits\`.
 

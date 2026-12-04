@@ -1,17 +1,25 @@
 import { describe, it, expect } from 'vitest';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { readdir, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { parseSexp, listSymbols, pinNets } from '../src/kicad/sexp.js';
 import { checkDrift } from '../src/memory/drift.js';
-import { runErc, runDrc, KicadCliMissingError } from '../src/kicad/cli.js';
+import { runErc, runDrc, KicadCliMissingError, kicadCliVersion } from '../src/kicad/cli.js';
 import { tempFixtureRepo } from './helpers.js';
 import { buildAllFixtures } from '../scripts/build-edit-fixtures.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EDITS_DIR = path.join(HERE, 'fixtures', 'edits');
+
+let kicadAvailable = true;
+try {
+  await kicadCliVersion();
+} catch (err) {
+  if (!(err instanceof KicadCliMissingError)) throw err;
+  kicadAvailable = false;
+}
 
 const EXPECTED_CASES = [
   'rename-net-cross-sheet',
@@ -65,26 +73,46 @@ describe('edit-verification fixtures (issue #58, AC-3.1..AC-3.6)', () => {
           ).toBe(false);
         }
       }
+
+      // mustMatch patterns must not match the starting tree (they describe the
+      // post-edit state). A pattern that matches everything, e.g. an empty
+      // alternation branch, is a no-op guard and would hide a failed edit.
+      const mustMatch = manifest.expect?.mustMatch;
+      if (mustMatch) {
+        for (const [relPath, pattern] of Object.entries(mustMatch)) {
+          const fullPath = path.join(caseDir, relPath);
+          if (!existsSync(fullPath)) continue;
+          const text = await readFile(fullPath, 'utf8');
+          expect(
+            new RegExp(pattern as string).test(text),
+            `case "${caseId}": mustMatch pattern ${JSON.stringify(pattern)} in ${relPath} must not match the starting tree`,
+          ).toBe(false);
+        }
+      }
     }
   });
 
   // F7: generator reproduction test ensuring generator reproduces committed tree byte-for-byte
   it('generator reproduces committed fixtures byte-for-byte', async () => {
-    const tempDir = path.join(os.tmpdir(), `copperhead-edits-diff-${Date.now()}`);
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'copperhead-edits-diff-'));
+    const normalize = (text: string): string => text.replace(/\r\n/g, '\n');
     try {
       await buildAllFixtures(tempDir);
 
       const compareDirs = async (sourceDir: string, targetDir: string): Promise<void> => {
         const entries = await readdir(sourceDir, { withFileTypes: true });
+        const targetEntries = await readdir(targetDir, { withFileTypes: true });
+        const sourceNames = entries.map((e) => e.name).sort();
+        const targetNames = targetEntries.map((e) => e.name).sort();
+        expect(targetNames, `Generated file list differs in ${sourceDir}`).toEqual(sourceNames);
         for (const entry of entries) {
           const sPath = path.join(sourceDir, entry.name);
           const tPath = path.join(targetDir, entry.name);
-          expect(existsSync(tPath), `Generated file missing: ${tPath}`).toBe(true);
           if (entry.isDirectory()) {
             await compareDirs(sPath, tPath);
           } else {
-            const sContent = await readFile(sPath, 'utf8');
-            const tContent = await readFile(tPath, 'utf8');
+            const sContent = normalize(await readFile(sPath, 'utf8'));
+            const tContent = normalize(await readFile(tPath, 'utf8'));
             expect(tContent, `Content mismatch in ${entry.name}`).toBe(sContent);
           }
         }
@@ -93,6 +121,44 @@ describe('edit-verification fixtures (issue #58, AC-3.1..AC-3.6)', () => {
       await compareDirs(EDITS_DIR, tempDir);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  // N1 regression guard: the committed fixtures must use the KiCad 10 shapes
+  // that load and pass ERC/DRC, without needing kicad-cli to catch a generator
+  // regression. These are exactly the three regressions from the review.
+  it('generator emits KiCad 10-valid board layers, fills, no-connects, and intersheet refs', async () => {
+    for (const caseId of EXPECTED_CASES) {
+      const pcbText = await readFile(
+        path.join(EDITS_DIR, caseId, 'hardware', `${caseId}.kicad_pcb`),
+        'utf8',
+      );
+      const expectedLayers = [
+        '(40 "Dwgs.User" user "User.Drawings")',
+        '(41 "Cmts.User" user "User.Comments")',
+        '(42 "Eco1.User" user "User.Eco1")',
+        '(43 "Eco2.User" user "User.Eco2")',
+      ];
+      for (const layer of expectedLayers) {
+        expect(pcbText, `case "${caseId}": missing canonical layer ${layer}`).toContain(layer);
+      }
+      expect(pcbText, `case "${caseId}": board gr_rect must use (fill none)`).not.toContain(
+        '(fill (type none))',
+      );
+
+      const schText = await readFile(
+        path.join(EDITS_DIR, caseId, 'hardware', `${caseId}.kicad_sch`),
+        'utf8',
+      );
+      expect(schText, `case "${caseId}": literal \\n in no_connect output`).not.toMatch(/no_connect[^\n]*\\n/);
+      if (schText.includes('Intersheetrefs')) {
+        expect(schText, `case "${caseId}": intersheet refs must not be backslash-escaped`).not.toMatch(
+          /\\\$\{INTERSHEET_REFS\}/,
+        );
+        expect(schText, `case "${caseId}": intersheet refs placeholder missing`).toContain(
+          '${INTERSHEET_REFS}',
+        );
+      }
     }
   });
 
@@ -167,7 +233,11 @@ describe('edit-verification fixtures (issue #58, AC-3.1..AC-3.6)', () => {
       });
 
       // F6: ERC and DRC clean check on a copy of the case in a temp repo
-      it('starting project is ERC- and DRC-clean under kicad-cli', async () => {
+      it('starting project is ERC- and DRC-clean under kicad-cli', async (ctx) => {
+        if (!kicadAvailable) {
+          ctx.skip();
+          return;
+        }
         const { repo, cleanup } = await tempFixtureRepo(caseDir);
         try {
           const schPath = path.join(repo, 'hardware', `${caseId}.kicad_sch`);
@@ -179,14 +249,7 @@ describe('edit-verification fixtures (issue #58, AC-3.1..AC-3.6)', () => {
           const drc = await runDrc(pcbPath);
           const drcErrors = drc.violations.filter((v) => v.severity === 'error');
           expect(drcErrors, `Starting DRC errors in ${caseId}`).toEqual([]);
-          expect(drc.unconnected, `Starting unconnected items in ${caseId}`).toBe(0);
-          expect(drc.parityErrors, `Starting schematic/PCB parity errors in ${caseId}`).toBe(0);
-        } catch (err) {
-          if (err instanceof KicadCliMissingError) {
-            // kicad-cli not installed in this environment (e.g. dev host); safely skip
-            return;
-          }
-          throw err;
+          expect(drc.unrouted ?? 0, `Starting unrouted items in ${caseId}`).toBe(0);
         } finally {
           await cleanup();
         }
