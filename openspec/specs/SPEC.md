@@ -263,7 +263,12 @@ copperhead [repl] ["<change request>"] [--model …] [--allow-dirty]
     without a request refuses and points at `copperhead do`. With no model
     configured anywhere, a TTY session offers an interactive picker (also
     reachable later via /model). Session output mirrors to
-    `.copperhead/runs/repl-<ts>.log` with AC-4.1 redaction applied.
+    `.copperhead/runs/repl-<ts>.log` with AC-4.1 redaction applied. The input
+    wraps by terminal columns (a wide character takes two), the `/` menu never
+    calls a command with arguments or an accepted alias unmatched, and a
+    terminal resize redraws the screen without waiting for a key: history
+    re-wraps, lines cleared by /clear stay cleared, and the redraw waits while
+    a mid-run question is being asked.
 
 copperhead demo [--tour] [--model …] [--dir <path>]
     Print a short tour of what the agent does (`--tour`), or scaffold
