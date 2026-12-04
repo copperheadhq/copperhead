@@ -5,6 +5,7 @@ import { CursorProvider } from '../src/agent/providers/cursor.js';
 import { plainRenderer } from '../src/agent/render.js';
 import { runRepl } from '../src/commands/repl.js';
 import { confirmTty } from '../src/util/confirm.js';
+import { interruptScope } from '../src/util/interrupt.js';
 
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
@@ -81,6 +82,23 @@ describe('a question open when the run is interrupted', () => {
     expect(await answer).toBe(false);
     expect(input.isPaused()).toBe(true);
     expect(input.listenerCount('keypress')).toBeLessThanOrEqual(before);
+  });
+
+  it('hands a Ctrl+C readline swallowed to the open interrupt scope', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    Object.assign(input, { isTTY: true });
+    Object.assign(output, { isTTY: true });
+    output.resume();
+    const scope = interruptScope({ notify: () => {} });
+    try {
+      const answer = confirmTty('continue?', scope.signal, input, output);
+      setTimeout(() => input.write('\x03'), 10);
+      expect(await answer).toBe(false);
+      expect(scope.received()).toBe('SIGINT');
+    } finally {
+      scope.dispose();
+    }
   });
 
   it('still returns a typed yes', async () => {

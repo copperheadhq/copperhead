@@ -967,10 +967,15 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         // The verified commit already exists; discarding it because archive
         // housekeeping failed would be the worse trade, so this is a warning.
         try {
-          const arch = await openspecArchive(repoRoot, ctx.changeId);
+          let arch = await openspecArchive(repoRoot, ctx.changeId);
+          // A terminal sends Ctrl+C to openspec too, so an archive it cut short is run again.
+          if (!arch.ok && (arch.signal === 'SIGINT' || arch.signal === 'SIGTERM' || opts.signal?.aborted)) {
+            arch = await openspecArchive(repoRoot, ctx.changeId);
+            if (!arch.ok) throw new Error(arch.output);
+          }
           await transcript.event('openspec-archive', { changeId: ctx.changeId, ok: arch.ok });
           if (arch.ok && (await isDirty(repoRoot))) {
-            await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`);
+            await commitAllThroughInterrupt(repoRoot, `copperhead: archive change ${ctx.changeId}`, commit);
           }
         } catch (err) {
           const message = (err as Error).message;
