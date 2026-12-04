@@ -34,7 +34,7 @@ export interface CatalogSkill {
   isComplete: (
     ctx: RunContext,
     args: Record<string, unknown>,
-    results?: readonly SkillToolCall[],
+    results: readonly SkillToolCall[],
   ) => Promise<boolean> | boolean;
   maxTurns?: number;
 }
@@ -58,7 +58,7 @@ export interface SkillInit {
   isComplete: (
     ctx: RunContext,
     args: Record<string, unknown>,
-    results?: readonly SkillToolCall[],
+    results: readonly SkillToolCall[],
   ) => Promise<boolean> | boolean;
   maxTurns?: number;
   gate?: (ctx: RunContext) => boolean;

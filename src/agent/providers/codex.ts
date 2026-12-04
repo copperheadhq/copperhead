@@ -77,7 +77,6 @@ export class CodexProvider implements Provider {
   isolated(): Provider {
     return new CodexProvider({
       ...(this.model ? { model: this.model } : {}),
-      ...(this.ownsWorkingDirectory || !this.workingDirectory ? {} : { workingDirectory: this.workingDirectory }),
       client: this.client,
     });
   }

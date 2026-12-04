@@ -19,14 +19,9 @@ export default defineSkill({
 Call the available tools to gather ERC, DRC (only if a board is configured; otherwise skip), drift, and the net list. Optionally export an SVG of the schematic.
 Do not edit any file. Do not call finish. When you have those results, stop calling tools.`,
   isComplete: (ctx, _args, results) => {
-    const hasErc =
-      results !== undefined ? results.some((r) => r.name === 'run_erc' && !r.result.error) : ctx.lastErc !== null;
-    const hasDrc =
-      results !== undefined
-        ? results.some((r) => r.name === 'run_drc' && !r.result.error)
-        : ctx.lastDrc !== null || ctx.reportDrc != null;
-    const hasDrift =
-      results !== undefined ? results.some((r) => r.name === 'check_drift' && !r.result.error) : ctx.lastDrift != null;
+    const hasErc = results.some((r) => r.name === 'run_erc' && !r.result.error);
+    const hasDrc = results.some((r) => r.name === 'run_drc' && !r.result.error);
+    const hasDrift = results.some((r) => r.name === 'check_drift' && !r.result.error);
     return (!ctx.config.schematic || hasErc) && (!ctx.config.board || hasDrc) && (!ctx.config.schematic || hasDrift);
   },
 });

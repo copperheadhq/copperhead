@@ -36,7 +36,7 @@ class ScriptedProvider implements Provider {
   readonly name = 'scripted';
   private i = 0;
   calls = 0;
-  constructor(private readonly turns: Turn[]) { }
+  constructor(private readonly turns: Turn[]) {}
   async chat(): Promise<Turn> {
     this.calls++;
     const t = this.turns[Math.min(this.i, this.turns.length - 1)]!;
@@ -385,7 +385,7 @@ describe('tool-registry catalog', () => {
       await writeFile(
         path.join(repo, ctx.config.schematic),
         '(kicad_sch (version 20231120) (generator "test") (lib_symbols (symbol "NoSuchLib9x:Widget" ' +
-        '(pin passive line (at 0 0 0) (length 2.54) (name "A") (number "1")))))\n',
+          '(pin passive line (at 0 0 0) (length 2.54) (name "A") (number "1")))))\n',
       );
       const env = await dispatchToolResult(ctx, 'verify_symbols', {});
       expect(flatten(env)).toContain('0 issue(s) to reconcile');
@@ -494,7 +494,7 @@ describe('tool-registry catalog', () => {
         name: 'hung',
         async chat() {
           calls++;
-          return new Promise<Turn>(() => { });
+          return new Promise<Turn>(() => {});
         },
         async close() {
           closes++;
@@ -978,6 +978,117 @@ describe('tool-registry catalog', () => {
         expect(curCalls[2]!.prompt).toContain('OUTER_FOLLOWUP');
         expect(curCalls[2]!.prompt).not.toContain('OUTER_REQ');
         await cur.close();
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
+  it('CachingProvider around a stateless provider reuses the same instance without closing it', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'copperhead-skill-stateless-cache-'));
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        let chats = 0;
+        let closes = 0;
+        const inner: Provider = {
+          name: 'stateless',
+          async chat() {
+            chats++;
+            return reportTurn();
+          },
+          async close() {
+            closes++;
+          },
+        };
+        const cached = new CachingProvider(inner, cacheDir);
+        expect(cached.isolated()).toBe(cached);
+
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: cached });
+        expect(env.ok).toBe(true);
+        expect(chats).toBe(1);
+        expect(closes).toBe(0);
+      } finally {
+        await rm(cacheDir, { recursive: true, force: true });
+        await cleanup();
+      }
+    });
+  });
+
+  it('a hung isolated child closes only the child provider on timeout', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      const ctx = await makeCtx(repo);
+      ctx.config.turnTimeoutMs = 10;
+      let parentCloses = 0;
+      let childCloses = 0;
+      let childCalls = 0;
+      const parent: Provider = {
+        name: 'isolated-parent',
+        async chat() {
+          throw new Error('parent chat must not be called');
+        },
+        async close() {
+          parentCloses++;
+        },
+        isolated() {
+          return {
+            name: 'isolated-child',
+            async chat() {
+              childCalls++;
+              return new Promise<Turn>(() => {});
+            },
+            async close() {
+              childCloses++;
+            },
+          };
+        },
+      };
+      const env = await dispatchToolResult(ctx, 'generate_report', {}, { provider: parent });
+      expect(env.ok).toBe(false);
+      expect(env.error?.kind).toBe('exception');
+      expect(flatten(env)).toContain('turn exceeded');
+      expect(childCalls).toBe(4);
+      // 4 watchdog timeout aborts + 1 final subProvider teardown in finally
+      expect(childCloses).toBe(5);
+      expect(parentCloses).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('an isolated child whose close() rejects still returns the completed skill envelope', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        let childCloseCalls = 0;
+        const parent: Provider = {
+          name: 'isolated-parent',
+          async chat() {
+            throw new Error('parent chat must not be called');
+          },
+          isolated() {
+            return {
+              name: 'isolated-child',
+              async chat() {
+                return reportTurn();
+              },
+              async close() {
+                childCloseCalls++;
+                throw new Error('cleanup failed');
+              },
+            };
+          },
+        };
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: parent });
+        expect(env.ok).toBe(true);
+        expect(env.summary).toBe('design report');
+        expect(childCloseCalls).toBe(1);
       } finally {
         await cleanup();
       }
