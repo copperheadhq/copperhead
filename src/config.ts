@@ -125,7 +125,8 @@ export function configPath(repoRoot: string): string {
 function parseConfig(file: string, text: string): Partial<CopperheadConfig> {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    // Windows PowerShell 5 and some editors save UTF-8 with a byte order mark.
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (err) {
     throw new SyntaxError(`${file} is not valid JSON: ${(err as Error).message}`);
   }

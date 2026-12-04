@@ -33,6 +33,10 @@ describe('loadConfig on a bad config.json', () => {
     expect((err as Error).message).toBe(`${configPath(repo)} must hold a JSON object`);
   });
 
+  it('reads a config saved with a UTF-8 byte order mark', async () => {
+    expect((await loadConfig(await repoWith('\uFEFF{"docs": "design/"}'))).docs).toBe('design/');
+  });
+
   it('still accepts an empty object', async () => {
     expect((await loadConfig(await repoWith('{}'))).schematic).toBeNull();
   });
