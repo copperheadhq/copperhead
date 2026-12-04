@@ -537,6 +537,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.3** With a BOM.md value edited to disagree with the schematic (e.g. wrong resistor value): drift check fails and names the doc, the claim, and the actual value.
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
+- **AC-2.6** With a schematic that has symbols and no `BOM.md` or no `PINOUT.md` in the configured docs directory, the drift check fails and names the missing path. A missing `BOM.md` that the parts manifest check already reports is listed once.
 
 ### AC-17 · `copperhead explain`
 
