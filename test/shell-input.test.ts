@@ -125,6 +125,33 @@ describe('option picker during a resize', () => {
   });
 });
 
+describe('option picker at startup, where nothing else clears the screen', () => {
+  // Title, key help, blank, one item, blank: the item row is 44 columns, so it takes three rows at 20.
+  const items = [{ value: 'a', label: 'a', description: 'x'.repeat(30) }];
+  const resized = async (clearedOnResize: boolean): Promise<string> => {
+    const out = fakeOut(80);
+    let after = '';
+    const keys = async function* (): AsyncGenerator<string> {
+      const mark = out.written.length;
+      out.columns = 20;
+      out.emit('resize');
+      after = out.written.slice(mark);
+      yield '\x1b';
+    };
+    await selectMenu({ title: 'Pick one', items, output: out, keys: keys(), clearedOnResize });
+    return after;
+  };
+
+  it('moves up over the re-wrapped old copy before painting again', async () => {
+    // At 20 columns: title 1, key help (36) 2, blank 1, item 3, blank 1.
+    expect(await resized(false)).toMatch(/^\x1b\[8A\r\x1b\[J/);
+  });
+
+  it('only paints when the caller already cleared the screen', async () => {
+    expect(await resized(true)).not.toMatch(/\x1b\[\d+A/);
+  });
+});
+
 describe('emoji clusters', () => {
   it('measures one cluster as one double-width character', () => {
     for (const e of ['❤️', '👨‍👩‍👧', '👍🏽', '🇮🇳', '1️⃣']) expect(visibleWidth(e), e).toBe(2);

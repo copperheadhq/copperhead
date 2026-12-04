@@ -3,6 +3,7 @@
  * Renders an in-place "dropdown" navigable with ↑/↓ + Enter.
  */
 
+import { visibleWidth } from '../agent/box.js';
 import { copper, dim } from '../agent/theme.js';
 
 export interface SelectItem {
@@ -18,6 +19,8 @@ export interface SelectOptions {
   output?: NodeJS.WriteStream;
   /** Injected key stream for tests. */
   keys?: AsyncIterable<string>;
+  /** The caller clears the screen on resize, so no old copy of the menu is left to paint over. */
+  clearedOnResize?: boolean;
 }
 
 const HIDE = '\x1b[?25l';
@@ -126,7 +129,13 @@ export async function selectMenu(opts: SelectOptions): Promise<string | null> {
   const output = opts.output ?? process.stdout;
   const title = opts.title ?? 'Select';
   let index = 0;
+  /** Terminal rows the menu covers, and the lines on them. */
   let lineCount = 0;
+  let painted: string[] = [];
+
+  /** Rows `lines` take at the current width: the terminal wraps a longer line. */
+  const rowsOf = (lines: string[]): number =>
+    lines.reduce((n, l) => n + Math.max(1, Math.ceil(visibleWidth(l) / (output.columns || Infinity))), 0);
 
   const paint = (): void => {
     const lines = menuLines(title, items, index);
@@ -138,7 +147,8 @@ export async function selectMenu(opts: SelectOptions): Promise<string | null> {
     for (const line of lines) {
       output.write(CLEAR_LINE + line + '\n');
     }
-    lineCount = lines.length;
+    painted = lines;
+    lineCount = rowsOf(lines);
   };
 
   const erase = (): void => {
@@ -153,9 +163,10 @@ export async function selectMenu(opts: SelectOptions): Promise<string | null> {
     lineCount = 0;
   };
 
-  // A resize may have cleared the screen under the menu: paint it anew where
-  // the cursor now is instead of moving up over the old copy.
+  // On a cleared screen, paint where the cursor now is. Otherwise the old copy
+  // is still above it, re-wrapped to the new width: move up over it and erase.
   const repaintAfterResize = (): void => {
+    if (!opts.clearedOnResize) output.write(`\x1b[${rowsOf(painted)}A\r\x1b[J`);
     lineCount = 0;
     paint();
   };
