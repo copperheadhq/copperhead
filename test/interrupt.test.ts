@@ -105,12 +105,15 @@ describe('interrupting a run', () => {
   it('ends a run that is waiting on a confirmation', async () => {
     await repoWith(async (repo) => {
       const stop = new AbortController();
-      const confirm = (): Promise<boolean> => {
+      let handed: AbortSignal | undefined;
+      const confirm = (_question: string, signal?: AbortSignal): Promise<boolean> => {
+        handed = signal;
         setTimeout(() => stop.abort(), 20);
         return new Promise(() => {});
       };
       const res = await run(repo, script(unlock, hang), stop.signal, { interactive: true, confirm });
       expect(res.exitPath).toBe('interrupted');
+      expect(handed).toBe(stop.signal);
       expect(await status(repo)).toBe('');
     });
   }, 20_000);

@@ -642,7 +642,7 @@ describe('runRepl', () => {
       runRequest,
     });
     expect(res).toEqual({ ok: true, turns: 1 });
-    expect(runRequest).toHaveBeenCalledWith('add ESD diodes', expect.any(Function), expect.anything());
+    expect(runRequest).toHaveBeenCalledWith('add ESD diodes', expect.any(Function), expect.anything(), expect.any(AbortSignal));
   });
 
   it('handles /help /demo /examples /model /check /quit on a TTY', async () => {

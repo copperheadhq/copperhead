@@ -2,9 +2,9 @@
 import { Command } from 'commander';
 import { setMaxListeners } from 'node:events';
 import { createRequire } from 'node:module';
-import { createInterface } from 'node:readline/promises';
 import { loadConfig, resolveModel, type ModelSource } from './config.js';
-import { interruptExitCode, interruptOwned, interruptScope } from './util/interrupt.js';
+import { interruptExitCode, interruptScope } from './util/interrupt.js';
+import { confirmTty } from './util/confirm.js';
 import { pickModel } from './util/select.js';
 import { runInit, InitError } from './memory/scaffold.js';
 import { runCheck } from './commands/check.js';
@@ -41,30 +41,14 @@ const { version } = createRequire(import.meta.url)('../package.json') as { versi
 
 const program = new Command();
 
-async function confirmTty(question: string): Promise<boolean> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  // readline swallows Ctrl+C while it reads; hand it to the run that can roll back.
-  if (interruptOwned()) {
-    rl.on('SIGINT', () => {
-      // Emitted in this tick: a signal sent through the OS can arrive after the
-      // closed readline has left nothing to keep the process alive.
-      process.emit('SIGINT', 'SIGINT');
-      rl.close();
-    });
-  }
-  const answer = await rl.question(`${question} [y/N] `);
-  rl.close();
-  return /^y(es)?$/i.test(answer.trim());
-}
-
 /**
  * Attended runs get a decision point instead of a rollback when the turn
  * budget runs out (issue #15). Non-TTY (CI, pipes) keeps fail-and-restore.
  */
-function budgetContinuePrompt(): ((stats: BudgetExhaustedStats) => Promise<number>) | undefined {
+function budgetContinuePrompt(): ((stats: BudgetExhaustedStats, signal?: AbortSignal) => Promise<number>) | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
-  return async (stats) =>
-    (await confirmTty(budgetPromptText(stats))) ? budgetExtraTurns(stats) : 0;
+  return async (stats, signal) =>
+    (await confirmTty(budgetPromptText(stats), signal)) ? budgetExtraTurns(stats) : 0;
 }
 
 program
@@ -132,7 +116,7 @@ program
           ...(continuePrompt ? { onBudgetExhausted: continuePrompt } : {}),
           renderer,
         });
-        process.exit(res.ok ? (process.exitCode ?? 0) : 1);
+        process.exit(res.exitCode ?? (res.ok ? 0 : 1));
       } catch (err) {
         console.error((err as Error).message);
         process.exit(1);
