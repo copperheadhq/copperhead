@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -121,12 +120,33 @@ export function configPath(repoRoot: string): string {
   return path.join(repoRoot, CONFIG_DIR, 'config.json');
 }
 
+/** The config's text, or null when there is none. One that is there but unreachable throws. */
+async function readConfig(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    // Node's own EISDIR message does not name the path.
+    if (code === 'EISDIR') throw new Error(`${file} is a directory`, { cause: err });
+    if (code !== 'ENOENT') throw err;
+    // ENOENT also covers a dangling symlink and, on Windows, a parent that is a file.
+    const dir = path.dirname(file);
+    const there = (p: string) => lstat(p).then(() => true, () => false);
+    const brokenDir = (await there(dir)) && !(await stat(dir).then((s) => s.isDirectory(), () => false));
+    if (brokenDir || (await there(file))) {
+      throw new Error(`${brokenDir ? dir : file} cannot be read: a dangling symlink, or not a directory`, { cause: err });
+    }
+    return null;
+  }
+}
+
 export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
   const p = configPath(repoRoot);
-  if (!existsSync(p)) {
+  const text = await readConfig(p);
+  if (text === null) {
     return { schematic: null, board: null, ...DEFAULTS };
   }
-  const raw = JSON.parse(await readFile(p, 'utf8')) as Partial<CopperheadConfig>;
+  const raw = JSON.parse(text) as Partial<CopperheadConfig>;
   // A zero/negative/non-integer stage budget would exhaust the stage on turn 0;
   // drop such entries rather than let a config typo stall the pipeline.
   const stageMaxTurns = Object.fromEntries(
