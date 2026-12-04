@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { availableTools, dispatchTool, dispatchToolResult, registry, runSkillSubRun } from '../src/agent/tools.js';
 import { flatten } from '../src/agent/envelope.js';
-import { defineSkill } from '../src/capabilities/define.js';
+import { defineSkill, type CatalogTool } from '../src/capabilities/define.js';
 import { ToolRegistry } from '../src/agent/registry.js';
 import {
   runSkill,
@@ -83,21 +83,28 @@ const reportTurn = (): Turn => ({
 });
 
 /** Temporarily stub `run_erc` and `run_drc` so skill tests run deterministically without `kicad-cli`. */
-async function withStubbedChecks<T>(fn: () => Promise<T>): Promise<T> {
+async function withStubbedChecks<T>(
+  fn: () => Promise<T>,
+  overrides: { erc?: CatalogTool['handler']; drc?: CatalogTool['handler'] } = {},
+): Promise<T> {
   const erc = registry.get('run_erc');
   const drc = registry.get('run_drc');
   if (erc?.kind !== 'tool' || drc?.kind !== 'tool') throw new Error('missing check tools');
   const origErc = erc.handler;
   const origDrc = drc.handler;
   try {
-    erc.handler = async (runCtx) => {
-      runCtx.lastErc = { ok: true, source: 'erc', violations: [] };
-      return { ok: true, summary: 'ERC: clean', viewHint: 'diagnostic' };
-    };
-    drc.handler = async (runCtx) => {
-      runCtx.lastDrc = { ok: true, source: 'drc', violations: [] };
-      return { ok: true, summary: 'DRC: clean', viewHint: 'diagnostic' };
-    };
+    erc.handler =
+      overrides.erc ??
+      (async (runCtx) => {
+        runCtx.lastErc = { ok: true, source: 'erc', violations: [] };
+        return { ok: true, summary: 'ERC: clean', viewHint: 'diagnostic' };
+      });
+    drc.handler =
+      overrides.drc ??
+      (async (runCtx) => {
+        runCtx.lastDrc = { ok: true, source: 'drc', violations: [] };
+        return { ok: true, summary: 'DRC: clean', viewHint: 'diagnostic' };
+      });
     return await fn();
   } finally {
     erc.handler = origErc;
@@ -154,6 +161,66 @@ describe('tool-registry catalog', () => {
         await cleanup();
       }
     });
+  });
+
+  it('generate_report stays incomplete when a required check returns a typed error, even with parent results set', async () => {
+    await withStubbedChecks(
+      async () => {
+        const { repo, cleanup } = await tempFixtureRepo();
+        try {
+          await runInit({ repoRoot: repo });
+          const ctx = await makeCtx(repo);
+          ctx.lastErc = { ok: true, source: 'erc', violations: [] };
+          ctx.lastDrc = { ok: true, source: 'drc', violations: [] };
+          ctx.lastDrift = 'drift: clean';
+          const provider = new ScriptedProvider([reportTurn()]);
+          const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider });
+          expect(env.ok).toBe(false);
+          expect(env.summary).toBe('design report incomplete');
+          expect(provider.calls).toBe(8);
+          expect(env.detail).toContain('run_erc:');
+          expect(env.detail).toContain('kicad-cli crashed');
+        } finally {
+          await cleanup();
+        }
+      },
+      {
+        erc: async () => {
+          throw new Error('kicad-cli crashed');
+        },
+      },
+    );
+  });
+
+  it('generate_report completes in one turn when checks return ok: false without a typed error', async () => {
+    await withStubbedChecks(
+      async () => {
+        const { repo, cleanup } = await tempFixtureRepo();
+        try {
+          await runInit({ repoRoot: repo });
+          const ctx = await makeCtx(repo);
+          const provider = new ScriptedProvider([reportTurn(), reportTurn()]);
+          const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider });
+          expect(env.ok).toBe(true);
+          expect(env.summary).toBe('design report');
+          expect(provider.calls).toBe(1);
+          expect(env.detail).toContain('ERC: 2 violation(s)');
+          expect(env.detail).toContain('DRC: 1 violation(s)');
+        } finally {
+          await cleanup();
+        }
+      },
+      {
+        erc: async (runCtx) => {
+          runCtx.lastErc = { ok: false, source: 'erc', violations: [] };
+          return { ok: false, summary: 'ERC: 2 violation(s)', detail: 'unconnected pin', viewHint: 'diagnostic' };
+        },
+        drc: async (runCtx) => {
+          runCtx.lastDrc = { ok: false, source: 'drc', violations: [] };
+          return { ok: false, summary: 'DRC: 1 violation(s)', detail: 'clearance', viewHint: 'diagnostic' };
+        },
+      },
+    );
   });
 
   it('a skill whose own isComplete is already satisfied skips provider calls', async () => {
