@@ -249,7 +249,8 @@ export class KeyReader {
       // so the user can interrupt the turn; swallow everything else so typed
       // keys are neither queued nor echoed.
       if (this.paused) {
-        if (String(c).includes('\x03')) process.kill(process.pid, 'SIGINT');
+        // Emitted, not killed: Windows ends the process on process.kill without running listeners.
+        if (String(c).includes('\x03')) process.emit('SIGINT', 'SIGINT');
         return;
       }
       this.clearEscTimer();
