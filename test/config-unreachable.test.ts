@@ -41,7 +41,8 @@ describe('loadConfig on a config that exists but cannot be reached', () => {
   it('refuses a .copperhead that is not a directory', async () => {
     const repo = await emptyRepo();
     await writeFile(path.join(repo, '.copperhead'), 'x', 'utf8');
-    await expect(loadConfig(repo)).rejects.toThrow('config.json');
+    // POSIX fails with ENOTDIR naming config.json; Windows gives ENOENT, and the message names .copperhead.
+    await expect(loadConfig(repo)).rejects.toThrow(path.join(repo, '.copperhead'));
   });
 
   it('names a config.json that is a directory', async () => {
