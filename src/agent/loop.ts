@@ -81,12 +81,13 @@ export interface RunOptions {
   allowDirty?: boolean;
   dryRun?: boolean;
   interactive?: boolean;
-  confirm?: (q: string) => Promise<boolean>;
+  /** `signal` aborts when the run is interrupted: close the question then. */
+  confirm?: (q: string, signal?: AbortSignal) => Promise<boolean>;
   /**
    * Called when the turn budget runs out. Returns the number of extra turns to
    * grant (0 fails the run as before). Absent means non-interactive: fail.
    */
-  onBudgetExhausted?: (stats: BudgetExhaustedStats) => Promise<number>;
+  onBudgetExhausted?: (stats: BudgetExhaustedStats, signal?: AbortSignal) => Promise<number>;
   /** Extra prompt appended for pipeline stages (Mode A). */
   stagePrompt?: string;
   /** Test seam: bypass makeProvider. */
@@ -320,9 +321,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     }
   }
   // A question left open by an interrupt reads as "no"; the loop then rolls back.
-  const ask = opts.confirm ?? (async () => true);
+  const ask: NonNullable<RunOptions['confirm']> = opts.confirm ?? (async () => true);
   const confirm = (question: string): Promise<boolean> =>
-    abortable(ask(question), opts.signal).catch((e: unknown) => {
+    abortable(ask(question, opts.signal), opts.signal).catch((e: unknown) => {
       if (opts.signal?.aborted) return false;
       throw e;
     });
@@ -566,7 +567,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       let extra = 0;
       if (opts.onBudgetExhausted) {
         try {
-          extra = Math.floor(await abortable(opts.onBudgetExhausted(exhaustStats), opts.signal));
+          extra = Math.floor(await abortable(opts.onBudgetExhausted(exhaustStats, opts.signal), opts.signal));
         } catch {
           // A broken prompt (stdin closed mid-question, dying terminal) must
           // read as "declined" and take the preserve-and-restore path below,

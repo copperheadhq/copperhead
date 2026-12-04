@@ -39,6 +39,14 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** Ctrl+C is pressed during a run in `repl`
 - **THEN** the run is rolled back and the shell returns to its prompt
 
+#### Scenario: Seeded non-TTY shell run (AC-3.27)
+- **WHEN** SIGINT or SIGTERM arrives during `repl "<request>"` without a TTY
+- **THEN** the run is rolled back and the process exits 130 or 143
+
+#### Scenario: Interrupt while a provider or a question is starting (AC-3.27)
+- **WHEN** the signal arrives while a provider is still preparing its subprocess, or while a question is open
+- **THEN** no subprocess starts afterwards, and the question stops reading input
+
 #### Scenario: Ctrl+C after finish was accepted
 - **WHEN** the signal arrives after `finish` has been accepted
 - **THEN** the run commits as usual
