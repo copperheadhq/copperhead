@@ -37,6 +37,17 @@ describe('loadConfig on a bad config.json', () => {
     expect((await loadConfig(await repoWith('\uFEFF{"docs": "design/"}'))).docs).toBe('design/');
   });
 
+  it.each([
+    ['little', Buffer.from('\uFEFF{}', 'utf16le')],
+    ['big', Buffer.from('\uFEFF{}', 'utf16le').swap16()],
+  ])('says a UTF-16 %s-endian config is UTF-16', async (_order, bytes) => {
+    const repo = await repoWith('{}');
+    await writeFile(configPath(repo), bytes);
+    const err = await loadConfig(repo).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyntaxError);
+    expect((err as Error).message).toBe(`${configPath(repo)} is saved as UTF-16; save it as UTF-8`);
+  });
+
   it('still accepts an empty object', async () => {
     expect((await loadConfig(await repoWith('{}'))).schematic).toBeNull();
   });
