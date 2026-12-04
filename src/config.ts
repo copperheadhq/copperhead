@@ -121,12 +121,31 @@ export function configPath(repoRoot: string): string {
   return path.join(repoRoot, CONFIG_DIR, 'config.json');
 }
 
+/** Throws SyntaxError for bad content: doctor tells it apart from an unreadable file. */
+function parseConfig(file: string, text: string): Partial<CopperheadConfig> {
+  // A UTF-16 byte order mark (Windows PowerShell 5's `>`) decodes as two replacement characters.
+  if (text.startsWith('\uFFFD\uFFFD')) {
+    throw new SyntaxError(`${file} is saved as UTF-16; save it as UTF-8`);
+  }
+  let value: unknown;
+  try {
+    // Some editors, and PowerShell 5's `-Encoding utf8`, save UTF-8 with a byte order mark.
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch (err) {
+    throw new SyntaxError(`${file} is not valid JSON: ${(err as Error).message}`);
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new SyntaxError(`${file} must hold a JSON object`);
+  }
+  return value as Partial<CopperheadConfig>;
+}
+
 export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
   const p = configPath(repoRoot);
   if (!existsSync(p)) {
     return { schematic: null, board: null, ...DEFAULTS };
   }
-  const raw = JSON.parse(await readFile(p, 'utf8')) as Partial<CopperheadConfig>;
+  const raw = parseConfig(p, await readFile(p, 'utf8'));
   // A zero/negative/non-integer stage budget would exhaust the stage on turn 0;
   // drop such entries rather than let a config typo stall the pipeline.
   const stageMaxTurns = Object.fromEntries(
