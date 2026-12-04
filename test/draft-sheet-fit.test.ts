@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, cp, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, cp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
@@ -646,4 +646,90 @@ describe('masonry wrap: groups dealt to columns that each stack their own (AC-16
     expect(performance.now() - t0).toBeLessThan(10_000);
     expectInsideFrame(model);
   }, 60000);
+});
+
+describe('overflowing group termination (#568)', () => {
+  function wideIcLibrary(halfWidthMm: number): string {
+    const pinX = (halfWidthMm + 2.54).toFixed(2);
+    return `(kicad_symbol_lib
+\t(version 20231120)
+\t(generator "copperhead-test")
+\t(symbol "WideIC"
+\t\t(pin_names (offset 1.016))
+\t\t(exclude_from_sim no)
+\t\t(in_bom yes)
+\t\t(on_board yes)
+\t\t(property "Reference" "U" (at 0 12.7 0) (effects (font (size 1.27 1.27))))
+\t\t(property "Value" "WideIC" (at 0 -12.7 0) (effects (font (size 1.27 1.27))))
+\t\t(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+\t\t(property "Datasheet" "~" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+\t\t(symbol "WideIC_0_1"
+\t\t\t(rectangle (start -${halfWidthMm.toFixed(2)} 10.16) (end ${halfWidthMm.toFixed(2)} -10.16)
+\t\t\t\t(stroke (width 0.254) (type default))
+\t\t\t\t(fill (type background))
+\t\t\t)
+\t\t)
+\t\t(symbol "WideIC_1_1"
+\t\t\t(pin power_in line (at -${pinX} 5.08 0) (length 2.54)
+\t\t\t\t(name "VCC" (effects (font (size 1.27 1.27))))
+\t\t\t\t(number "1" (effects (font (size 1.27 1.27))))
+\t\t\t)
+\t\t\t(pin power_in line (at -${pinX} -5.08 0) (length 2.54)
+\t\t\t\t(name "GND" (effects (font (size 1.27 1.27))))
+\t\t\t\t(number "2" (effects (font (size 1.27 1.27))))
+\t\t\t)
+\t\t\t(pin bidirectional line (at ${pinX} 0 180) (length 2.54)
+\t\t\t\t(name "IO" (effects (font (size 1.27 1.27))))
+\t\t\t\t(number "3" (effects (font (size 1.27 1.27))))
+\t\t\t)
+\t\t)
+\t)
+)
+`;
+  }
+
+  async function draftWideIc(halfWidthMm: number, paperHint?: string) {
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-overflow-'));
+    try {
+      await writeFile(path.join(repo, 'WideLib.kicad_sym'), wideIcLibrary(halfWidthMm), 'utf8');
+      const intent: SchematicIntent = {
+        version: 1,
+        parts: [
+          { ref: 'U1', libId: 'WideLib:WideIC', value: 'WideIC', group: 'MAIN' },
+          { ref: 'C1', libId: 'Device:C', value: '100n', group: 'MAIN' },
+        ],
+        nets: [
+          { name: 'VCC', pins: ['U1.1', 'C1.1'] },
+          { name: 'GND', pins: ['U1.2', 'C1.2'] },
+        ],
+        noConnect: ['U1.3'],
+        ...(paperHint ? { hints: { paper: paperHint } } : {}),
+      };
+      const v = await validateIntent(intent, new SymbolSource(repo, [repo, SYMLIB]), null);
+      expect(v.ok, v.findings.map((f) => f.detail).join('; ')).toBe(true);
+      return draftSchematicPlacement(v.validated!, 'board', '2020-01-01');
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  }
+
+  it('returns in bounded time when a group with an IC overflows A0', async () => {
+    // A single group wider than A0 (~1169 mm usable) by ~198 mm per side lands on A0 with
+    // compaction="overflow"; shrinking frameSlack must not spin into negative/zero band budgets.
+    const t0 = performance.now();
+    const { report } = await draftWideIc(672);
+    expect(performance.now() - t0).toBeLessThan(5_000);
+    expect(report.paper).toBe('A0');
+    expect(report.sheetFit.compaction).toBe('overflow');
+    expect(report.notes.some((n) => /group boxes still wrong after/.test(n))).toBe(false);
+  });
+
+  it('returns in bounded time when a group with an IC overflows a hinted paper size', async () => {
+    const t0 = performance.now();
+    const { report } = await draftWideIc(280, 'A5');
+    expect(performance.now() - t0).toBeLessThan(5_000);
+    expect(report.paper).toBe('A5');
+    expect(report.sheetFit.compaction).toBe('overflow');
+    expect(report.notes.some((n) => /group boxes still wrong after/.test(n))).toBe(false);
+  });
 });
