@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, cp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, cp, rm, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { execa } from 'execa';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
 import { draftSchematicPlacement } from '../src/kicad/draft/engine.js';
@@ -691,7 +692,23 @@ describe('overflowing group termination (#568)', () => {
   async function draftWideIc(halfWidthMm: number, paperHint?: string) {
     const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-overflow-'));
     try {
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await mkdir(path.join(repo, 'docs'), { recursive: true });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ schematic: 'board.kicad_sch', docs: 'docs/' }),
+        'utf8',
+      );
       await writeFile(path.join(repo, 'WideLib.kicad_sym'), wideIcLibrary(halfWidthMm), 'utf8');
+      await cp(path.join(SYMLIB, 'Device.kicad_sym'), path.join(repo, 'Device.kicad_sym'));
+      await writeFile(
+        path.join(repo, 'sym-lib-table'),
+        '(sym_lib_table (version 7)\n' +
+          '  (lib (name "WideLib") (type "KiCad") (uri "${KIPRJMOD}/WideLib.kicad_sym") (options "") (descr ""))\n' +
+          '  (lib (name "Device") (type "KiCad") (uri "${KIPRJMOD}/Device.kicad_sym") (options "") (descr ""))\n' +
+          ')\n',
+        'utf8',
+      );
       const intent: SchematicIntent = {
         version: 1,
         parts: [
@@ -705,9 +722,29 @@ describe('overflowing group termination (#568)', () => {
         noConnect: ['U1.3'],
         ...(paperHint ? { hints: { paper: paperHint } } : {}),
       };
-      const v = await validateIntent(intent, new SymbolSource(repo, [repo, SYMLIB]), null);
-      expect(v.ok, v.findings.map((f) => f.detail).join('; ')).toBe(true);
-      return draftSchematicPlacement(v.validated!, 'board', '2020-01-01');
+      await writeFile(path.join(repo, 'schematic.intent.json'), JSON.stringify(intent), 'utf8');
+
+      // Run in a bounded child process so an infinite-loop regression is killed
+      // promptly rather than blocking Vitest's event loop.
+      const res = await execa(
+        process.execPath,
+        ['--import', 'tsx', 'src/cli.ts', '--repo', repo, '--json', 'draft', 'schematic'],
+        {
+          cwd: path.join(HERE, '..'),
+          timeout: 10_000,
+          killSignal: 'SIGKILL',
+          reject: false,
+          env: { NO_COLOR: '1' },
+        },
+      );
+      expect(res.timedOut, 'draft schematic timed out (possible infinite loop)').toBe(false);
+      expect(res.exitCode, res.stderr || res.stdout).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        ok: boolean;
+        report: { paper: string; sheetFit: { compaction: string }; notes: string[] };
+      };
+      expect(parsed.ok).toBe(true);
+      return parsed.report;
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
@@ -716,20 +753,16 @@ describe('overflowing group termination (#568)', () => {
   it('returns in bounded time when a group with an IC overflows A0', async () => {
     // A single group wider than A0 (~1169 mm usable) by ~198 mm per side lands on A0 with
     // compaction="overflow"; shrinking frameSlack must not spin into negative/zero band budgets.
-    const t0 = performance.now();
-    const { report } = await draftWideIc(672);
-    expect(performance.now() - t0).toBeLessThan(5_000);
+    const report = await draftWideIc(672);
     expect(report.paper).toBe('A0');
     expect(report.sheetFit.compaction).toBe('overflow');
     expect(report.notes.some((n) => /group boxes still wrong after/.test(n))).toBe(false);
-  });
+  }, 20_000);
 
   it('returns in bounded time when a group with an IC overflows a hinted paper size', async () => {
-    const t0 = performance.now();
-    const { report } = await draftWideIc(280, 'A5');
-    expect(performance.now() - t0).toBeLessThan(5_000);
+    const report = await draftWideIc(280, 'A5');
     expect(report.paper).toBe('A5');
     expect(report.sheetFit.compaction).toBe('overflow');
     expect(report.notes.some((n) => /group boxes still wrong after/.test(n))).toBe(false);
-  });
+  }, 20_000);
 });
