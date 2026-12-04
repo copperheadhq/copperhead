@@ -82,6 +82,27 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
+  it('keeps the router off the thermal spokes a pour already makes (design D2)', async () => {
+    if (!python) return;
+    const keepouts = (dsn: string, layer: string): number => dsn.split(`(keepout "" (polygon ${layer} `).length - 1;
+    const plain = await project();
+    const poured = await project('poured.kicad_pcb');
+    try {
+      expect((await exportDsn(routerEnv(), python, plain.pcb, path.join(plain.dir, 'out.dsn'))).spokeKeepouts).toBe(0);
+      const reply = await exportDsn(routerEnv(), python, poured.pcb, path.join(poured.dir, 'out.dsn'));
+      // four GND pads under the F.Cu pour, each kept to the board's minimum of two spokes
+      expect(reply.spokeKeepouts).toBe(8);
+      const dsn = await readFile(path.join(poured.dir, 'out.dsn'), 'utf8');
+      // the four edge strips on each layer, plus the spokes on the pour's layer only
+      expect(keepouts(dsn, 'F.Cu')).toBe(4 + 8);
+      expect(keepouts(dsn, 'B.Cu')).toBe(4);
+      expect(await readFile(poured.pcb, 'utf8')).toBe(await readFile(path.join(FIX, 'poured.kicad_pcb'), 'utf8'));
+    } finally {
+      await plain.cleanup();
+      await poured.cleanup();
+    }
+  }, 120_000);
+
   it('routes a placed board, splices only new copper, and never writes the file (AC-24.1, AC-24.3, AC-24.9)', async () => {
     if (!python) return;
     const { pcb, cleanup } = await project();

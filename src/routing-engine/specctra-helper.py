@@ -194,6 +194,126 @@ def add_npth_keepouts(pcbnew, board):
     return count
 
 
+def _optional(value):
+    """A pcbnew std::optional<int> (or a plain int) as an int, or None."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if hasattr(value, "has_value"):
+        return value.value() if value.has_value() else None
+    return None
+
+
+def _thermal(pcbnew, pad, zone):
+    """Whether `pad` joins `zone` through a thermal relief (not solid, not none)."""
+    conn = pad.GetLocalZoneConnection()
+    if conn == pcbnew.ZONE_CONNECTION_INHERITED:
+        conn = zone.GetPadConnection()
+    if conn == pcbnew.ZONE_CONNECTION_THERMAL:
+        return True
+    if conn == pcbnew.ZONE_CONNECTION_THT_THERMAL:
+        return pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
+    return False
+
+
+def add_thermal_spoke_keepouts(pcbnew, board):
+    """Keep the router off the thermal spokes the board already has (design D2).
+
+    The DSN carries a pour as a plane, so the router never routes the pour's
+    own pads and is free to run other nets right beside them, through the
+    room KiCad needs for the thermal spokes that join them to the pour. The
+    route then starves them (a DMX baseboard's GND pins dropped to one spoke
+    each). On the export copy only, the pours are filled, and each spoke that
+    actually reaches the fill, measured across the thermal gap in each of the
+    pad's four spoke directions, becomes a keepout strip on its layer: the
+    spoke's width, from the pad's edge across the gap and a fill's minimum
+    width beyond. Spokes the fill never made are left to the router. Returns
+    how many strips.
+    """
+    import math
+    zones = [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetCode() > 0]
+    if not zones:
+        return 0
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    max_error = board.GetDesignSettings().m_MaxError
+    need = max(1, board.GetDesignSettings().m_MinResolvedSpokes)
+    step = pcbnew.FromMM(0.1)
+    strips = []
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetNetCode() <= 0:
+                continue
+            for zone in zones:
+                if zone.GetNetCode() != pad.GetNetCode() or not _thermal(pcbnew, pad, zone):
+                    continue
+                # an unset override reads as None or, through some SWIG builds, as 0
+                gap = _optional(pad.GetLocalThermalGapOverride()) or zone.GetThermalReliefGap()
+                width = _optional(pad.GetLocalSpokeWidthOverride()) or zone.GetThermalReliefSpokeWidth()
+                reach = gap + max(zone.GetMinThickness(), width)
+                for layer in zone.GetLayerSet().CuStack():
+                    if not pad.IsOnLayer(layer) or not zone.HasFilledPolysForLayer(layer):
+                        continue
+                    fill = zone.GetFilledPolysList(layer)
+                    shape = pcbnew.SHAPE_POLY_SET()
+                    pad.TransformShapeToPolygon(shape, layer, 0, max_error, pcbnew.ERROR_INSIDE)
+                    c = pad.GetPosition()
+                    if not shape.Contains(c):
+                        continue
+                    base = pad.GetThermalSpokeAngle().AsRadians() + pad.GetOrientation().AsRadians()
+                    found = []
+                    for k in range(4):
+                        # KiCad's angles run clockwise on screen, with y down
+                        a = base + k * math.pi / 2
+                        ux, uy = math.cos(a), -math.sin(a)
+                        lo, hi = 0.0, float(max(pad.GetBoundingBox().GetWidth(), pad.GetBoundingBox().GetHeight()))
+                        for _ in range(24):
+                            mid = (lo + hi) / 2
+                            if shape.Contains(pcbnew.VECTOR2I(int(c.x + ux * mid), int(c.y + uy * mid))):
+                                lo = mid
+                            else:
+                                hi = mid
+                        edge = hi
+                        probe = edge + gap / 2
+                        if not fill.Contains(pcbnew.VECTOR2I(int(c.x + ux * probe), int(c.y + uy * probe))):
+                            continue
+                        # how far solid pour runs on past the strip's end: a
+                        # spoke into open pour survives a route that boxes in
+                        # one ending in a sliver between pins
+                        depth = 0
+                        while depth < 30:
+                            at = edge + reach + (depth + 1) * step
+                            if not fill.Contains(pcbnew.VECTOR2I(int(c.x + ux * at), int(c.y + uy * at))):
+                                break
+                            depth += 1
+                        found.append((-depth, k, (layer, c, ux, uy, edge, edge + reach, width)))
+                    # keep only as many as the board requires (its minimum
+                    # resolved spokes), deepest first; the rest stay routable
+                    strips.extend(s for _, _, s in sorted(found)[:need])
+    for layer, c, ux, uy, near, far, width in strips:
+        nx, ny, h = -uy, ux, width / 2
+        quad = [
+            (c.x + ux * near + nx * h, c.y + uy * near + ny * h),
+            (c.x + ux * far + nx * h, c.y + uy * far + ny * h),
+            (c.x + ux * far - nx * h, c.y + uy * far - ny * h),
+            (c.x + ux * near - nx * h, c.y + uy * near - ny * h),
+        ]
+        layers = pcbnew.LSET()
+        layers.AddLayer(layer)
+        zone = pcbnew.ZONE(board)
+        zone.SetIsRuleArea(True)
+        zone.SetDoNotAllowTracks(True)
+        zone.SetDoNotAllowVias(True)
+        zone.SetDoNotAllowPads(False)
+        zone.SetDoNotAllowZoneFills(False)
+        zone.SetDoNotAllowFootprints(False)
+        zone.SetLayerSet(layers)
+        for x, y in quad:
+            zone.AppendCorner(pcbnew.VECTOR2I(int(round(x)), int(round(y))), -1)
+        board.Add(zone)
+    return len(strips)
+
+
 def clamp_netclass_widths(pcbnew, board):
     """Raise net-class track widths to the board's minimum (design D8).
 
@@ -231,6 +351,7 @@ def main(argv):
         keepouts = add_edge_keepouts(pcbnew, board)
         graphic_keepouts = add_copper_graphic_keepouts(pcbnew, board)
         hole_keepouts = add_npth_keepouts(pcbnew, board)
+        spoke_keepouts = add_thermal_spoke_keepouts(pcbnew, board)
         widened = clamp_netclass_widths(pcbnew, board)
         if not pcbnew.ExportSpecctraDSN(board, argv[2]):
             emit(3, ok=False, error="ExportSpecctraDSN failed")
@@ -243,6 +364,7 @@ def main(argv):
             edge_keepouts=keepouts,
             graphic_keepouts=graphic_keepouts,
             hole_keepouts=hole_keepouts,
+            spoke_keepouts=spoke_keepouts,
             widened_classes=widened,
         )
     if cmd == "import" and len(argv) == 4:

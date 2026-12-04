@@ -12,6 +12,8 @@ These fixtures are the drafting fixture (`test/fixtures/draft`) populated onto a
 | `routed.ses` | A Specctra session that routes every connection: VCC on F.Cu, GND mostly on B.Cu through three vias, /DIV through two vias, SIG_IN on F.Cu. Imported into `placed` on KiCad 10.0.8, DRC beside `placed.kicad_pro` reports zero unrouted connections and no violations apart from `lib_footprint_issues` on a machine with no global footprint table. |
 | `partial.ses` | `routed.ses` without SIG_IN and without the U1-3 leg of /DIV: two connections stay unrouted. |
 | `prerouted.kicad_pcb` | `placed` plus SIG_IN already hand-routed as two KiCad 8 segments (net 3). |
+| `poured.kicad_pcb` | `placed` plus a GND pour on F.Cu over the whole board, thermal reliefs at the zone defaults. Its export keeps out two spokes for each of its four GND pads. |
+| `make-poured.py` | Writes `poured.kicad_pcb` from `placed.kicad_pcb` with KiCad's interpreter: `<kicad python> -I make-poured.py placed.kicad_pcb poured.kicad_pcb`. |
 | `make-ses.py` | Writes `routed.ses` and `partial.ses` from coordinates in millimetres: `python3 -I make-ses.py routed.ses full` or `… partial.ses partial`. |
 
 `routed.ses` and `partial.ses` are **hand-written**, made before a Java runtime was available, and follow the session grammar KiCad's `ImportSpecctraSES` reads (it needs a `library_out` section). `freerouting-routed.ses` is real router output.

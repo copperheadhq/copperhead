@@ -19,10 +19,14 @@ async function helper(env: RouterEnv, python: KicadPython, args: string[], what:
   return reply;
 }
 
-/** Export `board` (a scratch copy) to `dsn`, existing copper written as fixed wiring. Returns how many items were fixed. */
-export async function exportDsn(env: RouterEnv, python: KicadPython, board: string, dsn: string): Promise<{ fixed: number }> {
+/**
+ * Export `board` (a scratch copy) to `dsn`, existing copper written as fixed
+ * wiring. Returns how many items were fixed and how many thermal spokes were
+ * kept out of the router's reach.
+ */
+export async function exportDsn(env: RouterEnv, python: KicadPython, board: string, dsn: string): Promise<{ fixed: number; spokeKeepouts: number }> {
   const reply = await helper(env, python, ['export', board, dsn], 'the Specctra DSN export');
-  return { fixed: Number(reply.locked ?? 0) };
+  return { fixed: Number(reply.locked ?? 0), spokeKeepouts: Number(reply.spoke_keepouts ?? 0) };
 }
 
 /** Import `ses` into `board` (a scratch copy) and save the result as `out`, in KiCad's current format. */
