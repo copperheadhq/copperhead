@@ -4,6 +4,7 @@ import { setMaxListeners } from 'node:events';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig, resolveModel, type ModelSource } from './config.js';
+import { interruptExitCode, interruptOwned, interruptScope } from './util/interrupt.js';
 import { pickModel } from './util/select.js';
 import { runInit, InitError } from './memory/scaffold.js';
 import { runCheck } from './commands/check.js';
@@ -42,6 +43,15 @@ const program = new Command();
 
 async function confirmTty(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  // readline swallows Ctrl+C while it reads; hand it to the run that can roll back.
+  if (interruptOwned()) {
+    rl.on('SIGINT', () => {
+      // Emitted in this tick: a signal sent through the OS can arrive after the
+      // closed readline has left nothing to keep the process alive.
+      process.emit('SIGINT', 'SIGINT');
+      rl.close();
+    });
+  }
   const answer = await rl.question(`${question} [y/N] `);
   rl.close();
   return /^y(es)?$/i.test(answer.trim());
@@ -122,7 +132,7 @@ program
           ...(continuePrompt ? { onBudgetExhausted: continuePrompt } : {}),
           renderer,
         });
-        process.exit(res.ok ? 0 : 1);
+        process.exit(res.ok ? (process.exitCode ?? 0) : 1);
       } catch (err) {
         console.error((err as Error).message);
         process.exit(1);
@@ -361,9 +371,12 @@ program
         const config = await loadConfig(repo);
         const { model, source } = resolveModel(opts.model, config);
         const continuePrompt = budgetContinuePrompt();
+        const renderer = rendererOf();
+        const interrupt = interruptScope({ notify: (line) => renderer.log(line) });
         const res = await runAgentLoop({
           repoRoot: repo,
           request,
+          signal: interrupt.signal,
           model,
           ...(opts.maxTurns ? { maxTurns: parseMaxTurns(opts.maxTurns) } : {}),
           allowDirty: opts.allowDirty ?? false,
@@ -371,10 +384,12 @@ program
           interactive: opts.interactive ?? false,
           confirm: confirmTty,
           ...(continuePrompt ? { onBudgetExhausted: continuePrompt } : {}),
-          renderer: rendererOf(),
+          renderer,
           meta: { command: 'do', modelSource: source, version, kicadCliVersion: kicadVer },
-        });
+        }).finally(() => interrupt.dispose());
         if (program.opts().json) console.log(JSON.stringify(res, null, 2));
+        const sig = interrupt.received();
+        if (sig && res.exitPath === 'interrupted') process.exit(interruptExitCode(sig));
         process.exit(res.outcome === 'failure' ? 1 : 0);
       } catch (err) {
         console.error((err as Error).message);

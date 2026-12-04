@@ -28,6 +28,25 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** a run fails unrecoverably
 - **THEN** `git status` is clean and all files are byte-identical to the pre-run state
 
+### Requirement: An interrupted run rolls back
+`do` and `repl` SHALL treat SIGINT or SIGTERM during a run as a failure of that run: the provider turn is cancelled, no further tool is dispatched, the work is preserved in a stash entry and the pre-run snapshot is restored. A run whose `finish` was already accepted SHALL complete instead. A second signal SHALL force exit with a warning.
+
+#### Scenario: Ctrl+C mid-run (AC-3.27)
+- **WHEN** a run has written a file and Ctrl+C is pressed while the provider turn is in flight
+- **THEN** the run ends with exit path `interrupted`, `git status` is clean, and the written file is in a stash entry
+
+#### Scenario: Ctrl+C in the shell keeps the session (AC-3.27)
+- **WHEN** Ctrl+C is pressed during a run in `repl`
+- **THEN** the run is rolled back and the shell returns to its prompt
+
+#### Scenario: Ctrl+C after finish was accepted
+- **WHEN** the signal arrives after `finish` has been accepted
+- **THEN** the run commits as usual
+
+#### Scenario: Second Ctrl+C forces exit
+- **WHEN** a second signal arrives during the rollback
+- **THEN** the process exits 130 or 143 and warns that the tree may be partly edited
+
 ### Requirement: Secret hygiene
 API keys SHALL exist only in environment variables; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit; transcripts SHALL redact anything matching `sk-[A-Za-z0-9_-]+` at write time.
 

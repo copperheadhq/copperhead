@@ -452,6 +452,23 @@ export async function commitAll(repo: string, message: string): Promise<string> 
   return git(repo, ['rev-parse', 'HEAD']);
 }
 
+/**
+ * commitAll for a run that may no longer be rolled back by an interrupt. A
+ * terminal sends Ctrl+C to git as well as to us, so a commit killed that way is
+ * made again, unless it had already landed. A second Ctrl+C ends the process.
+ */
+export async function commitAllThroughInterrupt(repo: string, message: string, before: string): Promise<string> {
+  try {
+    return await commitAll(repo, message);
+  } catch (err) {
+    const { signal } = err as { signal?: string };
+    if (signal !== 'SIGINT' && signal !== 'SIGTERM') throw err;
+    const head = await git(repo, ['rev-parse', 'HEAD']);
+    if (head !== before && !(await isDirty(repo))) return head;
+    return commitAll(repo, message);
+  }
+}
+
 export async function changedFiles(repo: string, sinceHead: string): Promise<string[]> {
   const tracked = await git(repo, ['diff', '--name-only', sinceHead]);
   const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard']);
