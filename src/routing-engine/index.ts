@@ -12,6 +12,7 @@ export { routeBoard } from './route.js';
 export { discoverRouter, resetRouterDiscovery } from './discovery.js';
 export { RouteError, RouterUnavailableError, describeMissing } from './errors.js';
 export { netClassGaps, formatNetClassGaps, layoutBudgets } from './netclass.js';
+export { describePowerWidths } from './route.js';
 export type { LayoutBudgets, NetClassGap } from './netclass.js';
 export type {
   CopperAdded,

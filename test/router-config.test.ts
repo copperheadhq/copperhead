@@ -32,3 +32,10 @@ describe('router config', () => {
     }
   });
 });
+
+describe('router defaults', () => {
+  it('give the router 30 minutes: a stopped run loses its whole result (task 3.18)', async () => {
+    const { ROUTER_DEFAULTS } = await import('../src/routing-engine/types.js');
+    expect(ROUTER_DEFAULTS).toMatchObject({ threads: 1, maxPasses: 20, timeoutSec: 1800 });
+  });
+});

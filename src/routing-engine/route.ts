@@ -21,7 +21,7 @@ import { adapterFor, discoverRouter } from './discovery.js';
 import { RouteError, RouterUnavailableError } from './errors.js';
 import { routerEnv } from './process.js';
 import { spliceRoutedCopper } from './splice.js';
-import { dropDangling, exportDsn, importSes, stitchIslands } from './specctra.js';
+import { addGroundVias, clearSpokes, dropDangling, exportDsn, importSes, stitchIslands } from './specctra.js';
 import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterAdapter, type RouterAvailability, type RouterEnv } from './types.js';
 
 const RULE_FILES = ['.kicad_pro', '.kicad_dru'];
@@ -37,6 +37,9 @@ export function dsnHash(dsn: string): string {
 }
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+
+/** At most this many pads still starved after the stitch get a second routing pass (design D2). */
+const REROUTE_MAX_PADS = 10;
 
 /**
  * Refresh pour fills on `text` beside `scratch`'s rule files. Unavailable
@@ -82,9 +85,12 @@ async function drcOf(scratch: string, text: string, what: string): Promise<Check
  */
 export function newFindings(after: CheckReport, before: CheckReport): string[] {
   const all = (r: CheckReport): Violation[] => [...r.violations, ...(r.intrinsic ?? [])];
+  // an island of pour has no stable place: refilled, the pieces a zone keeps
+  // move, so it is matched by its zone alone (a zone may not gain islands)
+  const placeless = new Set(['isolated_copper']);
   const key = (v: Violation): string =>
     `${v.type}\u0000${v.items
-      .map((i) => `${i.description}@${i.x ?? ''},${i.y ?? ''}`)
+      .map((i) => (placeless.has(v.type) ? i.description : `${i.description}@${i.x ?? ''},${i.y ?? ''}`))
       .sort()
       .join('\u0000')}`;
   const left = new Map<string, number>();
@@ -119,6 +125,23 @@ export function starvedPads(report: CheckReport, start: CheckReport): string[] {
 }
 
 /**
+ * One sentence on the power nets' widths (design D8), for a route's report,
+ * the auto_route reply and Draft quality; empty when there were none.
+ */
+export function describePowerWidths(r: Pick<RouteResult, 'widened' | 'powerAtMinimum' | 'widthsDropped'>): string {
+  const widened = Object.entries(r.widened ?? {});
+  const parts: string[] = [];
+  if (widened.length) parts.push(`power nets routed wider than their net class: ${widened.map(([net, mm]) => `${net} ${mm} mm`).join(', ')}`);
+  if (r.powerAtMinimum?.length) {
+    parts.push(`power nets left at their net class's width, a pad on them being too narrow for a wider track: ${r.powerAtMinimum.join(', ')} (set their class if they carry current)`);
+  }
+  if (r.widthsDropped?.length) {
+    parts.push(`power nets left at their net class's width because routing them wider added DRC findings: ${r.widthsDropped.join(', ')} (set their class if they carry current)`);
+  }
+  return parts.length ? parts.join('; ') + '.' : '';
+}
+
+/**
  * The nets whose pour a DRC finds split: an unrouted connection with a pour
  * piece at either end ("GND: a zone at (157.5, 79.6) to a zone at ..."). The
  * stitch tries a via in each of their smaller pieces.
@@ -149,10 +172,21 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
     maxPasses: config.maxPasses ?? ROUTER_DEFAULTS.maxPasses,
     timeoutSec: config.timeoutSec ?? ROUTER_DEFAULTS.timeoutSec,
   };
+  const ground = { on: config.groundVias !== false, pitchMm: config.groundViaPitchMm, powerWidths: config.powerWidths !== false };
   const original = text ?? (await readFile(boardPath, 'utf8'));
 
   try {
-    return await routeInScratch(boardPath, original, env, availability, adapter, settings);
+    const first = await routeInScratch(boardPath, original, env, availability, adapter, settings, ground);
+    // wider power tracks can crowd a dense board into a route that adds a DRC
+    // finding (DMX baseboard: 7 starved GND pads): route once more without
+    // them, and keep whichever route is better
+    if (!ground.powerWidths || !first.introduced.length || !Object.keys(first.widened ?? {}).length) return first;
+    const plain = await routeInScratch(boardPath, original, env, availability, adapter, settings, { ...ground, powerWidths: false });
+    const better =
+      (plain.introduced.length === 0 && first.introduced.length > 0) ||
+      plain.introduced.length < first.introduced.length ||
+      (plain.introduced.length === first.introduced.length && plain.unroutedAfter < first.unroutedAfter);
+    return better ? { ...plain, widthsDropped: Object.keys(first.widened ?? {}) } : first;
   } catch (e) {
     if (e instanceof RouteError) throw e;
     throw new RouteError(`routing failed: ${(e as Error).message}`);
@@ -166,6 +200,7 @@ async function routeInScratch(
   availability: Extract<RouterAvailability, { ok: true }>,
   adapter: RouterAdapter,
   settings: { threads: number; maxPasses: number; timeoutSec: number },
+  groundSettings: { on: boolean; pitchMm?: number; powerWidths: boolean },
 ): Promise<RouteResult> {
   return inScratchProject(boardPath, original, async (scratch) => {
     const dir = path.dirname(scratch);
@@ -179,9 +214,15 @@ async function routeInScratch(
     // 2. export, route, import
     const dsn = path.join(dir, `${stem}.dsn`);
     const ses = path.join(dir, `${stem}.ses`);
-    await exportDsn(env, availability.python, scratch, dsn);
+    const exported = await exportDsn(env, availability.python, scratch, dsn, [], groundSettings.powerWidths);
     const run = await adapter.route(dsn, ses, { ...settings, cwd: dir }, env);
-    if (run.timedOut) throw new RouteError(`the router did not finish within router.timeoutSec (${settings.timeoutSec} s) and was stopped; nothing was written`);
+    if (run.timedOut) {
+      throw new RouteError(
+        `the router did not finish within router.timeoutSec (${settings.timeoutSec} s) and was stopped, so nothing was written; ` +
+          `the board has ${startReport.unrouted ?? 0} connection(s) to route, and a router writes its result only when it finishes: ` +
+          `raise router.timeoutSec in .copperhead/config.json to give it longer`,
+      );
+    }
     if (run.exitCode !== 0 || !existsSync(ses)) {
       throw new RouteError(
         `the router failed (exit ${run.exitCode}${existsSync(ses) ? '' : ', no session written'})${run.outputTail ? `:\n${run.outputTail}` : ''}`,
@@ -220,6 +261,7 @@ async function routeInScratch(
     }
     // 5. thermal pads the route starved, and pours it left split, get stitching vias, then one more read-back
     let stitched = 0;
+    let rerouted = 0;
     const starved = checked.introduced.some((w) => w.startsWith('starved_thermal')) ? starvedPads(checked.report, startReport) : [];
     const targets = [...starved, ...splitPours(checked.report).map((net) => `zone:${net}`)];
     if (targets.length) {
@@ -227,6 +269,64 @@ async function routeInScratch(
       if (stitch.stitched > 0) {
         stitched = stitch.stitched;
         checked = await spliceAndCheck();
+      }
+    }
+    // 5b. thermal pads still starved: the routed copper across their spokes is
+    // deleted, their spokes are all kept out, and those connections are routed
+    // once more; kept only if fewer pads are starved and nothing else is worse
+    const starvedLeft = starvedPads(checked.report, startReport);
+    if (starvedLeft.length > 0 && starvedLeft.length <= REROUTE_MAX_PADS) {
+      // from the spliced text, in its canonical order: KiCad saves the imported
+      // copy in an order that follows random uuids, and a DSN made from it would
+      // list wires differently on each run, and route differently
+      await writeFile(imported, checked.splice.text, 'utf8');
+      const pre = path.join(dir, 'before-route.kicad_pcb');
+      if (!existsSync(pre)) await writeFile(pre, before.text, 'utf8');
+      const backup = path.join(dir, 'before-reroute.kicad_pcb');
+      await copyFile(imported, backup);
+      const cleared = await clearSpokes(env, availability.python, imported, pre, starvedLeft);
+      if (cleared.removed > 0) {
+        const dsn2 = path.join(impDir, `${stem}-reroute.dsn`);
+        const ses2 = path.join(impDir, `${stem}-reroute.ses`);
+        await exportDsn(env, availability.python, imported, dsn2, starvedLeft, groundSettings.powerWidths);
+        const run2 = await adapter.route(dsn2, ses2, { ...settings, cwd: impDir }, env);
+        let kept = false;
+        if (!run2.timedOut && run2.exitCode === 0 && existsSync(ses2)) {
+          await importSes(env, availability.python, imported, ses2, imported);
+          // the second pass leaves stubs like the first: dropped the same way
+          await dropDangling(env, availability.python, imported, pre);
+          const again = await spliceAndCheck();
+          const fewer = starvedPads(again.report, startReport).length < starvedLeft.length;
+          const worse = newFindings(again.report, checked.report).filter((w) => !w.startsWith('starved_thermal'));
+          if (fewer && !worse.length && (again.report.unrouted ?? 0) <= (checked.report.unrouted ?? 0)) {
+            checked = again;
+            rerouted = starvedLeft.length - starvedPads(again.report, startReport).length;
+            kept = true;
+          }
+        }
+        if (!kept) await copyFile(backup, imported);
+      }
+    }
+    // 6. ground pours stitched across layers, then pieces of pour that touch
+    // nothing joined; each kept only if it adds no DRC finding or unrouted
+    // connection (an island via can starve a pad elsewhere: DMX baseboard)
+    let ground = { groundVias: 0, islandVias: 0, islandsLeft: 0 };
+    if (groundSettings.on) {
+      await writeFile(imported, checked.splice.text, 'utf8'); // canonical order, as for the second pass
+      for (const part of ['grid', 'islands'] as const) {
+        const backup = path.join(dir, `before-${part}.kicad_pcb`);
+        await copyFile(imported, backup);
+        const g = await addGroundVias(env, availability.python, imported, groundSettings.pitchMm, part);
+        if (part === 'islands') ground.islandsLeft = g.islandsLeft;
+        if (g.groundVias + g.islandVias === 0) continue;
+        const next = await spliceAndCheck();
+        if (newFindings(next.report, checked.report).length || (next.report.unrouted ?? 0) > (checked.report.unrouted ?? 0)) {
+          await copyFile(backup, imported);
+          if (part === 'islands') ground.islandsLeft += g.islandVias;
+        } else {
+          checked = next;
+          ground = { ...ground, groundVias: ground.groundVias + g.groundVias, islandVias: ground.islandVias + g.islandVias };
+        }
       }
     }
     const { splice, after, report, introduced } = checked;
@@ -250,6 +350,12 @@ async function routeInScratch(
       introduced,
       stitched,
       tidied,
+      rerouted,
+      groundVias: ground.groundVias,
+      islandVias: ground.islandVias,
+      islandsLeft: ground.islandsLeft,
+      widened: exported.powerWidened,
+      powerAtMinimum: exported.powerAtMinimum,
     };
   });
 }

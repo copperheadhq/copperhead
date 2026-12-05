@@ -36,6 +36,12 @@ export interface RouterUserConfig {
   threads?: number;
   maxPasses?: number;
   timeoutSec?: number;
+  /** Stitch ground pours across layers with a grid of vias (default true). */
+  groundVias?: boolean;
+  /** The ground-via grid's pitch in mm (default: from the board's area, 2 to 5 mm). */
+  groundViaPitchMm?: number;
+  /** Route power nets in the Default class wider than its width (default true). */
+  powerWidths?: boolean;
 }
 
 /** Keep only the well-formed `router` keys. */
@@ -50,6 +56,9 @@ export function sanitizeRouterConfig(raw: unknown): RouterUserConfig | undefined
     ...(count(r.threads) ? { threads: count(r.threads)! } : {}),
     ...(count(r.maxPasses) ? { maxPasses: count(r.maxPasses)! } : {}),
     ...(typeof r.timeoutSec === 'number' && r.timeoutSec > 0 ? { timeoutSec: r.timeoutSec } : {}),
+    ...(typeof r.groundVias === 'boolean' ? { groundVias: r.groundVias } : {}),
+    ...(typeof r.powerWidths === 'boolean' ? { powerWidths: r.powerWidths } : {}),
+    ...(typeof r.groundViaPitchMm === 'number' && r.groundViaPitchMm >= 0.5 && r.groundViaPitchMm <= 50 ? { groundViaPitchMm: r.groundViaPitchMm } : {}),
   };
   return Object.keys(out).length ? out : undefined;
 }

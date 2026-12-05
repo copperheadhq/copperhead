@@ -17,6 +17,7 @@ import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import {
   describeMissing,
   discoverRouter,
+  describePowerWidths,
   formatNetClassGaps,
   layoutBudgets,
   routeBoard,
@@ -46,6 +47,18 @@ export interface RouteCommandResult {
   stitched?: number;
   /** Routed tracks and vias dropped because they connected nothing. */
   tidied?: number;
+  /** Thermal pads a second routing pass gave their spokes back. */
+  rerouted?: number;
+  /** Ground vias added on a grid, vias joining pour pieces that touched nothing, and such pieces left. */
+  groundVias?: number;
+  islandVias?: number;
+  islandsLeft?: number;
+  /** Power nets routed wider than their class's width, net to width in mm. */
+  widened?: Record<string, number>;
+  /** Power nets left at their class's width: a pad on them is narrower than any wider width. */
+  powerAtMinimum?: string[];
+  /** Power nets left at their class's width because the route with them wider added DRC findings. */
+  widthsDropped?: string[];
   router: RouterIdentity | null;
   /** What is missing, when no router can run. */
   missing?: MissingPiece[];
@@ -194,6 +207,13 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     introduced: r.introduced,
     stitched: r.stitched ?? 0,
     tidied: r.tidied ?? 0,
+    rerouted: r.rerouted ?? 0,
+    groundVias: r.groundVias ?? 0,
+    islandVias: r.islandVias ?? 0,
+    islandsLeft: r.islandsLeft ?? 0,
+    widened: r.widened ?? {},
+    powerAtMinimum: r.powerAtMinimum ?? [],
+    widthsDropped: r.widthsDropped ?? [],
     router: r.identity,
     routedText: r.text,
     wallClockMs: Date.now() - t0,
@@ -223,6 +243,13 @@ export function formatRoute(r: RouteCommandResult): string {
     r.introduced.length ? `the route adds DRC findings: ${r.introduced.join(', ')}` : 'the route adds no DRC finding',
     r.written ? `wrote ${r.board}` : 'board not written' + (r.introduced.length ? ' (the route adds findings)' : r.unroutedAfter === r.unroutedBefore ? ' (no progress)' : ' (pass --write to write it)'),
   ];
+  if (r.rerouted) lines.push(`routed around ${r.rerouted} thermal pad(s) the first pass left starved`);
+  if (r.groundVias || r.islandVias) {
+    lines.push(`ground pours stitched with ${r.groundVias ?? 0} via(s)${r.islandVias ? `; ${r.islandVias} via(s) join pieces of pour that touched nothing` : ''}`);
+  }
+  if (r.islandsLeft) lines.push(`warning: ${r.islandsLeft} piece(s) of pour still touch nothing of their net`);
+  const widths = describePowerWidths(r);
+  if (widths) lines.push(widths);
   if (r.erc) {
     lines.push(
       r.erc.error

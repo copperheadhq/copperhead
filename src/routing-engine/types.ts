@@ -18,10 +18,16 @@ export interface RouterConfig {
   threads?: number;
   maxPasses?: number;
   timeoutSec?: number;
+  /** Stitch ground pours across layers with a grid of vias (default true). */
+  groundVias?: boolean;
+  /** The ground-via grid's pitch in mm (default: from the board's area, 2 to 5 mm). */
+  groundViaPitchMm?: number;
+  /** Route power nets in the Default class wider than its width (default true). */
+  powerWidths?: boolean;
 }
 
 /** Defaults pinned by design D9: one thread so repeated runs are comparable. */
-export const ROUTER_DEFAULTS = { engine: 'freerouting', threads: 1, maxPasses: 20, timeoutSec: 600 } as const;
+export const ROUTER_DEFAULTS = { engine: 'freerouting', threads: 1, maxPasses: 20, timeoutSec: 1800 } as const;
 
 /** What a discovery or an adapter is given to look around with. Tests pass stubs. */
 export interface RouterEnv {
@@ -146,4 +152,17 @@ export interface RouteResult {
   stitched?: number;
   /** Routed tracks and vias dropped because they connected nothing. */
   tidied?: number;
+  /** Thermal pads a second routing pass gave their spokes back. */
+  rerouted?: number;
+  /** Ground vias added on a grid, and vias joining pieces of pour that touched nothing (design D2). */
+  groundVias?: number;
+  islandVias?: number;
+  /** Pieces of pour still touching nothing of their net. */
+  islandsLeft?: number;
+  /** Power nets routed wider than their class's width, net to width in mm (design D8). */
+  widened?: Record<string, number>;
+  /** Power nets left at their class's width because a pad on them is narrower than any wider width. */
+  powerAtMinimum?: string[];
+  /** Power nets widening would have widened, when the route with them added a DRC finding and the route without them was kept. */
+  widthsDropped?: string[];
 }

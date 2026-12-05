@@ -3,7 +3,7 @@ import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { routeBoard, dsnHash } from '../src/routing-engine/route.js';
+import { routeBoard, dsnHash, describePowerWidths } from '../src/routing-engine/route.js';
 import { findKicadPython } from '../src/routing-engine/discovery.js';
 import { exportDsn, importSes } from '../src/routing-engine/specctra.js';
 import { routerEnv, runProcess } from '../src/routing-engine/process.js';
@@ -118,6 +118,68 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     }
   }, 120_000);
 
+  it('makes tracks costly on inner layers that are mostly pour, and leaves other layers alone (design D2)', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { dir, pcb, cleanup } = await project('planes.kicad_pcb');
+    try {
+      const reply = await exportDsn(routerEnv(), python, pcb, path.join(dir, 'out.dsn'));
+      expect(reply.planeCosts).toEqual(['In1.Cu']);
+      const dsn = await readFile(path.join(dir, 'out.dsn'), 'utf8');
+      // after the layers it names, inside the structure, as Freerouting reads it
+      expect(dsn).toMatch(/\(layer In2\.Cu[\s\S]*\(autoroute_settings\s*\(layer_rule In1\.Cu\s*\(active on\)\s*\(preferred_direction_trace_costs 3\)\s*\(against_preferred_direction_trace_costs 6\)\s*\)\s*\)\s*\)\s*\(placement/);
+      expect(dsn).not.toMatch(/layer_rule (F|B|In2)\.Cu/);
+      // the two-layer board has no plane, and no rule
+      const plain = await project();
+      try {
+        expect((await exportDsn(routerEnv(), python, plain.pcb, path.join(plain.dir, 'out.dsn'))).planeCosts).toEqual([]);
+        expect(await readFile(path.join(plain.dir, 'out.dsn'), 'utf8')).not.toContain('autoroute_settings');
+      } finally {
+        await plain.cleanup();
+      }
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
+  it("carries a pad's own clearance to the router through its net's class (design D2)", async (ctx) => {
+    if (!python) return ctx.skip();
+    const { dir, pcb, cleanup } = await project('planes.kicad_pcb');
+    try {
+      const reply = await exportDsn(routerEnv(), python, pcb, path.join(dir, 'out.dsn'));
+      expect(reply.padClearanceNets).toBe(1);
+      const dsn = await readFile(path.join(dir, 'out.dsn'), 'utf8');
+      // R1 pad 1 asks for 0.4 mm; its net SIG_IN leaves Default for a class that gives it
+      expect(dsn).toMatch(/\(class "Default \(pad clearance 0\.4 mm\)" SIG_IN\s[\s\S]*?\(clearance 400\)/);
+      expect(dsn).not.toMatch(/\(class kicad_default[^\n]*\bSIG_IN\b/);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
+  it('routes power nets in the Default class wider, within their smallest pad, and leaves a chosen class alone (design D8)', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { dir, pcb, cleanup } = await project();
+    try {
+      // as designed, GND and VCC are in a 0.5 mm Power class: that width is the designer's
+      expect((await exportDsn(routerEnv(), python, pcb, path.join(dir, 'chosen.dsn'))).powerWidened).toEqual({});
+      // with no class of their own they are Default (0.25 mm), and go to twice that, the
+      // board having no predefined widths, which their 0.6 mm SOIC pads still fit
+      const pro = JSON.parse(await readFile(path.join(dir, 'demo-board.kicad_pro'), 'utf8')) as { net_settings: { netclass_patterns?: unknown[] } };
+      pro.net_settings.netclass_patterns = [];
+      await writeFile(path.join(dir, 'demo-board.kicad_pro'), JSON.stringify(pro, null, 2), 'utf8');
+      const reply = await exportDsn(routerEnv(), python, pcb, path.join(dir, 'default.dsn'));
+      expect(reply.powerWidened).toEqual({ GND: 0.5, VCC: 0.5 });
+      expect(reply.powerAtMinimum).toEqual([]);
+      const dsn = await readFile(path.join(dir, 'default.dsn'), 'utf8');
+      expect(dsn).toMatch(/\(class "Default \(power width 0\.5 mm\)" GND VCC\s[\s\S]*?\(width 500\)/);
+      expect(describePowerWidths({ widened: reply.powerWidened, powerAtMinimum: ['GND'] })).toBe(
+        "power nets routed wider than their net class: GND 0.5 mm, VCC 0.5 mm; power nets left at their net class's width, a pad on them being too narrow for a wider track: GND (set their class if they carry current).",
+      );
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
   it('routes a placed board, splices only new copper, and never writes the file (AC-24.1, AC-24.3, AC-24.9)', async (ctx) => {
     if (!python) return ctx.skip();
     const { pcb, cleanup } = await project();
@@ -180,7 +242,7 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
     try {
       const before = await readFile(pcb, 'utf8');
       await expect(routeBoard(pcb, undefined, { adapter: fakeRouter(null, { timedOut: true }), availability: available(), config: { timeoutSec: 5 } })).rejects.toThrow(
-        /router\.timeoutSec \(5 s\)/,
+        /router\.timeoutSec \(5 s\) and was stopped, so nothing was written; the board has \d+ connection\(s\) to route, .*raise router\.timeoutSec in \.copperhead\/config\.json/,
       );
       await expect(routeBoard(pcb, undefined, { adapter: fakeRouter(null, { exitCode: 1 }), availability: available() })).rejects.toThrow(
         /router failed \(exit 1, no session written\):\nrouting aborted/,
@@ -209,6 +271,62 @@ describe('restoring fixed copper after the session import (design D2)', () => {
         imported.split(/\(segment\b/).filter((b) => /\(start 111\.17 108\.96\)\s*\(end 114\.595 108\.96\)/.test(b) && b.includes(`(width ${width})`)).length;
       expect(copies('0.25')).toBe(2);
       expect(copies('0.4')).toBe(1);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+});
+
+describe('ground vias (design D2, task 3.14)', () => {
+  it('stitch a ground pour that fills both sides, only where it does, and add no DRC finding', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { pcb, cleanup } = await project('grounded.kicad_pcb');
+    try {
+      const r = await routeBoard(pcb, undefined, { adapter: fakeRouter('routed.ses'), availability: available() });
+      expect(r.groundVias).toBeGreaterThan(0);
+      expect(r.introduced).toEqual([]);
+      expect(r.report.unrouted ?? 0).toBe(0);
+      // every via the grid adds is on GND, and the route's own vias are still there
+      // (the fixture is in KiCad 10's form, which names nets: (net "GND"))
+      const vias = [...r.text.matchAll(/\(via\s*\(at [^)]*\)[\s\S]*?\(net "?([^")]+)"?\)/g)].map((m) => m[1]);
+      expect(vias.length).toBe(r.added.vias);
+      expect(vias.filter((net) => net === 'GND').length).toBeGreaterThanOrEqual(r.groundVias!);
+      const off = await routeBoard(pcb, undefined, { adapter: fakeRouter('routed.ses'), availability: available(), config: { groundVias: false } });
+      expect(off.groundVias).toBe(0);
+      expect(off.added.vias).toBe(r.added.vias - r.groundVias!);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
+  it('leave a ground pour on one side alone: there is nothing to stitch it to', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { pcb, cleanup } = await project('poured.kicad_pcb');
+    try {
+      const r = await routeBoard(pcb, undefined, { adapter: fakeRouter('routed.ses'), availability: available() });
+      expect(r.groundVias).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+});
+
+describe('dropping routed points after the session import (design D2)', () => {
+  it('deletes a zero-length segment the router left, which DRC reads as tracks crossing', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { dir, pcb, cleanup } = await project();
+    try {
+      // the session's first wire ends on a repeated point: a zero-length piece
+      const ses = (await readFile(path.join(FIX, 'routed.ses'), 'utf8')).replace(
+        '1111700 -1009000 1111700 -1038800))',
+        '1111700 -1009000 1111700 -1038800 1111700 -1038800))',
+      );
+      expect(ses).toContain('1111700 -1038800 1111700 -1038800');
+      await writeFile(path.join(dir, 'pointed.ses'), ses, 'utf8');
+      const out = path.join(dir, 'imported.kicad_pcb');
+      await importSes(routerEnv(), python, pcb, path.join(dir, 'pointed.ses'), out);
+      const points = [...(await readFile(out, 'utf8')).matchAll(/\(segment\s*\(start ([-\d.]+ [-\d.]+)\)\s*\(end ([-\d.]+ [-\d.]+)\)/g)].filter((m) => m[1] === m[2]);
+      expect(points).toEqual([]);
     } finally {
       await cleanup();
     }

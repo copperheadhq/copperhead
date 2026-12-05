@@ -17,6 +17,7 @@ import type { CopperheadConfig } from '../config.js';
 import {
   describeMissing,
   discoverRouter,
+  describePowerWidths,
   formatNetClassGaps,
   layoutBudgets,
   routeBoard,
@@ -212,7 +213,8 @@ export async function routeAfterPlacement(opts: {
       layoutDoc,
       appendToDraftQuality(md, [
         `- **Autorouted** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
-          `zero unrouted connections; DRC clean. Differential pairs, if any, are routed but not length- or phase-tuned.`,
+          `zero unrouted connections; DRC clean. Differential pairs, if any, are routed but not length- or phase-tuned.` +
+          (describePowerWidths(result) ? ` Track widths: ${describePowerWidths(result)}` : ''),
       ]),
       'utf8',
     );

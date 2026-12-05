@@ -19,3 +19,5 @@ These fixtures are the drafting fixture (`test/fixtures/draft`) populated onto a
 | `make-ses.py` | Writes `routed.ses` and `partial.ses` from coordinates in millimetres: `python3 -I make-ses.py routed.ses full` or `… partial.ses partial`. |
 
 `routed.ses` and `partial.ses` are **hand-written**, made before a Java runtime was available, and follow the session grammar KiCad's `ImportSpecctraSES` reads (it needs a `library_out` section). `freerouting-routed.ses` is real router output.
+- `planes.kicad_pcb`: `placed.kicad_pcb` as a four-layer board, with a GND pour over the whole of In1.Cu, In2.Cu empty, and R1 pad 1 asking for 0.4 mm clearance of its own. It exercises the plane-layer trace costs and the per-pad clearance classes (design D2). Regenerate with `<kicad python> -I make-planes.py placed.kicad_pcb planes.kicad_pcb`.
+- `grounded.kicad_pcb`: `placed.kicad_pcb` with a GND pour over the whole board on both F.Cu and B.Cu, for the ground-via grid (design D2). Regenerate with `<kicad python> -I make-grounded.py placed.kicad_pcb grounded.kicad_pcb`.

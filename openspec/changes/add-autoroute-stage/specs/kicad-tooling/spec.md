@@ -62,3 +62,47 @@ The router SHALL run with a configured thread count, pass limit and wall-clock t
 
 - **WHEN** routing completes
 - **THEN** the result carries the router version, threads, pass limit, and the DSN and SES hashes
+
+### Requirement: Power nets are routed wider than the minimum
+
+Routing SHALL route each power net (one with a power pin, or named like a supply or ground) that is still in the Default net class at the widest of the board's predefined track widths, or twice the class's width when it defines none, that fits the net's smallest pad and is at most 1 mm. A net in a class of its own SHALL keep that class's width, and no net SHALL be routed narrower than its class. The result SHALL name the nets widened and the power nets left at the minimum.
+
+#### Scenario: A supply in the Default class is widened (AC-24.29)
+
+- **WHEN** a board with no predefined track widths routes a GND net in its 0.25 mm Default class, whose smallest pad is 0.6 mm wide
+- **THEN** the GND net's new tracks are 0.5 mm, and the result names GND at 0.5 mm
+
+#### Scenario: A chosen class is kept (AC-24.29)
+
+- **WHEN** the GND net is in a 0.5 mm Power class the designer set
+- **THEN** its tracks are 0.5 mm and the result names no net widened
+
+#### Scenario: Widening that breaks the route is dropped (AC-24.29)
+
+- **WHEN** the route with widened power nets adds a DRC finding
+- **THEN** the board is routed once more with every net at its class's width, the better of the two routes is kept, and the result names the power nets left at their class's width
+
+#### Scenario: A pad too narrow keeps the minimum (AC-24.29)
+
+- **WHEN** a power net's smallest pad is narrower than any wider width
+- **THEN** it is routed at its class's width, and the result names it as a power net left at that width
+
+### Requirement: Ground pours are stitched across layers
+
+Routing SHALL, unless configured off, stitch each ground net's pour that fills two or more layers with a grid of through vias, only where that pour covers the via on two or more layers and no other net's pour or item is within its clearance, and SHALL join a piece of pour that touches nothing of its net to a piece of the same net on another layer. The step SHALL be undone when it would add a DRC finding.
+
+#### Scenario: Two-sided ground pour (AC-24.30)
+
+- **WHEN** a board with GND poured over both sides is routed
+- **THEN** GND vias are added on a grid inside both fills, the route adds no DRC finding, and the result counts them
+
+#### Scenario: One-sided pour (AC-24.30)
+
+- **WHEN** GND is poured on one side only
+- **THEN** no ground vias are added
+
+#### Scenario: Turned off (AC-24.30)
+
+- **WHEN** `router.groundVias` is false
+- **THEN** no ground vias are added
+

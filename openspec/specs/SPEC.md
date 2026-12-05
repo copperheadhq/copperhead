@@ -484,7 +484,7 @@ interface Provider {
   "turnMaxMs": 3600000,
   "heartbeatMs": 30000,
   "budgets": { "sleep_current_uA": 25 },
-  "router": { "engine": "freerouting", "freeroutingJar": "~/tools/freerouting-2.6.0.jar", "threads": 1, "maxPasses": 20, "timeoutSec": 600 }
+  "router": { "engine": "freerouting", "freeroutingJar": "~/tools/freerouting-2.6.0.jar", "threads": 1, "maxPasses": 20, "timeoutSec": 1800 }
 }
 ```
 
@@ -847,6 +847,8 @@ AC-23 is held by the open placement change (#497).
 - **AC-24.24 (rollback)** A run that routed and then fails leaves the board byte-identical to its start.
 - **AC-24.25 (recorded)** Every router run records version, threads, passes, both hashes, unrouted counts and outcome in the run's transcript and summary.
 - **AC-24.26 (`doctor`)** `doctor` reports pcbnew Specctra support, Java and the router jar, each with an install hint, as optional: a missing router never makes it exit non-zero.
+- **AC-24.29 (power widths)** A power net still in the Default class is routed at the widest of the board's predefined widths (twice the class's width without any) that fits its smallest pad, up to 1 mm. A net in a class of its own keeps that width, and the result names the nets widened and the power nets left at the minimum.
+- **AC-24.30 (ground vias)** Unless `router.groundVias` is false, a ground pour filling two or more layers is stitched with a grid of through vias where it covers them on two or more layers, and a piece of pour touching nothing of its net is joined to its net on another layer; the step adds no DRC finding, or is undone.
 - **AC-24.28 (`copperhead route`)** `copperhead route` reports the route of the configured board without writing it; with `--write` it writes only a route that made progress and adds no DRC finding. `--json` carries the outcome, the unrouted counts and connections, the copper added, the findings added and the router identity. It exits 0 only for a full, clean route, and 2 when no router can run. "Clean" means the route adds no DRC finding, matched finding by finding against the board before routing; findings the board already had do not change the exit code, as they do not block `--write`. With `--write` it also runs ERC on the configured schematic and reports the result (`erc` in `--json` and the run's transcript); routing does not change the schematic, so ERC findings are reported and do not block the write.
 - **AC-24.27 (`check` never routes)** `check` starts no router or Java process, leaves the board unchanged, and reports the unrouted count.
 

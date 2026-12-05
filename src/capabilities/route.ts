@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { formatViolations } from '../kicad/report.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import type { RunContext } from '../agent/context.js';
-import { describeMissing, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
+import { describeMissing, describePowerWidths, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
 import { markTouched } from './helpers.js';
 
 const blank = (engine: string): Omit<RouterRecord, 'outcome'> => ({
@@ -89,6 +89,7 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
     text:
       `routed with ${r.identity.engine} ${r.identity.version}: ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
       `unrouted ${r.unroutedBefore} -> ${r.unroutedAfter}. Only new copper was written, and it adds no DRC finding` +
-      `${r.report.ok ? '' : ' (the board had findings of its own before routing, which run_drc still reports)'}. Run run_drc to check the board.${leftText}`,
+      `${r.report.ok ? '' : ' (the board had findings of its own before routing, which run_drc still reports)'}. Run run_drc to check the board.` +
+      `${describePowerWidths(r) ? ` ${describePowerWidths(r)}` : ''}${leftText}`,
   };
 }

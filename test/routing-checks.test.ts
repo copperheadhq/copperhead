@@ -40,6 +40,19 @@ describe('newFindings', () => {
   });
 });
 
+describe('newFindings for islands of pour', () => {
+  const island = (zone: string, x: number, y: number): V => ({ type: 'isolated_copper', severity: 'warning', description: 'Isolated copper fill', items: [{ description: zone, x, y }] });
+  it('matches islands by their zone, not their place, since a refill moves them', () => {
+    const before = report([island('Zone [GND] on In1.Cu', 1, 1), island('Zone [GND] on In1.Cu', 2, 2), island('Zone [VCC] on B.Cu', 3, 3)]);
+    // fewer islands, in new places: nothing added
+    expect(newFindings(report([island('Zone [GND] on In1.Cu', 9, 9)]), before)).toEqual([]);
+    // a zone that had none gains one: added
+    expect(newFindings(report([island('Zone [GND] on F.Cu', 5, 5)]), before)).toEqual(['isolated_copper (1 vs 3)']);
+    // a zone gains one more than it had: added
+    expect(newFindings(report([island('Zone [VCC] on B.Cu', 1, 1), island('Zone [VCC] on B.Cu', 4, 4)]), before)).toEqual(['isolated_copper (2 vs 3)']);
+  });
+});
+
 describe('dsnHash', () => {
   const dsn = (first: string, host: string): string =>
     `(pcb ${first}\n  (parser\n    (string_quote ")\n    (space_in_quoted_tokens on)\n    (host_cad "KiCad's Pcbnew")\n    (host_version "${host}")\n  )\n  (resolution um 10)\n)\n`;

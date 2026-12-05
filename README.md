@@ -71,7 +71,7 @@ The script is conservative by design: it never runs `sudo` and never edits shell
    { "router": { "freeroutingJar": "/path/to/freerouting-2.6.0.jar" } }
    ```
 
-   or with `COPPERHEAD_FREEROUTING_JAR`. Optional keys: `threads` (default 1), `maxPasses` (20), `timeoutSec` (600).
+   or with `COPPERHEAD_FREEROUTING_JAR`. Optional keys: `threads` (default 1), `maxPasses` (20), `timeoutSec` (1800), `groundVias` (true), `groundViaPitchMm` (from the board's area), `powerWidths` (true).
 3. Run `copperhead doctor`: the `router` line says whether KiCad's pcbnew, Java and the jar were found.
 
 Routing is optional. Without a router, `create` still finishes the layout draft, leaves the connections as ratsnest, and says so in `docs/LAYOUT.md` under Draft quality. Freerouting is GPL-3.0: copperhead runs it as a separate program you install and never downloads, bundles or links it. Freerouting sends usage analytics by default; copperhead turns its telemetry and analytics off on every run, and routing works with no network. Track widths and clearances come from your project's net classes, and a width budget recorded for named nets must be met by their net class before the router runs. Differential pairs are routed but not length-tuned.
