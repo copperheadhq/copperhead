@@ -78,6 +78,50 @@ describe('git preflight (unborn HEAD, AC-3.8)', () => {
     }
   });
 
+  it('committed but no author identity: refuses up front instead of dying at the commit', async () => {
+    const { dir, cleanup } = await tempDir();
+    // the identity gate must not pass only because this machine has a global
+    // git identity: hide the global and system config for this test
+    const saved = {
+      global: process.env.GIT_CONFIG_GLOBAL,
+      system: process.env.GIT_CONFIG_SYSTEM,
+    };
+    process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+    process.env.GIT_CONFIG_SYSTEM = '/dev/null';
+    try {
+      await execa('git', ['init', '-q'], { cwd: dir });
+      await writeFile(path.join(dir, 'brief.md'), 'a brief', 'utf8');
+      await execa('git', ['add', '-A'], { cwd: dir });
+      // a commit authored from env vars leaves user.name/user.email unset
+      await execa('git', ['commit', '-q', '-m', 'initial'], {
+        cwd: dir,
+        env: {
+          GIT_AUTHOR_NAME: 'someone',
+          GIT_AUTHOR_EMAIL: 'someone@example.com',
+          GIT_COMMITTER_NAME: 'someone',
+          GIT_COMMITTER_EMAIL: 'someone@example.com',
+        },
+      });
+      const err = await runAgentLoop(loopOpts(dir)).then(
+        () => null,
+        (e: Error) => e,
+      );
+      expect(err).not.toBeNull();
+      expect(err!.message).toMatch(/no author identity/);
+      expect(err!.message).toMatch(/git config user\.email/);
+      expect(err!.message).not.toMatch(/exit code 128/);
+    } finally {
+      for (const [k, v] of [
+        ['GIT_CONFIG_GLOBAL', saved.global],
+        ['GIT_CONFIG_SYSTEM', saved.system],
+      ] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      await cleanup();
+    }
+  });
+
   it('a failed preflight leaves no .copperhead footprint', async () => {
     const { dir, cleanup } = await tempDir();
     try {
