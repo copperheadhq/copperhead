@@ -19,6 +19,7 @@ With no subcommand, `copperhead` starts the interactive agent shell. Every comma
 | `demo` | [Simple demo](/getting-started/demo/) | Tour no / pipeline yes | Tour of what copperhead does, or run the USB-C breakout create pipeline. |
 | `init` | Setup | No | Scaffolds `docs/` from an existing schematic. |
 | `check` (`verify`) | Either | No | ERC, DRC, drift, constraints, spec validation. CI-safe. |
+| `route` | Either | No | Routes the board's unrouted connections with the configured autorouter. |
 | `explain` | Either | No | Look up a refdes, net, or pin in the schematic and docs. |
 | `do` | [Edit an existing board](/workflows/edit-existing-board/) | Yes | One change: propose, edit, verify, propagate, commit. |
 | `create` | [Design from a brief](/workflows/create-from-brief/) | Yes | Full pipeline from a markdown brief to an output package. |
@@ -128,6 +129,27 @@ ERC and DRC are skipped when no schematic or board is configured, rather than fa
 | `1` | At least one check failed, or `kicad-cli` is missing. |
 
 With `--json`, prints a result object with `ok` plus per-check detail for `erc`, `drc`, `drift`, `openspec`, `constraints`, and `legibility` (findings, counts, skipped and disabled families, and the advisory `score`). Legibility findings never affect the exit code. The `drc` object carries a `fills` object: `stale`, `staleAccountsFor`, `staleZones`, `unfilled`, and `notChecked` when the fills could not be checked: a kicad-cli without zone refill, a board that stores teardrops as zones, a refresh that failed, or, with `unfilled` left empty, a board copperhead could not read.
+
+## `copperhead route`
+
+```bash
+copperhead route            # route on a scratch copy and report; the board is not touched
+copperhead route --write    # also write the route, when it connects something and adds no DRC finding
+```
+
+Routes the board's unrouted connections with the configured autorouter (Freerouting): exports the board through KiCad's own `pcbnew`, runs the router as a separate program on a scratch copy, and splices only the new tracks, arcs and vias into the board, keeping every other byte. Power nets still in the Default net class are routed wider, at the widest of the board's predefined track widths that fits their smallest pad, up to 1 mm. A net in a class of its own keeps that class's width. It stitches ground pours that fill two or more layers with a grid of vias (`router.groundVias`). Before reporting it refills the pours, adds stitching vias where the route starved a thermal pad or split a pour, drops routed copper that connects nothing, and runs DRC. Makes **no LLM calls and no network requests**. Setup is in [Board routing](https://github.com/copperheadhq/copperhead#board-routing-optional).
+
+Each run writes a transcript under `.copperhead/runs/<ts>/`, with the routed board beside it as `routed.kicad_pcb` whether or not it was written.
+
+"Adds no DRC finding" is judged finding by finding against the board before routing: a finding the board already had does not block the route, and a new one is not excused by an old one of the same type going away. The route is not run while `.copperhead/constraints.json` or the board's `.kicad_pro` will not parse, or while a recorded track-width or clearance budget is not met by the net class it applies to (`outcome: blocked`). `--write` does not write over a board that was saved while it was being routed; route it again. With `--write` it also runs ERC on the configured schematic and reports it beside the route; since routing does not change the schematic, its findings are a warning and do not block the write.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Every connection is routed and the route added no DRC finding. |
+| `1` | Routing left connections open, added a DRC finding, or failed. |
+| `2` | No router can run here (no Java, no Freerouting jar, or no KiCad `pcbnew`). |
+
+With `--json`, prints `outcome` (`routed`, `partial`, `failed`, `blocked` or `unavailable`), `written`, `unroutedBefore`, `unroutedAfter`, `unroutedConnections`, `added` (segments, arcs, vias), `introduced` (DRC finding types the route added), `stitched`, `tidied`, `groundVias` and `islandVias` (vias the route added to stitch ground pours and join pieces of pour that touched nothing), `islandsLeft`, `widened` (power nets routed wider than their net class, net to width in mm), `powerAtMinimum` (power nets a narrow pad kept at their class's width), `widthsDropped` (power nets left at their class's width because the route with them wider added DRC findings), `erc` (with `--write`: the schematic's ERC result, `null` when no schematic is configured), the `router` identity (engine, version, threads, passes, DSN and session hashes), and `wallClockMs`.
 
 ## `copperhead explain`
 
