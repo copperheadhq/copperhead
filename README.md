@@ -157,6 +157,32 @@ The Claude Agent SDK ships as an optional dependency, so a normal install pulls 
 
 copperhead never reads, copies, or logs the credential; the CLI owns authentication. A missing dependency or an unauthenticated install fails with an actionable message and touches nothing.
 
+### CI for hardware repos (GitHub Action)
+
+Run `copperhead check` on every push and pull request without maintaining KiCad apt/PPA boilerplate. Copperhead's composite GitHub Action installs KiCad 10 and stock footprint libraries, seeds `fp-lib-table`, runs `copperhead --json check`, exports step outputs, and posts a Markdown check summary:
+
+```yaml
+# .github/workflows/copperhead.yml
+name: Hardware CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: copperheadhq/copperhead@main
+```
+
+Add a CI status badge to your hardware repository's README:
+
+```markdown
+[![Hardware CI](https://github.com/<owner>/<repo>/actions/workflows/copperhead.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/copperhead.yml)
+```
+
+See [Verify and sync](https://docs.copperhead.sh/workflows/verify-and-sync/#github-actions-ci-and-badge) for all action inputs, outputs, and the reusable `workflow_call` alternative.
+
 ### Ordering (`export bom`)
 
 `copperhead export bom` turns the drift-checked `docs/BOM.md` into a file a supplier accepts without hand-editing. It is deterministic, LLM-free, and network-free, safe anywhere `check` is, and it reads `BOM.md` (never the schematic) so it inherits the drift guarantee; it refuses to export while `BOM.md` disagrees with the schematic.

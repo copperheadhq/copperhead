@@ -1,0 +1,176 @@
+name: Copperhead Hardware Check
+description: Run deterministic KiCad ERC, DRC, and design-doc drift checks with copperhead in CI.
+branding:
+  icon: check-circle
+  color: orange
+
+inputs:
+  repo-path:
+    description: Path to the target KiCad repository (passed to copperhead --repo)
+    required: false
+    default: '.'
+  kicad-version:
+    description: KiCad release series to install on Ubuntu runners (10.0, 9.0, or 8.0)
+    required: false
+    default: '10.0'
+  copperhead-version:
+    description: copperhead npm version or dist-tag to install (or "local" to run from this action checkout)
+    required: false
+    default: 'latest'
+  node-version:
+    description: Node.js version to set up when installing or running copperhead
+    required: false
+    default: '20'
+  install-kicad:
+    description: Install KiCad and stock footprint libraries via apt on Ubuntu runners
+    required: false
+    default: 'true'
+  install-symbols:
+    description: Also install kicad-symbols and seed the global sym-lib-table when missing
+    required: false
+    default: 'false'
+  seed-fp-lib-table:
+    description: Seed ~/.config/kicad/<ver>/fp-lib-table from KiCad template when missing
+    required: false
+    default: 'true'
+  step-summary:
+    description: Write a Markdown check summary to $GITHUB_STEP_SUMMARY
+    required: false
+    default: 'true'
+  working-directory:
+    description: Working directory where copperhead check runs
+    required: false
+    default: '.'
+
+outputs:
+  ok:
+    description: '"true" if all gating checks passed, "false" otherwise'
+    value: ${{ steps.check.outputs.ok }}
+  erc-ok:
+    description: 'ERC result ("true", "false", or "skipped")'
+    value: ${{ steps.check.outputs.erc-ok }}
+  erc-violations:
+    description: 'Number of ERC violations (0 when skipped)'
+    value: ${{ steps.check.outputs.erc-violations }}
+  drc-ok:
+    description: 'DRC result ("true", "false", or "skipped")'
+    value: ${{ steps.check.outputs.drc-ok }}
+  drc-violations:
+    description: 'Number of DRC violations (0 when skipped)'
+    value: ${{ steps.check.outputs.drc-violations }}
+  drc-unrouted:
+    description: 'Number of unrouted connections reported by DRC'
+    value: ${{ steps.check.outputs.drc-unrouted }}
+  drc-intrinsic:
+    description: 'Number of library-intrinsic DRC findings'
+    value: ${{ steps.check.outputs.drc-intrinsic }}
+  drc-stale-fills:
+    description: '"true" if DRC reported stale copper pour fills, "false" otherwise'
+    value: ${{ steps.check.outputs.drc-stale-fills }}
+  drift-ok:
+    description: 'Doc-drift check result ("true" or "false")'
+    value: ${{ steps.check.outputs.drift-ok }}
+  drift-mismatches:
+    description: 'Number of doc-drift mismatches'
+    value: ${{ steps.check.outputs.drift-mismatches }}
+  openspec-ok:
+    description: 'OpenSpec validation result ("true", "false", or "skipped")'
+    value: ${{ steps.check.outputs.openspec-ok }}
+  constraints-ok:
+    description: 'Constraint check result ("true" or "false")'
+    value: ${{ steps.check.outputs.constraints-ok }}
+  legibility-score:
+    description: 'Advisory schematic legibility score (0-100), or empty when skipped'
+    value: ${{ steps.check.outputs.legibility-score }}
+  result-json:
+    description: 'Path to the raw JSON output file written by copperhead --json check'
+    value: ${{ steps.check.outputs.result-json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install KiCad
+      if: ${{ inputs.install-kicad == 'true' }}
+      shell: bash
+      env:
+        INPUT_KICAD_VERSION: ${{ inputs.kicad-version }}
+        INPUT_INSTALL_SYMBOLS: ${{ inputs.install-symbols }}
+      run: |
+        set -euo pipefail
+        case "$INPUT_KICAD_VERSION" in
+          10|10.0) KICAD_SERIES="10.0" ;;
+          9|9.0) KICAD_SERIES="9.0" ;;
+          8|8.0) KICAD_SERIES="8.0" ;;
+          *)
+            echo "::error::Unsupported kicad-version '$INPUT_KICAD_VERSION'. Expected 10.0, 9.0, or 8.0." >&2
+            exit 1
+            ;;
+        esac
+        EXPECTED_MAJOR="${KICAD_SERIES%%.*}"
+
+        sudo add-apt-repository --yes "ppa:kicad/kicad-${KICAD_SERIES}-releases"
+        APT_BASELINE=""
+        if [ "$(dpkg --print-architecture)" = "amd64" ]; then
+          APT_BASELINE="-o APT::Architecture-Variants=amd64"
+        fi
+        sudo apt-get update $APT_BASELINE
+        PACKAGES="kicad kicad-footprints"
+        if [ "$INPUT_INSTALL_SYMBOLS" = "true" ]; then
+          PACKAGES="$PACKAGES kicad-symbols"
+        fi
+        sudo apt-get install --yes --no-install-recommends $APT_BASELINE $PACKAGES
+
+        ACTUAL_VER="$(kicad-cli --version)"
+        echo "Installed kicad-cli: $ACTUAL_VER"
+        echo "$ACTUAL_VER" | grep -q "^${EXPECTED_MAJOR}\." || {
+          echo "::error::Expected KiCad ${EXPECTED_MAJOR}.x, got $ACTUAL_VER" >&2
+          exit 1
+        }
+
+    - name: Seed KiCad library tables
+      if: ${{ inputs.seed-fp-lib-table == 'true' || inputs.install-symbols == 'true' }}
+      shell: bash
+      env:
+        INPUT_SEED_FP_LIB_TABLE: ${{ inputs.seed-fp-lib-table }}
+        INPUT_INSTALL_SYMBOLS: ${{ inputs.install-symbols }}
+      run: |
+        set -euo pipefail
+        if ! command -v kicad-cli >/dev/null 2>&1; then
+          echo "::error::kicad-cli not found on PATH; set install-kicad: true or install KiCad before this step." >&2
+          exit 1
+        fi
+        KICAD_VER="$(kicad-cli --version | cut -d. -f1,2)"
+        mkdir -p "$HOME/.config/kicad/$KICAD_VER"
+        if [ "$INPUT_SEED_FP_LIB_TABLE" = "true" ] && [ -f /usr/share/kicad/template/fp-lib-table ] && [ ! -f "$HOME/.config/kicad/$KICAD_VER/fp-lib-table" ]; then
+          cp /usr/share/kicad/template/fp-lib-table "$HOME/.config/kicad/$KICAD_VER/fp-lib-table"
+        fi
+        if [ "$INPUT_INSTALL_SYMBOLS" = "true" ] && [ -f /usr/share/kicad/template/sym-lib-table ] && [ ! -f "$HOME/.config/kicad/$KICAD_VER/sym-lib-table" ]; then
+          cp /usr/share/kicad/template/sym-lib-table "$HOME/.config/kicad/$KICAD_VER/sym-lib-table"
+        fi
+
+    - name: Install copperhead
+      if: ${{ inputs.copperhead-version != 'local' }}
+      shell: bash
+      env:
+        INPUT_COPPERHEAD_VERSION: ${{ inputs.copperhead-version }}
+      run: |
+        set -euo pipefail
+        npm install --global "copperhead@${INPUT_COPPERHEAD_VERSION}"
+
+    - name: Run copperhead check
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_REPO_PATH: ${{ inputs.repo-path }}
+        INPUT_COPPERHEAD_VERSION: ${{ inputs.copperhead-version }}
+        INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
+      run: |
+        set -euo pipefail
+        node "$ACTION_PATH/scripts/github-action-check.mjs"
