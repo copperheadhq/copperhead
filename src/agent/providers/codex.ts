@@ -310,7 +310,7 @@ function parseStructuredTurn(raw: string, toolCatalog: Map<string, ToolSchema>):
   return { text: parsed.text, toolCalls };
 }
 
-function validateJsonSchema(value: unknown, schema: Record<string, unknown>, path = '$'): string | null {
+export function validateJsonSchema(value: unknown, schema: Record<string, unknown>, path = '$'): string | null {
   const supportedKeywords = new Set([
     'type',
     'description',
@@ -319,6 +319,7 @@ function validateJsonSchema(value: unknown, schema: Record<string, unknown>, pat
     'enum',
     'items',
     'additionalProperties',
+    'anyOf',
   ]);
   const unsupportedKeyword = Object.keys(schema).find((key) => !supportedKeywords.has(key));
   if (unsupportedKeyword) return `${path} uses unsupported schema keyword ${JSON.stringify(unsupportedKeyword)}`;
@@ -326,6 +327,18 @@ function validateJsonSchema(value: unknown, schema: Record<string, unknown>, pat
   const allowed = schema.enum;
   if (Array.isArray(allowed) && !allowed.some((candidate) => Object.is(candidate, value))) {
     return `${path} must be one of ${allowed.map((candidate) => JSON.stringify(candidate)).join(', ')}`;
+  }
+
+  if (Array.isArray(schema.anyOf)) {
+    const branches = schema.anyOf.filter(isRecord);
+    if (branches.length === 0) return `${path} uses unsupported schema keyword "anyOf"`;
+    const errors: string[] = [];
+    for (const branch of branches) {
+      const err = validateJsonSchema(value, branch, path);
+      if (err === null) return null;
+      errors.push(err);
+    }
+    return `${path} must match one of the allowed schemas (${errors.join('; ')})`;
   }
 
   switch (schema.type) {

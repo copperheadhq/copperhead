@@ -7,6 +7,7 @@ import { dispatchTool, dispatchToolResult, type RunContext } from '../src/agent/
 import { ObligationsLedger } from '../src/agent/ledger.js';
 import { Transcript } from '../src/agent/transcript.js';
 import { tempFixtureRepo } from './helpers.js';
+import { validateJsonSchema } from '../src/agent/providers/codex.js';
 
 async function makeCtx(repo: string): Promise<RunContext> {
   const transcript = new Transcript(repo);
@@ -98,5 +99,46 @@ describe('propose_change markdown args', () => {
     } finally {
       await cleanup();
     }
+  });
+});
+
+describe('Codex schema validator anyOf (propose_change args)', () => {
+  const md = { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } as const;
+  const schema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      why: { type: 'string' },
+      what_changes: md,
+      tasks: md,
+    },
+    required: ['id', 'why', 'what_changes', 'tasks'],
+  };
+
+  it('accepts string args through the Codex validator', () => {
+    expect(
+      validateJsonSchema(
+        { id: 'x', why: 'w', what_changes: '- a\n- b', tasks: '- [ ] t' },
+        schema,
+      ),
+    ).toBeNull();
+  });
+
+  it('accepts array-of-strings args through the Codex validator', () => {
+    expect(
+      validateJsonSchema(
+        { id: 'x', why: 'w', what_changes: ['- a', '- b'], tasks: ['- [ ] t'] },
+        schema,
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects non-string array items and non-string scalars', () => {
+    expect(validateJsonSchema({ id: 'x', why: 'w', what_changes: [1], tasks: ['t'] }, schema)).toContain(
+      'must match one of the allowed schemas',
+    );
+    expect(validateJsonSchema({ id: 'x', why: 'w', what_changes: 42, tasks: ['t'] }, schema)).toContain(
+      'must match one of the allowed schemas',
+    );
   });
 });

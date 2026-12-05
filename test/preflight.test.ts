@@ -85,9 +85,18 @@ describe('git preflight (unborn HEAD, AC-3.8)', () => {
     const saved = {
       global: process.env.GIT_CONFIG_GLOBAL,
       system: process.env.GIT_CONFIG_SYSTEM,
+      authorName: process.env.GIT_AUTHOR_NAME,
+      authorEmail: process.env.GIT_AUTHOR_EMAIL,
+      committerName: process.env.GIT_COMMITTER_NAME,
+      committerEmail: process.env.GIT_COMMITTER_EMAIL,
     };
     process.env.GIT_CONFIG_GLOBAL = '/dev/null';
     process.env.GIT_CONFIG_SYSTEM = '/dev/null';
+    // ensure no env-var identity leaks into this "nothing set" case
+    delete process.env.GIT_AUTHOR_NAME;
+    delete process.env.GIT_AUTHOR_EMAIL;
+    delete process.env.GIT_COMMITTER_NAME;
+    delete process.env.GIT_COMMITTER_EMAIL;
     try {
       await execa('git', ['init', '-q'], { cwd: dir });
       await writeFile(path.join(dir, 'brief.md'), 'a brief', 'utf8');
@@ -114,6 +123,88 @@ describe('git preflight (unborn HEAD, AC-3.8)', () => {
       for (const [k, v] of [
         ['GIT_CONFIG_GLOBAL', saved.global],
         ['GIT_CONFIG_SYSTEM', saved.system],
+        ['GIT_AUTHOR_NAME', saved.authorName],
+        ['GIT_AUTHOR_EMAIL', saved.authorEmail],
+        ['GIT_COMMITTER_NAME', saved.committerName],
+        ['GIT_COMMITTER_EMAIL', saved.committerEmail],
+      ] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      await cleanup();
+    }
+  });
+
+  it('env-var-only identity passes (no user.name/user.email config)', async () => {
+    const { dir, cleanup } = await tempDir();
+    const saved = {
+      global: process.env.GIT_CONFIG_GLOBAL,
+      system: process.env.GIT_CONFIG_SYSTEM,
+      authorName: process.env.GIT_AUTHOR_NAME,
+      authorEmail: process.env.GIT_AUTHOR_EMAIL,
+      committerName: process.env.GIT_COMMITTER_NAME,
+      committerEmail: process.env.GIT_COMMITTER_EMAIL,
+    };
+    process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+    process.env.GIT_CONFIG_SYSTEM = '/dev/null';
+    process.env.GIT_AUTHOR_NAME = 'CI Bot';
+    process.env.GIT_AUTHOR_EMAIL = 'ci@example.com';
+    process.env.GIT_COMMITTER_NAME = 'CI Bot';
+    process.env.GIT_COMMITTER_EMAIL = 'ci@example.com';
+    try {
+      await execa('git', ['init', '-q'], { cwd: dir });
+      await writeFile(path.join(dir, 'brief.md'), 'a brief', 'utf8');
+      await execa('git', ['add', '-A'], { cwd: dir });
+      await execa('git', ['commit', '-q', '-m', 'initial'], { cwd: dir });
+      await expect(gitPreflight(dir)).resolves.toBeUndefined();
+    } finally {
+      for (const [k, v] of [
+        ['GIT_CONFIG_GLOBAL', saved.global],
+        ['GIT_CONFIG_SYSTEM', saved.system],
+        ['GIT_AUTHOR_NAME', saved.authorName],
+        ['GIT_AUTHOR_EMAIL', saved.authorEmail],
+        ['GIT_COMMITTER_NAME', saved.committerName],
+        ['GIT_COMMITTER_EMAIL', saved.committerEmail],
+      ] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      await cleanup();
+    }
+  });
+
+  it('plain config identity passes', async () => {
+    const { dir, cleanup } = await tempDir();
+    const saved = {
+      global: process.env.GIT_CONFIG_GLOBAL,
+      system: process.env.GIT_CONFIG_SYSTEM,
+      authorName: process.env.GIT_AUTHOR_NAME,
+      authorEmail: process.env.GIT_AUTHOR_EMAIL,
+      committerName: process.env.GIT_COMMITTER_NAME,
+      committerEmail: process.env.GIT_COMMITTER_EMAIL,
+    };
+    process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+    process.env.GIT_CONFIG_SYSTEM = '/dev/null';
+    delete process.env.GIT_AUTHOR_NAME;
+    delete process.env.GIT_AUTHOR_EMAIL;
+    delete process.env.GIT_COMMITTER_NAME;
+    delete process.env.GIT_COMMITTER_EMAIL;
+    try {
+      await execa('git', ['init', '-q'], { cwd: dir });
+      await execa('git', ['config', 'user.name', 'Repo User'], { cwd: dir });
+      await execa('git', ['config', 'user.email', 'repo@example.com'], { cwd: dir });
+      await writeFile(path.join(dir, 'brief.md'), 'a brief', 'utf8');
+      await execa('git', ['add', '-A'], { cwd: dir });
+      await execa('git', ['commit', '-q', '-m', 'initial'], { cwd: dir });
+      await expect(gitPreflight(dir)).resolves.toBeUndefined();
+    } finally {
+      for (const [k, v] of [
+        ['GIT_CONFIG_GLOBAL', saved.global],
+        ['GIT_CONFIG_SYSTEM', saved.system],
+        ['GIT_AUTHOR_NAME', saved.authorName],
+        ['GIT_AUTHOR_EMAIL', saved.authorEmail],
+        ['GIT_COMMITTER_NAME', saved.committerName],
+        ['GIT_COMMITTER_EMAIL', saved.committerEmail],
       ] as const) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;

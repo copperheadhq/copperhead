@@ -189,7 +189,30 @@ export async function isGitRepo(repo: string): Promise<boolean> {
  * exit 128, not git's explanation. Checked in `gitPreflight` so the run refuses
  * up front, like the repo and dirty-tree gates.
  */
+function parseGitIdent(ident: string): { name: string; email: string } | null {
+  // "Name <email> timestamp tz" — timestamp/tz are the last two space-separated tokens.
+  const m = ident.match(/^(.*) <([^>]*)> \d+ [+-]?\d+$/);
+  if (!m) return null;
+  const name = (m[1] ?? '').trim();
+  const email = (m[2] ?? '').trim();
+  if (!name || !email) return null;
+  return { name, email };
+}
+
+async function readGitVar(repo: string, name: string): Promise<{ name: string; email: string } | null> {
+  const res = await execa('git', ['var', name], { cwd: repo, reject: false });
+  if (res.exitCode !== 0) return null;
+  return parseGitIdent(String(res.stdout).trim());
+}
+
 export async function gitIdentity(repo: string): Promise<{ name: string; email: string }> {
+  // Prefer git's effective identity (covers env vars like GIT_AUTHOR_NAME/EMAIL
+  // and GIT_COMMITTER_NAME/EMAIL, plus config). Fall back to config reads when
+  // git var is unavailable (e.g. not a repo / old git edge cases).
+  for (const v of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const ident = await readGitVar(repo, v);
+    if (ident) return ident;
+  }
   const read = async (key: string): Promise<string> => {
     const res = await execa('git', ['config', '--get', key], { cwd: repo, reject: false });
     return res.exitCode === 0 ? String(res.stdout).trim() : '';
