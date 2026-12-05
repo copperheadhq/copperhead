@@ -185,7 +185,7 @@ describe('column banding: a group wider than every sheet wraps into bands (#219)
     A5: { w: 210, h: 148 }, A4: { w: 297, h: 210 }, A3: { w: 420, h: 297 },
     A2: { w: 594, h: 420 }, A1: { w: 841, h: 594 }, A0: { w: 1189, h: 841 },
   };
-  const FRAME = 10;
+  const FRAME = 12;
 
   it('bands an oversized single group instead of overflowing the frame, and keeps the paper small', async () => {
     // 40 chained parts tile naturally to ~1610 mm — wider than A0's usable
@@ -529,10 +529,10 @@ describe('compaction: a mostly-empty sheet reflows onto a smaller one (#220 phas
     };
     const paper = PAPER_DIMS[model.paper]!;
     for (const s of model.symbols) {
-      expect(s.at.x, `${s.ref} outside the frame`).toBeGreaterThanOrEqual(10);
-      expect(s.at.x, `${s.ref} outside the frame`).toBeLessThanOrEqual(paper.w - 10);
-      expect(s.at.y, `${s.ref} outside the frame`).toBeGreaterThanOrEqual(10);
-      expect(s.at.y, `${s.ref} outside the frame`).toBeLessThanOrEqual(paper.h - 10);
+      expect(s.at.x, `${s.ref} outside the frame`).toBeGreaterThanOrEqual(12);
+      expect(s.at.x, `${s.ref} outside the frame`).toBeLessThanOrEqual(paper.w - 12);
+      expect(s.at.y, `${s.ref} outside the frame`).toBeGreaterThanOrEqual(12);
+      expect(s.at.y, `${s.ref} outside the frame`).toBeLessThanOrEqual(paper.h - 12);
     }
   });
 
@@ -867,8 +867,8 @@ describe('group boxes: tight, padded, on a sheet grid', () => {
       }
       const paper = dims[model.paper]!;
       for (const r of rects) {
-        expect(r.x1, `${n} groups: ${r.name}`).toBeGreaterThanOrEqual(10);
-        expect(r.x2, `${n} groups: ${r.name}`).toBeLessThanOrEqual(paper.w - 10);
+        expect(r.x1, `${n} groups: ${r.name}`).toBeGreaterThanOrEqual(12);
+        expect(r.x2, `${n} groups: ${r.name}`).toBeLessThanOrEqual(paper.w - 12);
       }
     }
   }, 60000);
