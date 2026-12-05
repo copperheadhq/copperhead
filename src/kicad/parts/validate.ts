@@ -11,7 +11,7 @@
  * pre-schematic footprint stop makes (#314).
  */
 
-import { SymbolResolutionError, type ResolvedSymbol } from '../draft/symsource.js';
+import { SymbolResolutionError, type FootprintHints, type ResolvedSymbol } from '../draft/symsource.js';
 import { looksLikeDescription, unitPlacementFinding } from '../draft/ir.js';
 import type { FootprintResolver, MissingFootprint } from '../footprints.js';
 import { checkPinsAgainstPads } from './pads.js';
@@ -23,6 +23,7 @@ export { resolveParts } from './resolve.js';
 
 export interface SymbolResolverLike {
   resolve(libId: string): Promise<ResolvedSymbol>;
+  footprintHints(libId: string): Promise<FootprintHints>;
 }
 
 export interface ValidateOptions {
@@ -170,6 +171,8 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
       );
       if (pads.finding) add(e.ref, pads.finding);
       if (pads.warning) warnings.push(pads.warning);
+      const unlisted = await filterWarning(e.ref, part.symbol.libId, part.footprint, opts);
+      if (unlisted) warnings.push(unlisted);
     }
   }
 
@@ -197,6 +200,46 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
   const cap = opts.maxFindings ?? 40;
   const omitted = Math.max(0, findings.length - cap);
   return { ok: findings.length === 0, findings: findings.slice(0, cap), omitted, warnings, stops, parts, emptyGroups };
+}
+
+/** A `ki_fp_filters` pattern: `*` and `?` over the footprint name, or over `Lib:Name` when it has a colon. */
+function filterMatches(pattern: string, footprint: string): boolean {
+  const subject = pattern.includes(':') ? footprint : footprint.slice(footprint.indexOf(':') + 1);
+  return globMatches(pattern.toLowerCase(), subject.toLowerCase());
+}
+
+/** Not a RegExp: a library's pattern with many `*` would backtrack for seconds. */
+function globMatches(pattern: string, text: string): boolean {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let resume = 0;
+  while (t < text.length) {
+    if (pattern[p] === '*') {
+      star = p++;
+      resume = t;
+    } else if (pattern[p] === '?' || pattern[p] === text[t]) {
+      p++;
+      t++;
+    } else if (star >= 0) {
+      p = star + 1;
+      t = ++resume;
+    } else return false;
+  }
+  while (pattern[p] === '*') p++;
+  return p === pattern.length;
+}
+
+/**
+ * Pads that match the pins say nothing about the package, so a footprint the
+ * symbol does not list is noted. Never a finding: designers choose outside the
+ * filters for real package variants.
+ */
+async function filterWarning(ref: string, libId: string, footprint: string, opts: ValidateOptions): Promise<string | null> {
+  const { footprint: own, filters } = await opts.symbols.footprintHints(libId);
+  if (!filters.length || footprint === own || filters.some((f) => filterMatches(f, footprint))) return null;
+  const offer = own && (await opts.footprints.resolve(own)).ok ? `; the symbol's own footprint is "${own}"` : '';
+  return `${ref}: footprint "${footprint}" matches none of the footprint filters of symbol "${libId}" (${filters.join(' ')})${offer}; confirm the package against the datasheet`;
 }
 
 /** One line per finding, grouped as given, with the overflow count. */
