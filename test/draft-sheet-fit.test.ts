@@ -32,7 +32,7 @@ const PAPER_DIMS: Record<string, { w: number; h: number }> = {
   A1: { w: 841, h: 594 },
   A0: { w: 1189, h: 841 },
 };
-const FRAME = 10;
+const FRAME = 12;
 /** The legibility checker's low-utilization floor and the engine's compaction trigger. */
 const UTILIZATION_FLOOR = 0.5;
 

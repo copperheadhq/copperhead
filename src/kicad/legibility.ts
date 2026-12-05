@@ -78,13 +78,15 @@ export const DEFAULT_THRESHOLDS: LegibilityThresholds = {
 const TOL = 0.01;
 /** Stroke-font advance as a fraction of height, tuned BELOW the true average (design C3). */
 const TEXT_ADVANCE = 0.6;
-/** Drawing-frame inset from the paper edge. */
-const FRAME_BORDER = 10;
-/** Reserved title-block rectangle in the bottom-right of the frame: KiCad's
- * default title block, (110, 34) to (2, 2) mm off the frame corner, the same
- * size on every paper. */
-const TITLE_BLOCK_W = 110;
-const TITLE_BLOCK_H = 34;
+/** Inset of the inner frame line from the paper edge: KiCad's default drawing
+ * sheet draws the outer line at 10 mm and the inner one 2 mm further in, with
+ * the column numbers and row letters between them. */
+const FRAME_BORDER = 12;
+/** Reserved title-block rectangle in the bottom-right of the inner frame:
+ * KiCad's default title block starts (110, 34) mm off the outer frame corner,
+ * so 108 x 32 mm of it lie inside the inner line, the same on every paper. */
+const TITLE_BLOCK_W = 108;
+const TITLE_BLOCK_H = 32;
 
 /** Standard sizes as KiCad draws them for schematics: landscape, mm. */
 const PAPER_SIZES: Record<string, { w: number; h: number }> = {
