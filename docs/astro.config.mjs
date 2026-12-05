@@ -139,6 +139,7 @@ export default defineConfig({
             { label: 'Schematic legibility rules', link: '/reference/schematic-legibility/', attrs: { 'data-icon': 'list-format' } },
             { label: 'How schematics are drafted', link: '/reference/schematic-drafting/', attrs: { 'data-icon': 'pen' } },
             { label: 'The schematic intent file', link: '/reference/schematic-intent/', attrs: { 'data-icon': 'document' } },
+            { label: 'Routing survey', link: '/reference/routing-survey/', attrs: { 'data-icon': 'random' } },
             {
               label: 'Technical spec',
               link: `${REPO}/blob/main/openspec/specs/SPEC.md`,

@@ -81,7 +81,7 @@
 
 - [ ] 9.1 With a router installed, rerun the planned EDA Bench baseline (the 7 cheapest tasks) for the two copperhead configurations in #541, before and after this change. Report per task the score, the caps that fired, unrouted connections and the DRC result in the PR. Verify: the table is posted on #541.
 
-- [ ] 9.2 Routing survey: strip and re-route the copperhead org's boards (its own designs and the example-boards mirror), compare each with its maker's routing (completion, DRC, track length, vias, time), and publish the table and renders in the docs. Verify: the page builds and every number on it comes from a run's output.
+- [x] 9.2 Routing survey: strip and re-route the copperhead org's boards (its own designs and the example-boards mirror), compare each with its maker's routing (completion, DRC, track length, vias, time), and publish the table and renders in the docs. Verify: the page builds and every number on it comes from a run's output.
 
 ## Workflow follow-up
 
