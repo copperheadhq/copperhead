@@ -1,0 +1,125 @@
+name: Copperhead Check (Reusable)
+
+# Reusable workflow for external KiCad repositories that want a one-stanza
+# hardware CI check without assembling their own job steps.
+#
+# Usage in a hardware repo (.github/workflows/copperhead.yml):
+#   jobs:
+#     hardware-check:
+#       uses: copperheadhq/copperhead/.github/workflows/check-reusable.yml@main
+on:
+  workflow_call:
+    inputs:
+      repo-path:
+        description: Path to the target KiCad repository relative to workspace root
+        required: false
+        type: string
+        default: '.'
+      kicad-version:
+        description: KiCad release series to install on Ubuntu runners (10.0, 9.0, or 8.0)
+        required: false
+        type: string
+        default: '10.0'
+      copperhead-version:
+        description: copperhead npm version or dist-tag to install
+        required: false
+        type: string
+        default: 'latest'
+      node-version:
+        description: Node.js version to set up
+        required: false
+        type: string
+        default: '20'
+      install-symbols:
+        description: Also install kicad-symbols and seed sym-lib-table when missing
+        required: false
+        type: boolean
+        default: false
+      seed-fp-lib-table:
+        description: Seed ~/.config/kicad/<ver>/fp-lib-table from KiCad template when missing
+        required: false
+        type: boolean
+        default: true
+      step-summary:
+        description: Write a Markdown check summary to $GITHUB_STEP_SUMMARY
+        required: false
+        type: boolean
+        default: true
+      require-hardware:
+        description: Require .copperhead/config.json with at least one checked schematic or board
+        required: false
+        type: boolean
+        default: true
+      install-openspec:
+        description: Install @fission-ai/openspec ("auto", "true", or "false")
+        required: false
+        type: string
+        default: 'auto'
+      openspec-version:
+        description: '@fission-ai/openspec npm version or dist-tag to install when OpenSpec setup runs'
+        required: false
+        type: string
+        default: 'latest'
+      action-ref:
+        description: Git ref of copperheadhq/copperhead to check out for the action helper
+        required: false
+        type: string
+        default: 'main'
+    outputs:
+      ok:
+        description: '"true" if all gating checks passed, "false" otherwise'
+        value: ${{ jobs.check.outputs.ok }}
+      erc-ok:
+        description: 'ERC result ("true", "false", or "skipped")'
+        value: ${{ jobs.check.outputs.erc-ok }}
+      drc-ok:
+        description: 'DRC result ("true", "false", or "skipped")'
+        value: ${{ jobs.check.outputs.drc-ok }}
+      drift-ok:
+        description: 'Doc-drift check result ("true" or "false")'
+        value: ${{ jobs.check.outputs.drift-ok }}
+      legibility-score:
+        description: 'Advisory schematic legibility score (0-100), or empty when skipped'
+        value: ${{ jobs.check.outputs.legibility-score }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.copperhead.outputs.ok }}
+      erc-ok: ${{ steps.copperhead.outputs.erc-ok }}
+      drc-ok: ${{ steps.copperhead.outputs.drc-ok }}
+      drift-ok: ${{ steps.copperhead.outputs.drift-ok }}
+      legibility-score: ${{ steps.copperhead.outputs.legibility-score }}
+    steps:
+      - name: Check out hardware repository
+        uses: actions/checkout@v4
+
+      - name: Check out copperhead action
+        uses: actions/checkout@v4
+        with:
+          repository: copperheadhq/copperhead
+          ref: ${{ inputs.action-ref }}
+          path: .copperhead-action
+          sparse-checkout: |
+            action.yml
+            scripts/github-action-check.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Run copperhead hardware check
+        id: copperhead
+        uses: ./.copperhead-action
+        with:
+          repo-path: ${{ inputs.repo-path }}
+          kicad-version: ${{ inputs.kicad-version }}
+          copperhead-version: ${{ inputs.copperhead-version }}
+          node-version: ${{ inputs.node-version }}
+          install-symbols: ${{ inputs.install-symbols }}
+          seed-fp-lib-table: ${{ inputs.seed-fp-lib-table }}
+          step-summary: ${{ inputs.step-summary }}
+          require-hardware: ${{ inputs.require-hardware }}
+          install-openspec: ${{ inputs.install-openspec }}
+          openspec-version: ${{ inputs.openspec-version }}

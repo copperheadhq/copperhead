@@ -511,7 +511,7 @@ Acceptance: type "add a second RGB LED on an RTC-capable pin" → watch schemati
 
 ## 8. Phase 3 — Integrations (post-hackathon roadmap; document, don't build)
 
-- **CI**: GitHub Action running `copperhead check` (ERC + DRC + drift) with a badge — hardware repos get a green check like software
+- **CI**: GitHub Action (`action.yml`, `.github/workflows/check-reusable.yml`) running `copperhead --json check` (ERC + DRC + drift + constraints + OpenSpec) with `$GITHUB_STEP_SUMMARY` reporting, outputs, and README badge docs — hardware repos get a green check like software (shipped; see AC-2.6)
 - **Simulation checkers**: ngspice (analog sanity), openEMS (EMC) as additional verify tools — architecture is checker-agnostic
 - **KiCad plugin**: chat panel inside KiCad via the IPC API — the full-Cursor endgame
 - **Part data**: live availability/pricing (Octopart/JLC), so "sourceable" becomes a checked constraint
@@ -537,6 +537,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.3** With a BOM.md value edited to disagree with the schematic (e.g. wrong resistor value): drift check fails and names the doc, the claim, and the actual value.
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
+- **AC-2.6 (GitHub Action CI)** The root composite `action.yml` (and `.github/workflows/check-reusable.yml` wrapper) sets up KiCad + `fp-lib-table` + `copperhead` (and `@fission-ai/openspec` when `openspec/config.yaml` is present or requested), requires `.copperhead/config.json` with at least one checked schematic or board by default (`require-hardware: true`), runs `copperhead --json check`, writes a collision-free JSON report per invocation, exports `CheckResult` fields as step outputs (`ok`, `erc-*`, `drc-*`, `drift-*`, `openspec-ok`, `constraints-ok`, `legibility-score`, `result-json`), writes a Markdown report to `$GITHUB_STEP_SUMMARY`, and propagates the CLI exit code without LLM calls or API keys.
 
 ### AC-17 · `copperhead explain`
 
