@@ -105,4 +105,3 @@ Routing SHALL, unless configured off, stitch each ground net's pour that fills t
 
 - **WHEN** `router.groundVias` is false
 - **THEN** no ground vias are added
-
