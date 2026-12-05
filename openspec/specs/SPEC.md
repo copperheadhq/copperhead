@@ -537,7 +537,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.3** With a BOM.md value edited to disagree with the schematic (e.g. wrong resistor value): drift check fails and names the doc, the claim, and the actual value.
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
-- **AC-2.6 (GitHub Action CI)** The root composite `action.yml` (and `.github/workflows/check-reusable.yml` wrapper) sets up KiCad + `fp-lib-table` + `copperhead`, runs `copperhead --json check`, exports `CheckResult` fields as step outputs (`ok`, `erc-*`, `drc-*`, `drift-*`, `openspec-ok`, `constraints-ok`, `legibility-score`, `result-json`), writes a Markdown report to `$GITHUB_STEP_SUMMARY`, and propagates the CLI exit code without LLM calls or API keys.
+- **AC-2.6 (GitHub Action CI)** The root composite `action.yml` (and `.github/workflows/check-reusable.yml` wrapper) sets up KiCad + `fp-lib-table` + `copperhead` (and `@fission-ai/openspec` when `openspec/config.yaml` is present or requested), requires `.copperhead/config.json` with at least one checked schematic or board by default (`require-hardware: true`), runs `copperhead --json check`, writes a collision-free JSON report per invocation, exports `CheckResult` fields as step outputs (`ok`, `erc-*`, `drc-*`, `drift-*`, `openspec-ok`, `constraints-ok`, `legibility-score`, `result-json`), writes a Markdown report to `$GITHUB_STEP_SUMMARY`, and propagates the CLI exit code without LLM calls or API keys.
 
 ### AC-17 · `copperhead explain`
 

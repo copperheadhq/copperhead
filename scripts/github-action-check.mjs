@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -112,6 +112,10 @@ export function formatStepSummary(result, options = {}) {
     : 'no schematic configured';
   lines.push(`| Legibility | ${legibilityStatus} | ${escapeCell(legibilityDetails)} |`);
 
+  if (options.hardwareError) {
+    lines.push('', '### Missing hardware configuration', '', options.hardwareError);
+  }
+
   if (driftCount > 0) {
     lines.push('', '### Drift mismatches', '');
     for (const m of result.drift.mismatches) {
@@ -155,19 +159,18 @@ export function formatStepSummary(result, options = {}) {
 }
 
 /**
- * Render a failure summary when `copperhead --json check` fails before emitting JSON
- * (for example, missing `kicad-cli` or invalid repository path).
+ * Render a failure summary when `copperhead --json check` cannot run or fails before emitting JSON
+ * (for example, missing `.copperhead/config.json`, missing `kicad-cli`, or invalid repository path).
  */
-export function formatFailureSummary(exitCode, stderrText, stdoutText = '') {
+export function formatFailureSummary(exitCode, stderrText, stdoutText = '', heading = 'Error', leadText = '') {
   const detail = [stderrText, stdoutText]
     .map((s) => String(s ?? '').trim())
     .filter(Boolean)
     .join('\n');
-  const lines = [
-    '## Copperhead Hardware Check: Error',
-    '',
-    `\`copperhead --json check\` exited with code ${exitCode} without returning a JSON check report.`,
-  ];
+  const lead =
+    leadText ||
+    `\`copperhead --json check\` exited with code ${exitCode} without returning a JSON check report.`;
+  const lines = [`## Copperhead Hardware Check: ${heading}`, '', lead];
   if (detail) {
     lines.push('', '```text', detail, '```');
   }
@@ -192,6 +195,16 @@ export function writeGithubOutput(outputFile, outputs) {
     }
   }
   appendFileSync(outputFile, chunks.join(''), 'utf8');
+}
+
+/**
+ * Create a collision-free report file path under `tempDir` for this invocation.
+ */
+export function uniqueResultJsonPath(tempDir, repoPath = '.') {
+  const base = path.basename(path.resolve(repoPath)) || 'repo';
+  const slug = base.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+  const suffix = randomBytes(4).toString('hex');
+  return path.join(tempDir, `copperhead-check-${slug}-${suffix}.json`);
 }
 
 function resolveRunnerCommand(options) {
@@ -227,8 +240,8 @@ function errorOutputs() {
   };
 }
 
-function recordErrorResult(options, stepSummaryEnabled, exitCode, stderrText, stdoutText) {
-  const summary = formatFailureSummary(exitCode, stderrText, stdoutText);
+function recordErrorResult(options, stepSummaryEnabled, exitCode, stderrText, stdoutText, heading = 'Error', leadText = '') {
+  const summary = formatFailureSummary(exitCode, stderrText, stdoutText, heading, leadText);
   const outputs = errorOutputs();
   writeGithubOutput(options.githubOutput ?? process.env.GITHUB_OUTPUT, outputs);
   const summaryFile = options.githubStepSummary ?? process.env.GITHUB_STEP_SUMMARY;
@@ -241,15 +254,35 @@ function recordErrorResult(options, stepSummaryEnabled, exitCode, stderrText, st
  * and write `$GITHUB_STEP_SUMMARY` when enabled.
  */
 export function runActionCheck(options = {}) {
+  const cwd = options.cwd || process.cwd();
   const repoPath = options.repoPath || '.';
+  const targetRepo = path.resolve(cwd, repoPath);
+  const requireHardware = options.requireHardware !== false && options.requireHardware !== 'false';
   const stepSummaryEnabled = options.stepSummary !== false && options.stepSummary !== 'false';
   const tempDir = options.tempDir || process.env.RUNNER_TEMP || os.tmpdir();
-  const resultJsonPath = options.resultJsonPath || path.join(tempDir, 'copperhead-check.json');
+  const resultJsonPath = options.resultJsonPath || uniqueResultJsonPath(tempDir, repoPath);
+
+  const configFile = path.join(targetRepo, '.copperhead', 'config.json');
+  if (requireHardware && !existsSync(configFile)) {
+    const message =
+      `Missing .copperhead/config.json in ${repoPath}. ` +
+      'Without it, copperhead check skips ERC and DRC. ' +
+      'Run `copperhead init` and commit `.copperhead/config.json` (or set `require-hardware: false`).';
+    return recordErrorResult(
+      options,
+      stepSummaryEnabled,
+      1,
+      message,
+      '',
+      'Failed',
+      'No `.copperhead/config.json` was found, so hardware verification did not run.',
+    );
+  }
 
   const { command, prefixArgs, shell } = resolveRunnerCommand(options);
   const args = [...prefixArgs, '--json', '--repo', repoPath, 'check'];
   const child = spawnSync(command, args, {
-    cwd: options.cwd || process.cwd(),
+    cwd,
     env: options.env || process.env,
     encoding: 'utf8',
     shell,
@@ -265,16 +298,29 @@ export function runActionCheck(options = {}) {
   const parsed = parseCheckJson(stdoutText);
 
   if (parsed) {
+    const noHardwareChecked = requireHardware && parsed.erc === null && parsed.drc === null;
+    const effectiveResult = noHardwareChecked ? { ...parsed, ok: false } : parsed;
+    const hardwareError = noHardwareChecked
+      ? 'Neither ERC nor DRC ran because `.copperhead/config.json` has no existing `schematic` or `board` file configured. Run `copperhead init` or fix the paths in `.copperhead/config.json` (or set `require-hardware: false`).'
+      : '';
+
     mkdirSync(path.dirname(resultJsonPath), { recursive: true });
-    writeFileSync(resultJsonPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
-    const outputs = extractOutputs(parsed, resultJsonPath);
-    const summary = formatStepSummary(parsed, { repoPath });
+    writeFileSync(resultJsonPath, `${JSON.stringify(effectiveResult, null, 2)}\n`, 'utf8');
+    const outputs = extractOutputs(effectiveResult, resultJsonPath);
+    const summary = formatStepSummary(effectiveResult, { repoPath, hardwareError });
 
     writeGithubOutput(options.githubOutput ?? process.env.GITHUB_OUTPUT, outputs);
     const summaryFile = options.githubStepSummary ?? process.env.GITHUB_STEP_SUMMARY;
     if (stepSummaryEnabled && summaryFile) appendFileSync(summaryFile, summary, 'utf8');
 
-    return { exitCode: parsed.ok ? exitCode : exitCode || 1, outputs, summary, parsed, stderr: stderrText };
+    const finalStderr = hardwareError ? [stderrText, hardwareError].filter(Boolean).join('\n') : stderrText;
+    return {
+      exitCode: effectiveResult.ok ? exitCode : exitCode || 1,
+      outputs,
+      summary,
+      parsed: effectiveResult,
+      stderr: finalStderr,
+    };
   }
 
   return recordErrorResult(options, stepSummaryEnabled, exitCode, stderrText, stdoutText);
@@ -291,6 +337,7 @@ if (isMainModule()) {
     copperheadVersion: process.env.INPUT_COPPERHEAD_VERSION || 'latest',
     actionPath: process.env.ACTION_PATH || process.cwd(),
     stepSummary: process.env.INPUT_STEP_SUMMARY ?? 'true',
+    requireHardware: process.env.INPUT_REQUIRE_HARDWARE ?? 'true',
   });
   process.stdout.write(res.summary);
   if (res.stderr && res.stderr.trim()) {

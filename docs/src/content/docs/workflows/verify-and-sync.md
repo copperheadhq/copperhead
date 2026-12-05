@@ -28,7 +28,7 @@ copperhead explain KEY_DAH
 
 ## GitHub Actions CI and badge
 
-Hardware repositories can run `copperhead check` on every push and pull request using Copperhead's composite GitHub Action (`action.yml`). It installs KiCad and the stock footprint libraries, seeds `$HOME/.config/kicad/<ver>/fp-lib-table` so `kicad-cli` resolves footprint links headlessly, installs `copperhead`, runs `copperhead --json check`, exports step outputs, and writes a Markdown report to `$GITHUB_STEP_SUMMARY`.
+Hardware repositories can run `copperhead check` on every push and pull request using Copperhead's composite GitHub Action (`action.yml`). Before enabling CI, run `copperhead init` and commit `.copperhead/config.json` (by default, `require-hardware: true` fails the check if `.copperhead/config.json` is missing or if both ERC and DRC are skipped, preventing unchecked repos from getting green badges). The action installs KiCad and the stock footprint libraries, seeds `$HOME/.config/kicad/<ver>/fp-lib-table` so `kicad-cli` resolves footprint links headlessly, installs `copperhead` (plus `@fission-ai/openspec` automatically when `openspec/config.yaml` is present), runs `copperhead --json check`, exports step outputs, writes a unique JSON report per invocation, and posts a Markdown summary to `$GITHUB_STEP_SUMMARY`.
 
 Create `.github/workflows/copperhead.yml` in your hardware repository:
 
@@ -86,6 +86,9 @@ Add a status badge to your hardware repository's `README.md` (replace `<owner>` 
 | `install-symbols` | `false` | Also install `kicad-symbols` and seed `sym-lib-table` when missing (unnecessary when symbols are vendored). |
 | `seed-fp-lib-table` | `true` | Seed `~/.config/kicad/<ver>/fp-lib-table` from KiCad's template when missing. |
 | `step-summary` | `true` | Write a Markdown check summary to `$GITHUB_STEP_SUMMARY`. |
+| `require-hardware` | `true` | Fail if `.copperhead/config.json` is missing or if both ERC and DRC were skipped. |
+| `install-openspec` | `auto` | Install `@fission-ai/openspec` (`auto` installs when `<repo-path>/openspec/config.yaml` exists, `true` always installs, `false` skips). |
+| `openspec-version` | `latest` | `@fission-ai/openspec` npm version or dist-tag to install when OpenSpec setup runs. |
 | `working-directory` | `.` | Working directory where `copperhead check` runs. |
 
 ### Action outputs

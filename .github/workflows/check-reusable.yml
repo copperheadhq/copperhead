@@ -45,6 +45,21 @@ on:
         required: false
         type: boolean
         default: true
+      require-hardware:
+        description: Require .copperhead/config.json with at least one checked schematic or board
+        required: false
+        type: boolean
+        default: true
+      install-openspec:
+        description: Install @fission-ai/openspec ("auto", "true", or "false")
+        required: false
+        type: string
+        default: 'auto'
+      openspec-version:
+        description: '@fission-ai/openspec npm version or dist-tag to install when OpenSpec setup runs'
+        required: false
+        type: string
+        default: 'latest'
       action-ref:
         description: Git ref of copperheadhq/copperhead to check out for the action helper
         required: false
@@ -105,3 +120,6 @@ jobs:
           install-symbols: ${{ inputs.install-symbols }}
           seed-fp-lib-table: ${{ inputs.seed-fp-lib-table }}
           step-summary: ${{ inputs.step-summary }}
+          require-hardware: ${{ inputs.require-hardware }}
+          install-openspec: ${{ inputs.install-openspec }}
+          openspec-version: ${{ inputs.openspec-version }}

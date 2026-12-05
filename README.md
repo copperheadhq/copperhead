@@ -159,7 +159,7 @@ copperhead never reads, copies, or logs the credential; the CLI owns authenticat
 
 ### CI for hardware repos (GitHub Action)
 
-Run `copperhead check` on every push and pull request without maintaining KiCad apt/PPA boilerplate. Copperhead's composite GitHub Action installs KiCad 10 and stock footprint libraries, seeds `fp-lib-table`, runs `copperhead --json check`, exports step outputs, and posts a Markdown check summary:
+Run `copperhead check` on every push and pull request without maintaining KiCad apt/PPA boilerplate (after running `copperhead init` and committing `.copperhead/config.json`). Copperhead's composite GitHub Action installs KiCad 10 and stock footprint libraries, seeds `fp-lib-table`, installs `@fission-ai/openspec` automatically when `openspec/config.yaml` is present, runs `copperhead --json check`, exports step outputs, and posts a Markdown check summary:
 
 ```yaml
 # .github/workflows/copperhead.yml

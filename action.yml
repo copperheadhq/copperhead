@@ -37,6 +37,18 @@ inputs:
     description: Write a Markdown check summary to $GITHUB_STEP_SUMMARY
     required: false
     default: 'true'
+  require-hardware:
+    description: Require .copperhead/config.json with at least one checked schematic or board
+    required: false
+    default: 'true'
+  install-openspec:
+    description: Install @fission-ai/openspec ("auto" installs when openspec/config.yaml exists, "true" always installs, "false" skips)
+    required: false
+    default: 'auto'
+  openspec-version:
+    description: '@fission-ai/openspec npm version or dist-tag to install when OpenSpec setup runs'
+    required: false
+    default: 'latest'
   working-directory:
     description: Working directory where copperhead check runs
     required: false
@@ -162,6 +174,32 @@ runs:
         set -euo pipefail
         npm install --global "copperhead@${INPUT_COPPERHEAD_VERSION}"
 
+    - name: Install OpenSpec
+      if: ${{ inputs.install-openspec != 'false' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_INSTALL_OPENSPEC: ${{ inputs.install-openspec }}
+        INPUT_OPENSPEC_VERSION: ${{ inputs.openspec-version }}
+        INPUT_REPO_PATH: ${{ inputs.repo-path }}
+      run: |
+        set -euo pipefail
+        case "$INPUT_INSTALL_OPENSPEC" in
+          auto|true|false) ;;
+          *)
+            echo "::error::Unsupported install-openspec '$INPUT_INSTALL_OPENSPEC'. Expected auto, true, or false." >&2
+            exit 1
+            ;;
+        esac
+        if [ "$INPUT_INSTALL_OPENSPEC" = "auto" ] && [ ! -f "${INPUT_REPO_PATH}/openspec/config.yaml" ]; then
+          echo "No ${INPUT_REPO_PATH}/openspec/config.yaml found; skipping OpenSpec CLI install."
+          exit 0
+        fi
+        if [ "$INPUT_INSTALL_OPENSPEC" = "true" ] || ! command -v openspec >/dev/null 2>&1; then
+          npm install --global "@fission-ai/openspec@${INPUT_OPENSPEC_VERSION}"
+        fi
+        openspec --version
+
     - name: Run copperhead check
       id: check
       shell: bash
@@ -171,6 +209,7 @@ runs:
         INPUT_REPO_PATH: ${{ inputs.repo-path }}
         INPUT_COPPERHEAD_VERSION: ${{ inputs.copperhead-version }}
         INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
+        INPUT_REQUIRE_HARDWARE: ${{ inputs.require-hardware }}
       run: |
         set -euo pipefail
         node "$ACTION_PATH/scripts/github-action-check.mjs"
