@@ -179,6 +179,47 @@ export async function isGitRepo(repo: string): Promise<boolean> {
   }
 }
 
+/**
+ * The identity `git commit` will use, resolved through git's own config chain
+ * (repo-local first, then global and system). Both are empty strings when unset.
+ *
+ * A run that reaches its commit with no identity dies on `git commit` exit 128
+ * with "Please tell me who you are", after the agent has already spent a stage's
+ * turn budget producing verified work — and the failure message only carries
+ * exit 128, not git's explanation. Checked in `gitPreflight` so the run refuses
+ * up front, like the repo and dirty-tree gates.
+ */
+function parseGitIdent(ident: string): { name: string; email: string } | null {
+  // "Name <email> timestamp tz" — timestamp/tz are the last two space-separated tokens.
+  const m = ident.match(/^(.*) <([^>]*)> \d+ [+-]?\d+$/);
+  if (!m) return null;
+  const name = (m[1] ?? '').trim();
+  const email = (m[2] ?? '').trim();
+  if (!name || !email) return null;
+  return { name, email };
+}
+
+async function readGitVar(repo: string, name: string): Promise<{ name: string; email: string } | null> {
+  const res = await execa('git', ['var', name], { cwd: repo, reject: false });
+  if (res.exitCode !== 0) return null;
+  return parseGitIdent(String(res.stdout).trim());
+}
+
+export async function gitIdentity(repo: string): Promise<{ name: string; email: string }> {
+  // Prefer git's effective identity (covers env vars like GIT_AUTHOR_NAME/EMAIL
+  // and GIT_COMMITTER_NAME/EMAIL, plus config). Fall back to config reads when
+  // git var is unavailable (e.g. not a repo / old git edge cases).
+  for (const v of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const ident = await readGitVar(repo, v);
+    if (ident) return ident;
+  }
+  const read = async (key: string): Promise<string> => {
+    const res = await execa('git', ['config', '--get', key], { cwd: repo, reject: false });
+    return res.exitCode === 0 ? String(res.stdout).trim() : '';
+  };
+  return { name: await read('user.name'), email: await read('user.email') };
+}
+
 /** False on an unborn HEAD (fresh `git init` with no commits yet). */
 export async function hasCommits(repo: string): Promise<boolean> {
   try {
@@ -212,6 +253,18 @@ export async function gitPreflight(repo: string, opts: { allowDirty?: boolean } 
       'repository has no commits; copperhead requires at least one commit for snapshots and rollback',
       'the pre-run snapshot is the current HEAD commit; with an unborn HEAD there is nothing to roll back to if verification fails',
       ['git add -A && git commit -m "initial commit"', 'rerun the same copperhead command'],
+    );
+  }
+  const identity = await gitIdentity(repo);
+  if (!identity.name || !identity.email) {
+    throw new PreflightError(
+      'git has no author identity configured; copperhead commits every stage and git needs a name and email to author them',
+      `git commit fails with exit 128 ("Please tell me who you are") when ${identity.name ? 'user.email' : 'user.name'} is unset, so a stage that finished its work would fail at its commit and be rolled back`,
+      [
+        'git config user.name "Your Name" && git config user.email "you@example.com" — repo-local (recommended)',
+        'or set them globally with git config --global, so every repository can commit',
+        'rerun the same copperhead command',
+      ],
     );
   }
   if ((await isDirty(repo)) && !opts.allowDirty) {

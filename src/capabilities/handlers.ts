@@ -22,7 +22,7 @@ import { existsSync } from 'node:fs';
 import { isEngineAuthoredSchematic } from '../kicad/fab.js';
 import type { ToolSchema } from '../agent/types.js';
 import type { RefusalBlocker, RunContext } from '../agent/context.js';
-import { corruptionError, markTouched, str } from './helpers.js';
+import { corruptionError, markTouched, markdown, str } from './helpers.js';
 import { boardTouched, exportFillGap, fillZones, refillEditedBoard, staleFillNote, startingUnrouted } from './fills.js';
 import { hasPours } from '../kicad/zones.js';
 
@@ -239,8 +239,17 @@ export const HANDLERS: HandlerDef[] = [
         properties: {
           id: { type: 'string', description: 'kebab-case change id' },
           why: { type: 'string' },
-          what_changes: { type: 'string', description: 'markdown bullet list of changes' },
-          tasks: { type: 'string', description: 'markdown checklist of implementation steps' },
+          // string | string[]: models emit bullet lists and checklists as JSON
+          // arrays often enough that rejecting the array wedges a stage (see
+          // `markdown` in helpers.ts for the observed failure).
+          what_changes: {
+            anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+            description: 'markdown bullet list of changes (a string, or an array of bullet strings)',
+          },
+          tasks: {
+            anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+            description: 'markdown checklist of implementation steps (a string, or an array of step strings)',
+          },
         },
         required: ['id', 'why', 'what_changes', 'tasks'],
       },
@@ -250,13 +259,16 @@ export const HANDLERS: HandlerDef[] = [
       const id = str(args, 'id');
       const dir = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id));
       await mkdir(dir, { recursive: true });
+      const why = markdown(args, 'why');
+      const whatChanges = markdown(args, 'what_changes');
+      const tasks = markdown(args, 'tasks');
       const auto = ctx.interactive ? '' : '\n> Marker: AUTO (autonomous mode; auto-approved, reviewable after the fact)\n';
       await writeFile(
         path.join(dir, 'proposal.md'),
-        `# Proposal: ${id}\n${auto}\n## Why\n\n${str(args, 'why')}\n\n## What Changes\n\n${str(args, 'what_changes')}\n`,
+        `# Proposal: ${id}\n${auto}\n## Why\n\n${why}\n\n## What Changes\n\n${whatChanges}\n`,
         'utf8',
       );
-      await writeFile(path.join(dir, 'tasks.md'), `# Tasks\n\n${str(args, 'tasks')}\n`, 'utf8');
+      await writeFile(path.join(dir, 'tasks.md'), `# Tasks\n\n${tasks}\n`, 'utf8');
       ctx.changeId = id;
       return `proposal written to openspec/changes/${id}/ — now call validate_change`;
     },

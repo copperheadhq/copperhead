@@ -9,6 +9,37 @@ export const str = (args: Record<string, unknown>, key: string): string => {
   return v;
 };
 
+/**
+ * A markdown-shaped arg: a string, or an array of strings joined with newlines.
+ *
+ * Models routinely emit a bullet list or checklist arg as a JSON array even when
+ * the schema says `string` — prompt-driven and OpenAI-compatible providers both
+ * do it. `str()` rejected that as a schema violation, so the model retried the
+ * same array turn after turn and burned the stage's whole turn budget without
+ * writing anything (observed: `create` wedged at spec-seed with 23 identical
+ * `[propose_change] error: missing required string arg "what_changes"`).
+ * Accepting the array is what the arg means anyway.
+ *
+ * @param args tool-call arguments
+ * @param key arg name
+ * @returns the joined text, never empty
+ */
+export const markdown = (args: Record<string, unknown>, key: string): string => {
+  const v = args[key];
+  if (Array.isArray(v)) {
+    const parts = v.filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+    if (parts.length !== v.length) {
+      throw new Error(`arg "${key}" is an array but has non-string or empty entries; pass a markdown string or a non-empty array of strings`);
+    }
+    if (!parts.length) {
+      throw new Error(`arg "${key}" is an empty array; pass a markdown string or a non-empty array of strings`);
+    }
+    return parts.join('\n');
+  }
+  if (typeof v === 'string' && v !== '') return v;
+  throw new Error(`arg "${key}" must be a non-empty markdown string or array of strings (got ${v === undefined ? 'nothing' : typeof v})`);
+};
+
 // U+FFFD (the Unicode replacement character) is what a byte sequence becomes
 // when UTF-8 decoding fails — most often a multibyte glyph (Ω, µ, ±, °) split
 // across a streaming chunk boundary and decoded per-chunk upstream in the
