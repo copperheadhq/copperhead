@@ -4,11 +4,14 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  buildVitestFilter,
+  isolatedProviderEnv,
   mergeLegResult,
   parseVitestAcResults,
   promoteEvidence,
   renderBadgesMarkdown,
   scanSecretsInDirectory,
+  validateLegsForFinalize,
   type StatusJson,
 } from '../scripts/live-acceptance-lib.js';
 
@@ -161,5 +164,48 @@ describe('live-acceptance helpers', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const hits = await scanSecretsInDirectory(repoRoot, { rootDir: repoRoot });
     expect(hits).toEqual([]);
+  });
+
+  it('keeps retry filter scoped to target provider and strips competing provider keys', () => {
+    const filter = buildVitestFilter('gpt-5', 'AC-3.1: net rename (AC-3.7)');
+    expect(filter).toContain('agent loop with gpt-5');
+    expect(filter).toContain('AC-3\\.1');
+    expect(new RegExp(filter).test('agent loop with gpt-5 > AC-3.1: net rename (AC-3.7)')).toBe(true);
+    expect(new RegExp(filter).test('agent loop with claude > AC-3.1: net rename (AC-3.7)')).toBe(false);
+
+    const openaiEnv = isolatedProviderEnv('openai', {
+      OPENAI_API_KEY: 'k1',
+      ANTHROPIC_API_KEY: 'k2',
+      COPPERHEAD_TEST_CODEX: '1',
+    });
+    expect(openaiEnv.OPENAI_API_KEY).toBe('k1');
+    expect(openaiEnv.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(openaiEnv.COPPERHEAD_TEST_CODEX).toBeUndefined();
+  });
+
+  it('rejects missing leg files, report errors, or keyed legs with 0 AC outcomes in finalize', () => {
+    const missingErrs = validateLegsForFinalize(
+      [{ provider: 'openai', model: 'gpt-5', keyPresent: true, timestamp: 't', criteria: { 'AC-3.1': { status: 'passed', retries: 0, flaked: false } } }],
+      ['openai', 'anthropic'],
+    );
+    expect(missingErrs.some((e) => e.includes('anthropic'))).toBe(true);
+
+    const emptyKeyedErrs = validateLegsForFinalize(
+      [
+        { provider: 'openai', model: 'gpt-5', keyPresent: true, timestamp: 't', criteria: {} },
+        { provider: 'anthropic', model: 'claude', keyPresent: false, timestamp: 't', criteria: {} },
+      ],
+      ['openai', 'anthropic'],
+    );
+    expect(emptyKeyedErrs.some((e) => e.includes('0 AC results'))).toBe(true);
+
+    const reportErrs = validateLegsForFinalize(
+      [
+        { provider: 'openai', model: 'gpt-5', keyPresent: true, timestamp: 't', criteria: {}, reportError: 'Vitest crashed' },
+        { provider: 'anthropic', model: 'claude', keyPresent: false, timestamp: 't', criteria: {} },
+      ],
+      ['openai', 'anthropic'],
+    );
+    expect(reportErrs.some((e) => e.includes('Vitest crashed'))).toBe(true);
   });
 });

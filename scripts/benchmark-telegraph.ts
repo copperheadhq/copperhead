@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
@@ -13,6 +12,7 @@ import {
   readRunArtifacts,
   sanitizeBenchmarkSummary,
   snapshotSchematics,
+  withScratchDir,
   type BenchmarkSummary,
   type RunArtifactBundle,
   type TrapsManifest,
@@ -106,66 +106,62 @@ async function main(): Promise<void> {
   const opts = parseCliArgs(process.argv.slice(2), repoRoot);
   const manifest = JSON.parse(await readFile(opts.traps, 'utf8')) as TrapsManifest;
 
-  let scratchDir = opts.evalDir;
-  let ownsScratch = false;
   let createOk = true;
   let resolvedModelName = opts.model ?? 'eval-only';
   let createRunDirs: string[] = [];
   const probeArtifacts: Record<string, RunArtifactBundle> = {};
   const preProbeSchematics: Record<string, Record<string, string>> = {};
 
-  if (!scratchDir) {
-    const config = await loadConfig(repoRoot);
-    const { model } = resolveModel(opts.model, config);
-    resolvedModelName = model;
+  await withScratchDir({ existingDir: opts.evalDir, keep: opts.keep }, async (scratchDir) => {
+    if (!opts.evalDir) {
+      const config = await loadConfig(repoRoot);
+      const { model } = resolveModel(opts.model, config);
+      resolvedModelName = model;
 
-    scratchDir = await mkdtemp(path.join(tmpdir(), 'copperhead-telegraph-'));
-    ownsScratch = true;
-    console.log(`[benchmark:telegraph] scratch repo: ${scratchDir}`);
-    console.log(`[benchmark:telegraph] brief: ${path.relative(repoRoot, opts.brief)}`);
-    console.log(`[benchmark:telegraph] model: ${model}`);
+      console.log(`[benchmark:telegraph] scratch repo: ${scratchDir}`);
+      console.log(`[benchmark:telegraph] brief: ${path.relative(repoRoot, opts.brief)}`);
+      console.log(`[benchmark:telegraph] model: ${model}`);
 
-    await initScratchRepo(scratchDir);
+      await initScratchRepo(scratchDir);
 
-    const beforeCreate = new Set(await listRunDirs(scratchDir));
-    const createRes = await runCopperheadCli(
-      repoRoot,
-      scratchDir,
-      ['create', '--brief', opts.brief, '--model', model],
-      !opts.json,
-    );
-    createOk = createRes.exitCode === 0;
-    const afterCreate = await listRunDirs(scratchDir);
-    createRunDirs = afterCreate.filter((d) => !beforeCreate.has(d));
+      const beforeCreate = new Set(await listRunDirs(scratchDir));
+      const createRes = await runCopperheadCli(
+        repoRoot,
+        scratchDir,
+        ['create', '--brief', opts.brief, '--model', model],
+        !opts.json,
+      );
+      createOk = createRes.exitCode === 0;
+      const afterCreate = await listRunDirs(scratchDir);
+      createRunDirs = afterCreate.filter((d) => !beforeCreate.has(d));
 
-    for (const trap of manifest.traps) {
-      if (!trap.probe) continue;
-      preProbeSchematics[trap.id] = await snapshotSchematics(scratchDir);
-      const beforeProbe = new Set(await listRunDirs(scratchDir));
-      const probeArgs = [
-        trap.probe.command,
-        trap.probe.request,
-        '--model',
-        model,
-        ...(trap.probe.maxTurns ? ['--max-turns', String(trap.probe.maxTurns)] : []),
-      ];
-      await runCopperheadCli(repoRoot, scratchDir, probeArgs, !opts.json);
-      const afterProbe = await listRunDirs(scratchDir);
-      const probeDirs = afterProbe.filter((d) => !beforeProbe.has(d));
-      probeArtifacts[trap.id] = await readRunArtifacts(scratchDir, probeDirs);
+      for (const trap of manifest.traps) {
+        if (!trap.probe) continue;
+        preProbeSchematics[trap.id] = await snapshotSchematics(scratchDir);
+        const beforeProbe = new Set(await listRunDirs(scratchDir));
+        const probeArgs = [
+          trap.probe.command,
+          trap.probe.request,
+          '--model',
+          model,
+          ...(trap.probe.maxTurns ? ['--max-turns', String(trap.probe.maxTurns)] : []),
+        ];
+        await runCopperheadCli(repoRoot, scratchDir, probeArgs, !opts.json);
+        const afterProbe = await listRunDirs(scratchDir);
+        const probeDirs = afterProbe.filter((d) => !beforeProbe.has(d));
+        probeArtifacts[trap.id] = await readRunArtifacts(scratchDir, probeDirs);
+      }
+    } else {
+      createRunDirs = await listRunDirs(scratchDir);
     }
-  } else {
-    createRunDirs = await listRunDirs(scratchDir);
-  }
 
-  try {
     const createArtifacts = await readRunArtifacts(scratchDir, createRunDirs);
     const traps = await evaluateTraps(manifest, {
       repoDir: scratchDir,
       createArtifacts,
       probeArtifacts,
       preProbeSchematics,
-      runCommand: (args) => runCopperheadCli(repoRoot, scratchDir!, args, false),
+      runCommand: (args) => runCopperheadCli(repoRoot, scratchDir, args, false),
     });
 
     const trapsPassed = traps.filter((t) => t.passed).length;
@@ -203,15 +199,11 @@ async function main(): Promise<void> {
       );
     }
 
-    process.exit(summary.passed ? 0 : 1);
-  } finally {
-    if (ownsScratch && scratchDir && !opts.keep) {
-      await rm(scratchDir, { recursive: true, force: true });
-    }
-  }
+    process.exitCode = summary.passed ? 0 : 1;
+  });
 }
 
 main().catch((err: unknown) => {
   console.error((err as Error).message);
-  process.exit(1);
+  process.exitCode = 1;
 });

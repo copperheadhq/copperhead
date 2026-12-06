@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
 import {
+  buildVitestFilter,
+  isolatedProviderEnv,
   mergeLegResult,
   parseVitestAcResults,
   promoteEvidence,
@@ -12,6 +14,7 @@ import {
   readStatusJson,
   renderBadgesMarkdown,
   scanSecretsInDirectory,
+  validateLegsForFinalize,
   writeStatusJson,
   type LegCriterionResult,
   type LegResult,
@@ -41,10 +44,6 @@ function asProvider(raw: string | boolean | undefined): ProviderName {
   throw new Error(`Invalid --provider "${String(raw)}": expected "openai" or "anthropic"`);
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 async function runVitestForProvider(opts: {
   repoRoot: string;
   model: string;
@@ -52,12 +51,10 @@ async function runVitestForProvider(opts: {
   stagingDir: string;
   reportPath: string;
   testFilter?: string;
-}): Promise<unknown> {
-  const pattern = opts.testFilter
-    ? escapeRegex(opts.testFilter)
-    : `agent loop with ${escapeRegex(opts.model)}`;
+}): Promise<{ report: unknown; exitCode: number }> {
+  const pattern = buildVitestFilter(opts.model, opts.testFilter);
 
-  await execa(
+  const res = await execa(
     'npx',
     [
       'vitest',
@@ -74,7 +71,7 @@ async function runVitestForProvider(opts: {
       reject: false,
       stdio: 'inherit',
       env: {
-        ...process.env,
+        ...isolatedProviderEnv(opts.provider),
         COPPERHEAD_EXPORT_TRANSCRIPTS_DIR: opts.stagingDir,
         COPPERHEAD_EXPORT_PROVIDER: opts.provider,
       },
@@ -82,9 +79,12 @@ async function runVitestForProvider(opts: {
   );
 
   if (!existsSync(opts.reportPath)) {
-    return null;
+    return { report: null, exitCode: res.exitCode ?? 1 };
   }
-  return JSON.parse(await readFile(opts.reportPath, 'utf8'));
+  return {
+    report: JSON.parse(await readFile(opts.reportPath, 'utf8')),
+    exitCode: res.exitCode ?? 1,
+  };
 }
 
 async function cmdRun(flags: Record<string, string | boolean>): Promise<number> {
@@ -121,14 +121,29 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
 
   try {
     const initialReportPath = path.join(tmpDir, 'attempt-1.json');
-    const initialJson = await runVitestForProvider({
+    const initialRun = await runVitestForProvider({
       repoRoot,
       model,
       provider,
       stagingDir,
       reportPath: initialReportPath,
     });
-    const outcomes = parseVitestAcResults(initialJson);
+    const outcomes = parseVitestAcResults(initialRun.report);
+
+    if (!initialRun.report || outcomes.size === 0) {
+      const reason = `Vitest produced no AC results for ${provider} (exit code ${initialRun.exitCode})`;
+      const failedLeg: LegResult = {
+        provider,
+        model,
+        keyPresent: true,
+        timestamp,
+        criteria: {},
+        reportError: reason,
+      };
+      await writeFile(outPath, JSON.stringify(failedLeg, null, 2) + '\n', 'utf8');
+      console.error(`[live-acceptance] ${reason}`);
+      return 1;
+    }
 
     const criteria: Record<string, LegCriterionResult> = {};
     for (const [acId, first] of outcomes.entries()) {
@@ -142,10 +157,10 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
         continue;
       }
 
-      // Retry failed AC once per design D1/Risks
+      // Retry failed AC once per design D1/Risks (strictly scoped to this provider suite)
       console.log(`[live-acceptance] ${provider} ${acId}: retrying once after initial failure`);
       const retryReportPath = path.join(tmpDir, `retry-${acId}.json`);
-      const retryJson = await runVitestForProvider({
+      const retryRun = await runVitestForProvider({
         repoRoot,
         model,
         provider,
@@ -153,16 +168,17 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
         reportPath: retryReportPath,
         testFilter: first.title,
       });
-      const retryOutcome = parseVitestAcResults(retryJson).get(acId);
+      const retryOutcome = parseVitestAcResults(retryRun.report).get(acId);
       const passedOnRetry = retryOutcome?.passed === true;
+      const retryError = !retryOutcome
+        ? `Retry produced no report for ${acId} (exit code ${retryRun.exitCode})`
+        : retryOutcome.error ?? first.error;
       criteria[acId] = {
         status: passedOnRetry ? 'passed' : 'failed',
         retries: 1,
         flaked: passedOnRetry,
         ...(retryOutcome?.durationMs !== undefined ? { durationMs: retryOutcome.durationMs } : {}),
-        ...(!passedOnRetry && (retryOutcome?.error ?? first.error)
-          ? { error: retryOutcome?.error ?? first.error }
-          : {}),
+        ...(!passedOnRetry && retryError ? { error: retryError } : {}),
       };
     }
 
@@ -188,16 +204,36 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
   const statusPath = typeof flags.status === 'string' ? flags.status : path.join(repoRoot, 'status.json');
   const shouldPromote = flags.promote === true;
   const shouldCheckSecrets = flags['check-secrets'] === true;
+  const expectedProviders: ProviderName[] =
+    typeof flags['expected-providers'] === 'string'
+      ? flags['expected-providers']
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => asProvider(s))
+      : [];
 
   let status = await readStatusJson(statusPath);
   const legFiles = existsSync(legsDir)
     ? (await readdir(legsDir)).filter((f) => f.endsWith('.json')).sort()
     : [];
 
+  const legs: LegResult[] = [];
+  for (const file of legFiles) {
+    legs.push(JSON.parse(await readFile(path.join(legsDir, file), 'utf8')) as LegResult);
+  }
+
+  const validationErrors = validateLegsForFinalize(legs, expectedProviders);
+  if (validationErrors.length > 0) {
+    for (const err of validationErrors) {
+      console.error(`[live-acceptance] finalize error: ${err}`);
+    }
+    return 1;
+  }
+
   let anyFailures = false;
 
-  for (const file of legFiles) {
-    const leg = JSON.parse(await readFile(path.join(legsDir, file), 'utf8')) as LegResult;
+  for (const leg of legs) {
 
     if (leg.keyPresent && shouldPromote) {
       const passedIds = Object.entries(leg.criteria)

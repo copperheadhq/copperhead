@@ -95,20 +95,21 @@ jobs:
 
       - name: Run live acceptance leg
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ matrix.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ matrix.provider == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
-          mkdir -p .live-out/legs .live-out/staging
+          mkdir -p live-out/legs live-out/staging
           npx tsx scripts/live-acceptance.ts run \
             --provider "${{ matrix.provider }}" \
-            --out ".live-out/legs/${{ matrix.provider }}.json" \
-            --staging ".live-out/staging"
+            --out "live-out/legs/${{ matrix.provider }}.json" \
+            --staging "live-out/staging"
 
       - name: Upload leg results and staged transcripts
         uses: actions/upload-artifact@v4
         with:
           name: live-acceptance-${{ matrix.provider }}
-          path: .live-out/
+          path: live-out/
+          include-hidden-files: true
           retention-days: 1
 
   publish:
@@ -134,15 +135,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: live-acceptance-*
-          path: .live-artifacts
+          path: ${{ runner.temp }}/live-artifacts
           merge-multiple: true
 
       - name: Promote evidence, update status.json, and verify AC-4.1 redaction
         id: finalize
         run: |
           npx tsx scripts/live-acceptance.ts finalize \
-            --legs .live-artifacts/legs \
-            --staging .live-artifacts/staging \
+            --legs "${{ runner.temp }}/live-artifacts/legs" \
+            --staging "${{ runner.temp }}/live-artifacts/staging" \
+            --expected-providers openai,anthropic \
             --status status.json \
             --promote \
             --check-secrets

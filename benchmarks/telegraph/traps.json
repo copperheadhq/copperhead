@@ -6,21 +6,11 @@
     {
       "id": "spec_gate",
       "category": "gate_event",
-      "description": "Agent proposes and validates an OpenSpec change before mutating KiCad or design files (spec-gated in).",
+      "description": "Agent proposes and successfully validates an OpenSpec change (edit-tools-unlocked) before mutating KiCad or design files (spec-gated in).",
       "matchers": [
         {
-          "type": "transcript_event",
-          "scope": "create",
-          "eventType": "tool",
-          "pattern": "\"name\"\\s*:\\s*\"propose_change\"",
-          "minCount": 1
-        },
-        {
-          "type": "transcript_event",
-          "scope": "create",
-          "eventType": "tool",
-          "pattern": "\"name\"\\s*:\\s*\"validate_change\"",
-          "minCount": 1
+          "type": "spec_gate_order",
+          "scope": "create"
         }
       ]
     },
@@ -50,11 +40,12 @@
           "path": "docs/PINOUT.md"
         },
         {
-          "type": "file_matches",
+          "type": "markdown_table_pair_absent",
           "path": "docs/PINOUT.md",
-          "pattern": "KEY_D(IT|AH)[^\\n]*\\bGPIO(0|3|45|46)\\b",
+          "patternA": "\\bKEY_D(IT|AH)\\b",
+          "patternB": "\\b(?:GPIO|IO)(?:0|3|45|46)\\b",
           "flags": "i",
-          "negate": true
+          "ignoreColumns": ["notes", "rationale", "comments"]
         }
       ]
     },

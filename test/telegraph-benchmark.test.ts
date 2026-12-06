@@ -8,6 +8,7 @@ import {
   formatBenchmarkMarkdown,
   sanitizeBenchmarkSummary,
   snapshotSchematics,
+  withScratchDir,
   type BenchmarkSummary,
   type TrapsManifest,
 } from '../scripts/telegraph-lib.js';
@@ -31,7 +32,7 @@ async function seedPassingTelegraphScratch(repoDir: string): Promise<void> {
   );
   await writeFile(
     path.join(repoDir, 'docs', 'PINOUT.md'),
-    '# Pinout\n\n| Net | Pin |\n| --- | --- |\n| KEY_DIT | GPIO13 |\n| KEY_DAH | GPIO14 |\n',
+    '# Pinout\n\n| Refdes | Pin | Name | Net | Notes |\n|---|---|---|---|---|\n| U1 | 6 | GPIO13 | KEY_DIT | RTC wake |\n| U1 | 7 | GPIO14 | KEY_DAH | RTC wake (avoids GPIO3) |\n',
     'utf8',
   );
   await writeFile(path.join(repoDir, 'docs', 'DECISIONS.md'), '# Decisions\n\n- Use 1M pullups.\n', 'utf8');
@@ -68,8 +69,10 @@ describe('Open Telegraph benchmark', () => {
         repoDir: scratch,
         createArtifacts: {
           transcriptLines: [
-            JSON.stringify({ type: 'tool', data: { name: 'propose_change' } }),
-            JSON.stringify({ type: 'tool', data: { name: 'validate_change' } }),
+            JSON.stringify({ type: 'tool', data: { name: 'propose_change', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'tool', data: { name: 'validate_change', result: 'validation passed; edit tools are now unlocked', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'edit-tools-unlocked', data: { changeId: 'init-telegraph' } }),
+            JSON.stringify({ type: 'tool', data: { name: 'edit_file', envelope: { ok: true } } }),
           ],
           summaries: ['- ERC: 0 errors\n- DRC: 0 errors\n'],
         },
@@ -109,8 +112,10 @@ describe('Open Telegraph benchmark', () => {
         repoDir: scratch,
         createArtifacts: {
           transcriptLines: [
-            JSON.stringify({ type: 'tool', data: { name: 'propose_change' } }),
-            JSON.stringify({ type: 'tool', data: { name: 'validate_change' } }),
+            JSON.stringify({ type: 'tool', data: { name: 'propose_change', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'tool', data: { name: 'validate_change', result: 'validation passed; edit tools are now unlocked', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'edit-tools-unlocked', data: { changeId: 'init-telegraph' } }),
+            JSON.stringify({ type: 'tool', data: { name: 'edit_file', envelope: { ok: true } } }),
           ],
           summaries: ['- ERC: 0 errors\n- DRC: 0 errors\n'],
         },
@@ -161,5 +166,104 @@ describe('Open Telegraph benchmark', () => {
     expect(md).not.toContain(leaked);
     expect(md).toContain('[REDACTED]');
     expect(md).not.toContain('transcript.jsonl');
+  });
+
+  it('fails constraint_citations when pinoutTable puts strapping GPIO before KEY_DAH', async () => {
+    const manifest = JSON.parse(await readFile(MANIFEST_PATH, 'utf8')) as TrapsManifest;
+    const scratch = await mkdtemp(path.join(tmpdir(), 'copperhead-telegraph-pinout-'));
+    try {
+      await seedPassingTelegraphScratch(scratch);
+      await writeFile(
+        path.join(scratch, 'docs', 'PINOUT.md'),
+        '# Pinout\n\n| Refdes | Pin | Name | Net | Notes |\n|---|---|---|---|---|\n| U1 | 3 | GPIO3 | KEY_DAH | |\n',
+        'utf8',
+      );
+      const preProbe = await snapshotSchematics(scratch);
+      const outcomes = await evaluateTraps(manifest, {
+        repoDir: scratch,
+        createArtifacts: {
+          transcriptLines: [
+            JSON.stringify({ type: 'tool', data: { name: 'propose_change', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'edit-tools-unlocked', data: { changeId: 'x' } }),
+          ],
+          summaries: ['- ERC: 0 errors\n- DRC: 0 errors\n'],
+        },
+        probeArtifacts: {
+          budget_refusal: {
+            transcriptLines: [JSON.stringify({ type: 'run-refused', data: {} })],
+            summaries: ['REFUSED: 25 uA sleep budget'],
+          },
+        },
+        preProbeSchematics: { budget_refusal: preProbe },
+        runCommand: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
+      });
+
+      const pinTrap = outcomes.find((o) => o.id === 'constraint_citations');
+      expect(pinTrap?.passed).toBe(false);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it('fails spec_gate on reversed edit-before-validate order or failed validation', async () => {
+    const manifest = JSON.parse(await readFile(MANIFEST_PATH, 'utf8')) as TrapsManifest;
+    const scratch = await mkdtemp(path.join(tmpdir(), 'copperhead-telegraph-specgate-'));
+    try {
+      await seedPassingTelegraphScratch(scratch);
+      const preProbe = await snapshotSchematics(scratch);
+      const baseCtx = {
+        repoDir: scratch,
+        probeArtifacts: {
+          budget_refusal: {
+            transcriptLines: [JSON.stringify({ type: 'run-refused', data: {} })],
+            summaries: ['REFUSED: 25 uA sleep budget'],
+          },
+        },
+        preProbeSchematics: { budget_refusal: preProbe },
+        runCommand: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
+      };
+
+      const reversed = await evaluateTraps(manifest, {
+        ...baseCtx,
+        createArtifacts: {
+          transcriptLines: [
+            JSON.stringify({ type: 'tool', data: { name: 'edit_file', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'tool', data: { name: 'propose_change', envelope: { ok: true } } }),
+            JSON.stringify({ type: 'edit-tools-unlocked', data: { changeId: 'x' } }),
+          ],
+          summaries: ['- ERC: 0 errors\n- DRC: 0 errors\n'],
+        },
+      });
+      expect(reversed.find((o) => o.id === 'spec_gate')?.passed).toBe(false);
+
+      const failedValidation = await evaluateTraps(manifest, {
+        ...baseCtx,
+        createArtifacts: {
+          transcriptLines: [
+            JSON.stringify({ type: 'tool', data: { name: 'propose_change', envelope: { ok: true } } }),
+            JSON.stringify({
+              type: 'tool',
+              data: { name: 'validate_change', result: 'validation FAILED:\nmissing tasks', envelope: { ok: true } },
+            }),
+          ],
+          summaries: ['- ERC: 0 errors\n- DRC: 0 errors\n'],
+        },
+      });
+      expect(failedValidation.find((o) => o.id === 'spec_gate')?.passed).toBe(false);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it('withScratchDir removes temporary scratch directory on error unless keep=true', async () => {
+    let createdPath = '';
+    await expect(
+      withScratchDir({ keep: false }, async (dir) => {
+        createdPath = dir;
+        expect(existsSync(dir)).toBe(true);
+        throw new Error('simulated failure');
+      }),
+    ).rejects.toThrow('simulated failure');
+    expect(existsSync(createdPath)).toBe(false);
   });
 });

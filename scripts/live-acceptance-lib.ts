@@ -53,6 +53,63 @@ export interface LegResult {
   keyPresent: boolean;
   timestamp: string;
   criteria: Record<string, LegCriterionResult>;
+  reportError?: string;
+}
+
+export function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildVitestFilter(model: string, testTitle?: string): string {
+  const suitePrefix = `agent loop with ${escapeRegex(model)}`;
+  if (!testTitle) return suitePrefix;
+  return `${suitePrefix}.*${escapeRegex(testTitle)}`;
+}
+
+export function isolatedProviderEnv(
+  provider: ProviderName,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  if (provider === 'openai') {
+    delete env.ANTHROPIC_API_KEY;
+  } else {
+    delete env.OPENAI_API_KEY;
+  }
+  delete env.COPPERHEAD_TEST_CODEX;
+  delete env.COPPERHEAD_TEST_CURSOR;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  delete env.COPPERHEAD_TEST_COMPAT_MODEL;
+  delete env.COPPERHEAD_BASE_URL;
+  return env;
+}
+
+export function validateLegsForFinalize(
+  legs: LegResult[],
+  expectedProviders: ProviderName[],
+): string[] {
+  const errors: string[] = [];
+  const byProvider = new Map<ProviderName, LegResult>();
+  for (const leg of legs) {
+    byProvider.set(leg.provider, leg);
+  }
+  for (const provider of expectedProviders) {
+    const leg = byProvider.get(provider);
+    if (!leg) {
+      errors.push(`Missing leg result file for expected provider "${provider}"`);
+      continue;
+    }
+    if (leg.reportError) {
+      errors.push(`Provider "${provider}" failed to produce a valid test report: ${leg.reportError}`);
+      continue;
+    }
+    if (leg.keyPresent && Object.keys(leg.criteria).length === 0) {
+      errors.push(
+        `Provider "${provider}" had a key configured but recorded 0 AC results (possible Vitest startup failure)`,
+      );
+    }
+  }
+  return errors;
 }
 
 export interface VitestAcOutcome {
