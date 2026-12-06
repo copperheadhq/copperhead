@@ -635,7 +635,6 @@ describe('runActionCheck integration with stubbed CLI', () => {
           `import { appendFileSync, readFileSync } from 'node:fs';`,
           `appendFileSync(${JSON.stringify(countFile)}, process.argv.slice(2).join(' ') + '\\n', 'utf8');`,
           `process.stdout.write(readFileSync(${JSON.stringify(payloadPath)}, 'utf8') + '\\n');`,
-          `process.exit(0);`,
         ].join('\n'),
       );
 
