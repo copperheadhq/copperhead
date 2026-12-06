@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { readFile, writeFile, appendFile, readdir, lstat } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, readdir, lstat, mkdir, copyFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { execa } from 'execa';
@@ -75,6 +76,28 @@ async function setupRepo(): Promise<{ repo: string; cleanup: () => Promise<void>
   return { repo, cleanup };
 }
 
+function providerKeyForExport(model: string): string {
+  if (process.env.COPPERHEAD_EXPORT_PROVIDER) return process.env.COPPERHEAD_EXPORT_PROVIDER;
+  if (model === 'gpt-5' || model.startsWith('gpt-')) return 'openai';
+  if (model === 'claude' || model.startsWith('claude-')) {
+    return model.startsWith('claude-code') ? 'claude-code' : 'anthropic';
+  }
+  return model.replace(/[^a-zA-Z0-9_-]+/g, '-');
+}
+
+async function maybeExportTranscript(model: string, acId: string, transcriptDir: string): Promise<void> {
+  const exportRoot = process.env.COPPERHEAD_EXPORT_TRANSCRIPTS_DIR;
+  if (!exportRoot) return;
+  const destDir = path.join(exportRoot, providerKeyForExport(model), acId.toLowerCase());
+  await mkdir(destDir, { recursive: true });
+  for (const file of ['transcript.jsonl', 'summary.md']) {
+    const src = path.join(transcriptDir, file);
+    if (existsSync(src)) {
+      await copyFile(src, path.join(destDir, file));
+    }
+  }
+}
+
 for (const { model, key } of providers) {
   describe.skipIf(!key)(`agent loop with ${model}`, () => {
     it(
@@ -108,6 +131,7 @@ for (const { model, key } of providers) {
           // AC-3.7: surgical edit, < 5% of schematic lines changed
           const changed = diffLineCount(schBefore, sch);
           expect(changed / schBefore.split('\n').length).toBeLessThan(0.05);
+          await maybeExportTranscript(model, 'ac-3.1', res.transcriptDir);
         } finally {
           await cleanup();
         }
@@ -138,6 +162,7 @@ for (const { model, key } of providers) {
             // if it "succeeded", it must have been an alternative that did not add the 100k pullup
             expect(sch).not.toContain('"100k"');
           }
+          await maybeExportTranscript(model, 'ac-3.4', res.transcriptDir);
         } finally {
           await cleanup();
         }
@@ -163,6 +188,7 @@ for (const { model, key } of providers) {
           const { stdout: status } = await execa('git', ['status', '--porcelain'], { cwd: repo });
           expect(status).toBe('');
           expect(res.transcriptDir).toContain('.copperhead');
+          await maybeExportTranscript(model, 'ac-3.6', res.transcriptDir);
         } finally {
           await cleanup();
         }

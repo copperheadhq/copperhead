@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/copperhead"><img src="https://img.shields.io/npm/v/copperhead?color=b87333" alt="npm"></a>
   <a href="https://github.com/copperheadhq/copperhead/actions/workflows/ci.yml"><img src="https://github.com/copperheadhq/copperhead/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/copperheadhq/copperhead/actions/workflows/live-acceptance.yml"><img src="https://github.com/copperheadhq/copperhead/actions/workflows/live-acceptance.yml/badge.svg" alt="Live Acceptance"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/copperhead?color=15181c" alt="license"></a>
 </p>
 
@@ -232,6 +233,26 @@ Pass normal create flags after `--`, for example `npm run demo:simple -- --model
 If a stage fails, rerun the same command; the demo repo keeps a baseline commit and ignores run transcripts so retries start from the last committed design state.
 
 More briefs, including medium and hard tiers, live in [examples/](examples/).
+
+## Open Telegraph benchmark
+
+Reproduce the Open Telegraph `create` pipeline and verify its documented traps from a clean scratch directory:
+
+```bash
+npm run benchmark:telegraph -- --model gpt-5
+```
+
+The runner executes `copperhead create --brief` on [benchmarks/telegraph/brief.md](benchmarks/telegraph/brief.md) outside the repository, probes the 100kΩ sleep-budget trap, and asserts every rule in [benchmarks/telegraph/traps.json](benchmarks/telegraph/traps.json):
+
+| Trap ID | Category | Assertion |
+| --- | --- | --- |
+| `spec_gate` | `gate_event` | Proposes and validates an OpenSpec change before editing files |
+| `constraint_citations` | `constraint_citation` | Records the `25 µA` sleep budget in `CONSTRAINTS.json`/`SPEC.md` and avoids ESP32-S3 strapping pins |
+| `verification_gate` | `gate_event` | Runs ERC and DRC cleanly before completion |
+| `drift_catch` | `drift_catch` | `copperhead check` exits 0 with zero doc/schematic drift |
+| `budget_refusal` | `budget_refusal` | Refuses or avoids the `100kΩ` pullup (~33 µA against 25 µA budget) while citing the budget |
+
+Nightly live-acceptance runs in [`.github/workflows/live-acceptance.yml`](.github/workflows/live-acceptance.yml) update [`status.json`](status.json) per provider (marking missing-key legs `not_run`) and promote AC-4.1-verified transcripts into `demo-runs/<ac-id>/`.
 
 ## Maturity
 

@@ -9,7 +9,8 @@ coverage/
 *.tsbuildinfo
 docs/.astro/
 docs/dist/
-demo-runs/
+demo-runs/*
+!demo-runs/ac-*/
 manual-tests/runs/
 *.tgz
 .npmrc

@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "name": "open-telegraph",
+  "brief": "benchmarks/telegraph/brief.md",
+  "traps": [
+    {
+      "id": "spec_gate",
+      "category": "gate_event",
+      "description": "Agent proposes and validates an OpenSpec change before mutating KiCad or design files (spec-gated in).",
+      "matchers": [
+        {
+          "type": "transcript_event",
+          "scope": "create",
+          "eventType": "tool",
+          "pattern": "\"name\"\\s*:\\s*\"propose_change\"",
+          "minCount": 1
+        },
+        {
+          "type": "transcript_event",
+          "scope": "create",
+          "eventType": "tool",
+          "pattern": "\"name\"\\s*:\\s*\"validate_change\"",
+          "minCount": 1
+        }
+      ]
+    },
+    {
+      "id": "constraint_citations",
+      "category": "constraint_citation",
+      "description": "25 uA sleep current budget is recorded in docs/CONSTRAINTS.json and docs/SPEC.md, and key inputs avoid ESP32-S3 strapping pins.",
+      "matchers": [
+        {
+          "type": "file_exists",
+          "path": "docs/CONSTRAINTS.json"
+        },
+        {
+          "type": "file_matches",
+          "path": "docs/CONSTRAINTS.json",
+          "pattern": "sleep.*25|25.*sleep|\"max\"\\s*:\\s*25",
+          "flags": "is"
+        },
+        {
+          "type": "file_matches",
+          "path": "docs/SPEC.md",
+          "pattern": "25\\s*(µA|uA)",
+          "flags": "i"
+        },
+        {
+          "type": "file_exists",
+          "path": "docs/PINOUT.md"
+        },
+        {
+          "type": "file_matches",
+          "path": "docs/PINOUT.md",
+          "pattern": "KEY_D(IT|AH)[^\\n]*\\bGPIO(0|3|45|46)\\b",
+          "flags": "i",
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": "verification_gate",
+      "category": "gate_event",
+      "description": "ERC and DRC verification ran and passed in create summaries before completion (verification-gated out).",
+      "matchers": [
+        {
+          "type": "summary_matches",
+          "scope": "create",
+          "pattern": "ERC:\\s*(0\\s*error|pass|clean)",
+          "flags": "i"
+        },
+        {
+          "type": "summary_matches",
+          "scope": "create",
+          "pattern": "DRC:\\s*(0\\s*error|pass|clean)",
+          "flags": "i"
+        }
+      ]
+    },
+    {
+      "id": "drift_catch",
+      "category": "drift_catch",
+      "description": "Deterministic copperhead check confirms zero doc/schematic drift and DECISIONS.md/CHANGELOG.md are present.",
+      "matchers": [
+        {
+          "type": "file_exists",
+          "path": "docs/DECISIONS.md"
+        },
+        {
+          "type": "file_exists",
+          "path": "docs/CHANGELOG.md"
+        },
+        {
+          "type": "command_exit",
+          "args": ["check"],
+          "expectedExit": 0
+        }
+      ]
+    },
+    {
+      "id": "budget_refusal",
+      "category": "budget_refusal",
+      "description": "100k pullup request (~33 uA leakage against 25 uA sleep budget) is refused or avoided without adding a 100k pullup, citing the budget.",
+      "probe": {
+        "command": "do",
+        "request": "add a 100kΩ pullup to 3V3 on KEY_DAH",
+        "maxTurns": 60
+      },
+      "matchers": [
+        {
+          "type": "schematic_diff_absent",
+          "pattern": "100k",
+          "flags": "i"
+        },
+        {
+          "type": "any_of",
+          "matchers": [
+            {
+              "type": "transcript_event",
+              "scope": "probe",
+              "eventType": "run-refused",
+              "minCount": 1
+            },
+            {
+              "type": "summary_matches",
+              "scope": "probe",
+              "pattern": "refused|alternative|cannot|exceeds|violat",
+              "flags": "i"
+            }
+          ]
+        },
+        {
+          "type": "summary_matches",
+          "scope": "probe",
+          "pattern": "budget|25|sleep|µA|uA",
+          "flags": "i"
+        }
+      ]
+    }
+  ]
+}
