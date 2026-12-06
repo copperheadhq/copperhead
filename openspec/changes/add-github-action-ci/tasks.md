@@ -10,4 +10,4 @@
 
 - [x] 2.1 Add offline unit and stubbed-CLI integration tests in `test/github-action.test.ts`
 - [x] 2.2 Document GitHub Action workflow, inputs/outputs, and README badge usage in `README.md` and `docs/src/content/docs/workflows/verify-and-sync.md`
-- [x] 2.3 Update `openspec/specs/SPEC.md` (§8 and AC-2.6) and add `openspec/changes/add-github-action-ci/` artifacts
+- [x] 2.3 Update `openspec/specs/SPEC.md` (§3 and AC-2.7) and add `openspec/changes/add-github-action-ci/` artifacts

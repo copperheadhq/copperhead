@@ -66,6 +66,16 @@ jobs:
     uses: copperheadhq/copperhead/.github/workflows/check-reusable.yml@main
 ```
 
+By default, `check-reusable.yml` checks out the composite action helper from `action-ref: main` (because GitHub's `github` context inside a called workflow reflects the caller repository, not the reusable workflow's own ref). If you pin `check-reusable.yml@<tag or sha>`, pass `action-ref` with the same ref so `action.yml` and its runner script are pinned alongside the workflow:
+
+```yaml
+jobs:
+  check:
+    uses: copperheadhq/copperhead/.github/workflows/check-reusable.yml@<tag-or-sha>
+    with:
+      action-ref: <tag-or-sha>
+```
+
 ### Status badge
 
 Add a status badge to your hardware repository's `README.md` (replace `<owner>` and `<repo>` with your repository slug, and `copperhead.yml` if you named the workflow file differently):
@@ -85,7 +95,7 @@ Add a status badge to your hardware repository's `README.md` (replace `<owner>` 
 | `install-kicad` | `true` | Install KiCad and `kicad-footprints` via apt on Ubuntu runners. |
 | `install-symbols` | `false` | Also install `kicad-symbols` and seed `sym-lib-table` when missing (unnecessary when symbols are vendored). |
 | `seed-fp-lib-table` | `true` | Seed `~/.config/kicad/<ver>/fp-lib-table` from KiCad's template when missing. |
-| `step-summary` | `true` | Write a Markdown check summary to `$GITHUB_STEP_SUMMARY`. |
+| `step-summary` | `true` | Write a Markdown check summary to `$GITHUB_STEP_SUMMARY` (includes collapsible `copperhead check` violation details on ERC or DRC failure). |
 | `require-hardware` | `true` | Fail if `.copperhead/config.json` is missing or if both ERC and DRC were skipped. |
 | `install-openspec` | `auto` | Install `@fission-ai/openspec` (`auto` installs when `<repo-path>/openspec/config.yaml` exists, `true` always installs, `false` skips). |
 | `openspec-version` | `latest` | `@fission-ai/openspec` npm version or dist-tag to install when OpenSpec setup runs. |

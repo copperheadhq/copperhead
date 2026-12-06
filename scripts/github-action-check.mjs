@@ -154,6 +154,21 @@ export function formatStepSummary(result, options = {}) {
     lines.push('', `> **Warning:** ${result.drift.warning}`);
   }
 
+  const failureDetails = String(options.failureDetails ?? '').trim();
+  if (failureDetails) {
+    lines.push(
+      '',
+      '<details>',
+      '<summary>ERC / DRC violation details (from <code>copperhead check</code>)</summary>',
+      '',
+      '```text',
+      failureDetails,
+      '```',
+      '',
+      '</details>',
+    );
+  }
+
   lines.push('');
   return lines.join('\n');
 }
@@ -207,7 +222,7 @@ export function uniqueResultJsonPath(tempDir, repoPath = '.') {
   return path.join(tempDir, `copperhead-check-${slug}-${suffix}.json`);
 }
 
-function resolveRunnerCommand(options) {
+export function resolveRunnerCommand(options, platform = process.platform) {
   if (options.command) {
     return { command: options.command, prefixArgs: options.prefixArgs ?? [], shell: false };
   }
@@ -215,7 +230,7 @@ function resolveRunnerCommand(options) {
     const cliPath = path.join(options.actionPath ?? process.cwd(), 'dist', 'cli.js');
     return { command: process.execPath, prefixArgs: [cliPath], shell: false };
   }
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     return { command: 'copperhead.cmd', prefixArgs: [], shell: true };
   }
   return { command: 'copperhead', prefixArgs: [], shell: false };
@@ -279,6 +294,7 @@ export function runActionCheck(options = {}) {
     );
   }
 
+  const MAX_BUFFER_BYTES = 256 * 1024 * 1024;
   const { command, prefixArgs, shell } = resolveRunnerCommand(options);
   const args = [...prefixArgs, '--json', '--repo', repoPath, 'check'];
   const child = spawnSync(command, args, {
@@ -286,10 +302,15 @@ export function runActionCheck(options = {}) {
     env: options.env || process.env,
     encoding: 'utf8',
     shell,
+    maxBuffer: MAX_BUFFER_BYTES,
   });
 
   if (child.error) {
-    return recordErrorResult(options, stepSummaryEnabled, 1, child.error.message, '');
+    const leadText =
+      child.error.code === 'ENOBUFS'
+        ? `\`copperhead --json check\` output exceeded the ${Math.round(MAX_BUFFER_BYTES / (1024 * 1024))} MiB runner buffer limit (ENOBUFS).`
+        : '';
+    return recordErrorResult(options, stepSummaryEnabled, 1, child.error.message, '', 'Error', leadText);
   }
 
   const exitCode = typeof child.status === 'number' ? child.status : 1;
@@ -304,16 +325,38 @@ export function runActionCheck(options = {}) {
       ? 'Neither ERC nor DRC ran because `.copperhead/config.json` has no existing `schematic` or `board` file configured. Run `copperhead init` or fix the paths in `.copperhead/config.json` (or set `require-hardware: false`).'
       : '';
 
+    const hasHardwareFailure =
+      (effectiveResult.erc && !effectiveResult.erc.ok) ||
+      (effectiveResult.drc && !effectiveResult.drc.ok);
+
+    let failureDetails = '';
+    if (hasHardwareFailure) {
+      const detailArgs = [...prefixArgs, '--repo', repoPath, 'check'];
+      const detailChild = spawnSync(command, detailArgs, {
+        cwd,
+        env: options.env || process.env,
+        encoding: 'utf8',
+        shell,
+        maxBuffer: MAX_BUFFER_BYTES,
+      });
+      if (!detailChild.error) {
+        failureDetails = [detailChild.stdout, detailChild.stderr]
+          .map((s) => String(s ?? '').trim())
+          .filter(Boolean)
+          .join('\n');
+      }
+    }
+
     mkdirSync(path.dirname(resultJsonPath), { recursive: true });
     writeFileSync(resultJsonPath, `${JSON.stringify(effectiveResult, null, 2)}\n`, 'utf8');
     const outputs = extractOutputs(effectiveResult, resultJsonPath);
-    const summary = formatStepSummary(effectiveResult, { repoPath, hardwareError });
+    const summary = formatStepSummary(effectiveResult, { repoPath, hardwareError, failureDetails });
 
     writeGithubOutput(options.githubOutput ?? process.env.GITHUB_OUTPUT, outputs);
     const summaryFile = options.githubStepSummary ?? process.env.GITHUB_STEP_SUMMARY;
     if (stepSummaryEnabled && summaryFile) appendFileSync(summaryFile, summary, 'utf8');
 
-    const finalStderr = hardwareError ? [stderrText, hardwareError].filter(Boolean).join('\n') : stderrText;
+    const finalStderr = [stderrText, failureDetails, hardwareError].filter(Boolean).join('\n');
     return {
       exitCode: effectiveResult.ok ? exitCode : exitCode || 1,
       outputs,

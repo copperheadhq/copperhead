@@ -7,6 +7,10 @@ name: Copperhead Check (Reusable)
 #   jobs:
 #     hardware-check:
 #       uses: copperheadhq/copperhead/.github/workflows/check-reusable.yml@main
+#       # When pinning @<tag or sha>, also set action-ref to the same ref so
+#       # action.yml and scripts/github-action-check.mjs are pinned too:
+#       # with:
+#       #   action-ref: <tag or sha>
 on:
   workflow_call:
     inputs:
@@ -61,7 +65,7 @@ on:
         type: string
         default: 'latest'
       action-ref:
-        description: Git ref of copperheadhq/copperhead to check out for the action helper
+        description: Git ref of copperheadhq/copperhead to check out for the action helper (defaults to main; set to match @<ref> when pinning check-reusable.yml)
         required: false
         type: string
         default: 'main'

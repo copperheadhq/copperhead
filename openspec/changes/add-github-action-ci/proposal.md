@@ -10,7 +10,7 @@
 - Publish a reusable `workflow_call` wrapper (`.github/workflows/check-reusable.yml`).
 - Add a zero-dependency Node ESM runner (`scripts/github-action-check.mjs`) that invokes `copperhead --json --repo <repo-path> check`, writes `$GITHUB_OUTPUT` fields, writes a Markdown report to `$GITHUB_STEP_SUMMARY`, saves the raw JSON report, and propagates exit codes.
 - Document workflow setup, inputs/outputs, and README status badge usage in `README.md` and `docs/src/content/docs/workflows/verify-and-sync.md`.
-- Update `openspec/specs/SPEC.md` (§8 and AC-2.6) and `.github/labeler.yml`.
+- Update `openspec/specs/SPEC.md` (§3 `copperhead check` cross-reference and AC-2.7) and `.github/labeler.yml`.
 
 ## Capabilities
 
