@@ -1,14 +1,15 @@
 import { describe, it, expect } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-// @ts-expect-error - plain .mjs helper script for composite action
 import {
   extractOutputs,
   formatFailureSummary,
   formatStepSummary,
   parseCheckJson,
+  resolveRunnerCommand,
   runActionCheck,
   writeGithubOutput,
 } from '../scripts/github-action-check.mjs';
@@ -38,7 +39,7 @@ const basePassResult = {
   },
 };
 
-function writeStubConfig(repoDir) {
+function writeStubConfig(repoDir: string) {
   mkdirSync(path.join(repoDir, '.copperhead'), { recursive: true });
   writeFileSync(
     path.join(repoDir, '.copperhead', 'config.json'),
@@ -97,8 +98,9 @@ describe('action.yml and reusable workflow contracts', () => {
     expect(raw).toContain('scripts/github-action-check.mjs');
 
     // Never interpolate ${{ inputs.* }} directly inside shell run: blocks
-    const runBlocks = [...raw.matchAll(/^\s*run:\s*\|\r?\n([\s\S]*?)(?=^\s*(?:- name:|outputs:|runs:)|\Z)/gm)];
-    expect(runBlocks.length).toBeGreaterThan(0);
+    const expectedRunCount = (raw.match(/^\s*run:\s*\|/gm) ?? []).length;
+    const runBlocks = [...raw.matchAll(/^\s*run:\s*\|\r?\n([\s\S]*?)(?=^\s*(?:- name:|outputs:|runs:)|(?![\s\S]))/gm)];
+    expect(runBlocks).toHaveLength(expectedRunCount);
     for (const [, block] of runBlocks) {
       expect(block).not.toMatch(/\$\{\{\s*inputs\./);
     }
@@ -109,7 +111,7 @@ describe('action.yml and reusable workflow contracts', () => {
     expect(raw).toContain('workflow_call:');
     expect(raw).toContain('contents: read');
     expect(raw).toContain('uses: ./.copperhead-action');
-    for (const input of ['require-hardware:', 'install-openspec:', 'openspec-version:']) {
+    for (const input of ['require-hardware:', 'install-openspec:', 'openspec-version:', 'action-ref:']) {
       expect(raw, input).toContain(input);
     }
     for (const output of ['ok', 'erc-ok', 'drc-ok', 'drift-ok', 'legibility-score']) {
@@ -225,13 +227,76 @@ describe('github-action-check helpers', () => {
     expect(failMd).toContain('Unfilled pours (no fill data): PWR');
     expect(failMd).toContain('> **Warning:** schematic has zero symbols | verify checkout');
     expect(failMd).toContain('40/100 (1 error, 0 advisory, capped: error legibility finding)');
+
+    const notCheckedMd = formatStepSummary({
+      ...basePassResult,
+      drc: {
+        ...basePassResult.drc,
+        fills: {
+          stale: false,
+          staleAccountsFor: 0,
+          staleZones: [],
+          unfilled: [],
+          notChecked: 'kicad-cli missing',
+        },
+      },
+    });
+    expect(notCheckedMd).toContain('### Copper pour fills');
+    expect(notCheckedMd).toContain('- Pour fills were not checked: kicad-cli missing');
+
+    const pipeCellMd = formatStepSummary({
+      ...failResult,
+      legibility: {
+        ...failResult.legibility,
+        score: {
+          ...failResult.legibility.score,
+          cap: { appliedAt: 40, reason: 'error | legibility finding' },
+        },
+      },
+    });
+    expect(pipeCellMd).toContain('| Legibility | Advisory | 40/100 (1 error, 0 advisory, capped: error \\| legibility finding) |');
   });
 
-  it('escapes pipes in failure summaries and formats preflight errors cleanly', () => {
+  it('resolves runner commands for explicit command, local checkout, win32, and unix', () => {
+    expect(resolveRunnerCommand({ command: '/usr/bin/custom', prefixArgs: ['--flag'] })).toEqual({
+      command: '/usr/bin/custom',
+      prefixArgs: ['--flag'],
+      shell: false,
+    });
+    expect(
+      resolveRunnerCommand({ copperheadVersion: 'local', actionPath: '/tmp/action-root' }),
+    ).toEqual({
+      command: process.execPath,
+      prefixArgs: [path.join('/tmp/action-root', 'dist', 'cli.js')],
+      shell: false,
+    });
+    expect(resolveRunnerCommand({}, 'win32')).toEqual({
+      command: 'copperhead.cmd',
+      prefixArgs: [],
+      shell: true,
+    });
+    expect(resolveRunnerCommand({}, 'linux')).toEqual({
+      command: 'copperhead',
+      prefixArgs: [],
+      shell: false,
+    });
+  });
+
+  it('formats preflight errors and explicit leadText (such as ENOBUFS) cleanly', () => {
     const md = formatFailureSummary(1, 'kicad-cli not found on PATH');
     expect(md).toContain('## Copperhead Hardware Check: Error');
     expect(md).toContain('exited with code 1');
     expect(md).toContain('kicad-cli not found on PATH');
+
+    const enobufsMd = formatFailureSummary(
+      1,
+      'spawnSync copperhead ENOBUFS',
+      '',
+      'Error',
+      '`copperhead --json check` output exceeded the 256 MiB runner buffer limit (ENOBUFS).',
+    );
+    expect(enobufsMd).toContain('exceeded the 256 MiB runner buffer limit (ENOBUFS)');
+    expect(enobufsMd).not.toContain('without returning a JSON check report');
   });
 
   it('writes single-line and multiline outputs to GITHUB_OUTPUT', () => {
@@ -252,7 +317,7 @@ describe('github-action-check helpers', () => {
 });
 
 describe('runActionCheck integration with stubbed CLI', () => {
-  function writeStubCli(dir, scriptBody) {
+  function writeStubCli(dir: string, scriptBody: string) {
     const stubPath = path.join(dir, 'stub-cli.mjs');
     writeFileSync(stubPath, scriptBody, 'utf8');
     return stubPath;
@@ -383,7 +448,11 @@ describe('runActionCheck integration with stubbed CLI', () => {
       );
       const failingB = { ...basePassResult, ok: false, erc: { ok: false, violations: 2 } };
       const stubB = path.join(dir, 'stub-cli-b.mjs');
-      writeFileSync(stubB, `console.log(${JSON.stringify(JSON.stringify(failingB))}); process.exit(1);`, 'utf8');
+      writeFileSync(
+        stubB,
+        `if (process.argv.includes('--json')) { console.log(${JSON.stringify(JSON.stringify(failingB))}); } else { console.log('ERC FAIL: [lib_symbol_mismatch] R1, R2'); } process.exit(1);`,
+        'utf8',
+      );
 
       const resA = runActionCheck({
         command: process.execPath,
@@ -420,7 +489,14 @@ describe('runActionCheck integration with stubbed CLI', () => {
       };
       const stub = writeStubCli(
         dir,
-        `console.log(${JSON.stringify(JSON.stringify(failing))}); process.exit(1);`,
+        [
+          `if (process.argv.includes('--json')) {`,
+          `  console.log(${JSON.stringify(JSON.stringify(failing))});`,
+          `} else {`,
+          `  console.log('ERC FAIL (1 violation):\\n  [pin_not_connected] U1 pin 3');`,
+          `}`,
+          `process.exit(1);`,
+        ].join('\n'),
       );
       const outputFile = path.join(dir, 'gh-output.txt');
       const summaryFile = path.join(dir, 'gh-summary.md');
@@ -439,7 +515,213 @@ describe('runActionCheck integration with stubbed CLI', () => {
       expect(res.outputs['erc-ok']).toBe('false');
       expect(res.outputs['erc-violations']).toBe('1');
       expect(readFileSync(outputFile, 'utf8')).toContain('ok=false\n');
-      expect(readFileSync(summaryFile, 'utf8')).toContain('| ERC | Fail | 1 violation |');
+      const summaryText = readFileSync(summaryFile, 'utf8');
+      expect(summaryText).toContain('| ERC | Fail | 1 violation |');
+      expect(summaryText).toContain('<details>');
+      expect(summaryText).toContain('ERC / DRC violation details');
+      expect(summaryText).toContain('[pin_not_connected] U1 pin 3');
+      expect(res.stderr).toContain('[pin_not_connected] U1 pin 3');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fetches human-readable details on DRC failure and skips second run on drift-only failure', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-drc-drift-'));
+    try {
+      writeStubConfig(dir);
+      const drcFailing = {
+        ...basePassResult,
+        ok: false,
+        drc: {
+          ...basePassResult.drc,
+          ok: false,
+          violations: 2,
+          unrouted: 1,
+        },
+      };
+      const drcStub = path.join(dir, 'drc-stub.mjs');
+      writeFileSync(
+        drcStub,
+        [
+          `if (process.argv.includes('--json')) {`,
+          `  console.log(${JSON.stringify(JSON.stringify(drcFailing))});`,
+          `} else {`,
+          `  console.log('DRC FAIL (2 violations):\\n  [clearance] Track U1-pad1 to GND');`,
+          `}`,
+          `process.exit(1);`,
+        ].join('\n'),
+        'utf8',
+      );
+      const drcRes = runActionCheck({
+        command: process.execPath,
+        prefixArgs: [drcStub],
+        cwd: dir,
+        tempDir: dir,
+      });
+      expect(drcRes.exitCode).toBe(1);
+      expect(drcRes.outputs['drc-ok']).toBe('false');
+      expect(drcRes.summary).toContain('<details>');
+      expect(drcRes.summary).toContain('[clearance] Track U1-pad1 to GND');
+      expect(drcRes.stderr).toContain('[clearance] Track U1-pad1 to GND');
+
+      const driftOnly = {
+        ...basePassResult,
+        ok: false,
+        drift: {
+          ok: false,
+          mismatches: [{ doc: 'BOM.md', claim: 'R1 10k', actual: 'R1 47k' }],
+        },
+      };
+      const countFile = path.join(dir, 'drift-count.txt');
+      const driftStub = path.join(dir, 'drift-stub.mjs');
+      writeFileSync(
+        driftStub,
+        [
+          `import { appendFileSync } from 'node:fs';`,
+          `appendFileSync(${JSON.stringify(countFile)}, process.argv.slice(2).join(' ') + '\\n', 'utf8');`,
+          `console.log(${JSON.stringify(JSON.stringify(driftOnly))});`,
+          `process.exit(1);`,
+        ].join('\n'),
+        'utf8',
+      );
+      const driftRes = runActionCheck({
+        command: process.execPath,
+        prefixArgs: [driftStub],
+        cwd: dir,
+        tempDir: dir,
+      });
+      expect(driftRes.exitCode).toBe(1);
+      expect(driftRes.outputs['drift-ok']).toBe('false');
+      expect(driftRes.summary).not.toContain('<details>');
+      expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('handles passing JSON check reports larger than 1 MiB without ENOBUFS and runs check only once', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-large-'));
+    try {
+      writeStubConfig(dir);
+      const countFile = path.join(dir, 'invocations.txt');
+      const findings = Array.from({ length: 4000 }, (_, i) => ({
+        ruleId: 'silkscreen-overlap',
+        severity: 'advisory',
+        surface: 'pcb',
+        message: `Advisory legibility finding #${i} with extra deterministic padding text for size`,
+        location: { x: 100 + (i % 50), y: 200 + Math.floor(i / 50), ref: `R${i + 1}` },
+      }));
+      const largePass = {
+        ...basePassResult,
+        legibility: {
+          ...basePassResult.legibility,
+          findings,
+          counts: { error: 0, advisory: findings.length },
+          score: {
+            ...basePassResult.legibility.score,
+            legibility: { error: 0, advisory: findings.length },
+          },
+        },
+      };
+      const payload = JSON.stringify(largePass, null, 2);
+      expect(Buffer.byteLength(payload, 'utf8')).toBeGreaterThan(1024 * 1024);
+
+      const payloadPath = path.join(dir, 'large-pass.json');
+      writeFileSync(payloadPath, payload, 'utf8');
+      const stub = writeStubCli(
+        dir,
+        [
+          `import { appendFileSync, readFileSync } from 'node:fs';`,
+          `appendFileSync(${JSON.stringify(countFile)}, process.argv.slice(2).join(' ') + '\\n', 'utf8');`,
+          `process.stdout.write(readFileSync(${JSON.stringify(payloadPath)}, 'utf8') + '\\n');`,
+          `process.exit(0);`,
+        ].join('\n'),
+      );
+
+      const res = runActionCheck({
+        command: process.execPath,
+        prefixArgs: [stub],
+        cwd: dir,
+        tempDir: dir,
+      });
+
+      expect(res.exitCode).toBe(0);
+      expect(res.outputs.ok).toBe('true');
+      expect(res.parsed?.legibility?.findings).toHaveLength(4000);
+      const invocations = readFileSync(countFile, 'utf8').trim().split('\n');
+      expect(invocations).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('records child process spawn errors cleanly without leaving incomplete outputs', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-spawn-err-'));
+    try {
+      writeStubConfig(dir);
+      const outputFile = path.join(dir, 'gh-output.txt');
+      const summaryFile = path.join(dir, 'gh-summary.md');
+
+      const res = runActionCheck({
+        command: path.join(dir, 'nonexistent-copperhead-binary'),
+        cwd: dir,
+        githubOutput: outputFile,
+        githubStepSummary: summaryFile,
+        tempDir: dir,
+      });
+
+      expect(res.exitCode).toBe(1);
+      expect(res.parsed).toBeNull();
+      expect(res.outputs.ok).toBe('false');
+      expect(readFileSync(outputFile, 'utf8')).toContain('ok=false\n');
+      expect(readFileSync(summaryFile, 'utf8')).toContain('Copperhead Hardware Check: Error');
+      expect(res.stderr.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('executes as a CLI entrypoint reading INPUT_* environment variables', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-main-'));
+    try {
+      const repoDir = path.join(dir, 'repo');
+      const actionDir = path.join(dir, 'action');
+      writeStubConfig(repoDir);
+      mkdirSync(path.join(actionDir, 'dist'), { recursive: true });
+      writeFileSync(
+        path.join(actionDir, 'dist', 'cli.js'),
+        `console.log(${JSON.stringify(JSON.stringify(basePassResult))}); process.exit(0);`,
+        'utf8',
+      );
+
+      const outputFile = path.join(dir, 'gh-output.txt');
+      const summaryFile = path.join(dir, 'gh-summary.md');
+      const tempDir = path.join(dir, 'runner-temp');
+      mkdirSync(tempDir, { recursive: true });
+
+      const scriptPath = path.join(ROOT, 'scripts', 'github-action-check.mjs');
+      const proc = spawnSync(process.execPath, [scriptPath], {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          INPUT_REPO_PATH: '.',
+          INPUT_COPPERHEAD_VERSION: 'local',
+          INPUT_REQUIRE_HARDWARE: 'true',
+          INPUT_STEP_SUMMARY: 'true',
+          ACTION_PATH: actionDir,
+          GITHUB_OUTPUT: outputFile,
+          GITHUB_STEP_SUMMARY: summaryFile,
+          RUNNER_TEMP: tempDir,
+        },
+      });
+
+      expect(proc.status).toBe(0);
+      expect(proc.stdout).toContain('## Copperhead Hardware Check: Passed');
+      expect(proc.stderr).toBe('');
+      expect(readFileSync(outputFile, 'utf8')).toContain('ok=true\n');
+      expect(readFileSync(summaryFile, 'utf8')).toContain('## Copperhead Hardware Check: Passed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
