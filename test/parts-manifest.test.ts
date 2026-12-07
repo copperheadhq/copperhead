@@ -321,6 +321,11 @@ describe('crystal load capacitors (AN2867 section 3.3)', () => {
     expect(capacitancePf('22')).toBeNull();
     expect(capacitancePf('100mF')).toBeNull();
     expect(capacitancePf('MCU8')).toBeNull();
+    expect(capacitancePf('22\u00b5F')).toBeCloseTo(22e6); // micro sign
+    expect(capacitancePf('22\u03bcF')).toBeCloseTo(22e6); // Greek mu
+    expect(capacitancePf('.5pF')).toBeCloseTo(0.5);
+    expect(capacitancePf('2.2p2')).toBeNull();
+    expect(capacitancePf('0pF')).toBeNull();
   });
 
   it('accepts the guide\'s worked example: a 15 pF load over 5 pF of stray takes 20 pF', async () => {
@@ -366,6 +371,10 @@ describe('crystal load capacitors (AN2867 section 3.3)', () => {
     const noUnit = await validate(pair('20', record));
     expect(noUnit.findings.map((f) => f.ref)).toEqual(['C1', 'C2']);
     expect(noUnit.findings[0]?.detail).toContain('give it with its unit');
+    // zero would divide 0 by 0 in the series formula and report "NaN pF"
+    const zero = await validate(pair('0pF', record));
+    expect(zero.findings.map((f) => f.ref)).toEqual(['C1', 'C2']);
+    expect(zero.findings.map((f) => f.detail).join('\n')).not.toContain('NaN');
   });
 
   it('notes a crystal with no record instead of refusing it, and leaves a resonator alone', async () => {
@@ -374,6 +383,10 @@ describe('crystal load capacitors (AN2867 section 3.3)', () => {
     expect(v.warnings.filter((w) => w.startsWith('Y1'))).toEqual(['Y1: load capacitors not checked; if it has external ones, give its "crystal" record ({"loadPf", "loadCaps"})']);
     const resonator = { ...y1(), package: undefined, libId: 'Device:Resonator', footprint: 'Crystal:Crystal_SMD_5032-2Pin_5.0x3.2mm' };
     expect((await validate(manifest([U1, resonator]))).warnings.join()).not.toContain('load capacitors');
+    const offBoard = { ref: 'Y1', value: '8MHz', libId: 'Device:Crystal', offBoard: true, group: 'MCU' };
+    const off = await validate(manifest([U1, offBoard]));
+    expect(off.findings).toEqual([]);
+    expect(off.warnings.join()).not.toContain('load capacitors');
   });
 
   it('refuses a malformed record at the shape check', () => {
@@ -384,6 +397,7 @@ describe('crystal load capacitors (AN2867 section 3.3)', () => {
     expect(shape({ loadPf: 15, strayPf: -1, loadCaps: ['C1', 'C2'] })).toContain('"strayPf"');
     expect(shape({ loadPf: 15, loadCaps: ['C1'] })).toContain('"loadCaps"');
     expect(shape({ loadPf: 15, loadCaps: ['C1', 'C1'] })).toContain('"loadCaps"');
+    expect(shape({ loadPf: 15, loadCaps: 'C1,C2' })).toContain('"loadCaps" is two different refdes');
     const ok = parseManifest(manifest([{ ref: 'Y1', value: '8MHz', crystal: { loadPf: 15, strayPf: 3, loadCaps: [' C1 ', 'C2'] } }]));
     expect(ok.manifest?.parts[0]?.crystal).toEqual({ loadPf: 15, strayPf: 3, loadCaps: ['C1', 'C2'] });
   });

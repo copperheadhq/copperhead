@@ -16,22 +16,29 @@ import { refPrefix, type ManifestFinding, type PartEntry, type PartsManifest } f
 /** AN2867's worked example. A real board differs, so `strayPf` overrides it. */
 export const DEFAULT_STRAY_PF = 5;
 /**
- * The guide gives no figure. This is half the widest E12 step in the range
- * (27 to 33 pF is 3 pF of series load), so the nearest stock value always passes.
+ * The guide gives no figure. This is half the E12 step from 33 to 39 pF (3 pF
+ * of series load), so for loads up to about 26 pF the nearest E12 value passes;
+ * above that the steps widen (39 to 47 pF is 4 pF) and an E24 value or an
+ * unequal pair may be needed.
  */
 export const LOAD_TOLERANCE_PF = 1.5;
 
-const SCALE_TO_PF: Record<string, number> = { p: 1, n: 1e3, u: 1e6, µ: 1e6 };
+// \u00b5 is the micro sign, \u03bc the Greek mu: both are written for micro
+const SCALE_TO_PF: Record<string, number> = { p: 1, n: 1e3, u: 1e6, '\u00b5': 1e6, '\u03bc': 1e6 };
 
 /**
- * A capacitor value in pF, or null when it does not state one: `22pF`, `22p`,
+ * A capacitor value in pF above 0, or null when it does not state one: `22pF`, `22p`,
  * `2p2`, `4.7 nF`, `22pF 50V`. A bare number is null, not a guess at the unit.
  */
 export function capacitancePf(value: string): number | null {
-  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*([pnuµ])(\d*)f?(?![a-z0-9])/i.exec(value.trim());
+  const m = /^(\d+(?:\.\d+)?|\.\d+)\s*([pnu\u00b5\u03bc])(\d*)f?(?![a-z0-9])/i.exec(value.trim());
   if (!m) return null;
+  // `2p2` puts the unit where the point goes; `2.2p2` has two points
+  if (m[3] && m[1]!.includes('.')) return null;
   const scale = SCALE_TO_PF[m[2]!.toLowerCase()]!;
-  return Number(m[3] ? `${m[1]}.${m[3]}` : m[1]) * scale;
+  const n = Number(m[3] ? `${m[1]}.${m[3]}` : m[1]) * scale;
+  // zero or malformed reads as no value, never NaN in a finding
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 const round = (n: number): number => Math.round(n * 100) / 100;

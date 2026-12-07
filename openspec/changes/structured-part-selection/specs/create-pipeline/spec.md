@@ -28,7 +28,7 @@ The part-selection stage SHALL produce a parts manifest at `docs/parts.intent.js
 
 ### Requirement: Crystal load capacitors are checked
 
-A crystal entry MAY carry a `crystal` record naming its load capacitance, its two load capacitors and optionally the stray capacitance (5 pF when omitted). The validator SHALL work out the load the capacitors present and report a finding, with the capacitor value that works, when it is more than 1.5 pF from the crystal's. A crystal with no record SHALL be noted, not refused.
+A crystal entry MAY carry a `crystal` record naming its load capacitance, its two load capacitors and optionally the stray capacitance (5 pF when omitted). The validator SHALL work out the load the capacitors present and report a finding, with the capacitor value that works, when it is more than 1.5 pF from the crystal's. A capacitor value stating no capacitance above zero SHALL be reported on that capacitor. A crystal with no record SHALL be noted, not refused.
 
 #### Scenario: Capacitors set to the crystal's load
 
@@ -39,6 +39,11 @@ A crystal entry MAY carry a `crystal` record naming its load capacitance, its tw
 
 - **WHEN** Y1 declares a 15 pF load and C1 and C2 are both 20 pF
 - **THEN** validation reports no finding on Y1
+
+#### Scenario: A load capacitor with no usable value
+
+- **WHEN** Y1 declares a 15 pF load and C1 and C2 are both `0pF`
+- **THEN** validation reports a finding on each of C1 and C2 that its value states no capacitance, and no finding on Y1 reports a load
 
 #### Scenario: No record
 
