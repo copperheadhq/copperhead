@@ -1,4 +1,4 @@
-import { parseMarkdownTableGroups, isOffBoardCell, isNoPartCell, type TableRow } from '../memory/bom-table.js';
+import { parseMarkdownTableGroups, isOffBoardCell, isNoPartCell, isPlaceholderCell, type TableRow } from '../memory/bom-table.js';
 
 /**
  * Supplier-format BOM export (capability supplier-bom-export). Deterministic,
@@ -66,13 +66,6 @@ const HEADER_ALIASES: Record<string, keyof Pick<BomRow, 'refdes' | 'value' | 'fo
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-// MPN cells that mean "no orderable part number yet". `UNVERIFIED` is the
-// init/scaffold placeholder (src/memory/scaffold.ts writes it into the MPN
-// column for every extracted symbol); the rest are common human shorthand.
-const MPN_PLACEHOLDERS = new Set(['', 'unverified', 'tbd', 'todo', 'tbc', 'na', 'none', '-', '—', '?']);
-
-const isMpnPlaceholder = (mpn: string): boolean => MPN_PLACEHOLDERS.has(mpn.trim().toLowerCase());
-
 const UNVERIFIED_RE = /\bUNVERIFIED\b/i;
 
 /**
@@ -120,15 +113,18 @@ export function parseBom(md: string): BomRow[] {
       const noPart = isNoPartCell(mpnCell);
       const offBoard = isOffBoardCell(footprintCell);
       const mpn = noPart ? '' : orderableMpn(mpnCell);
+      // A placeholder ("-", "TBD", "N/A", ...) is no LCSC number: it must not
+      // reach the upload as a part number or join unrelated rows on one line.
+      const lcscCell = at(row, 'lcsc');
       rows.push({
         refdes,
         value: at(row, 'value'),
         footprint: offBoard ? '' : footprintCell,
         mpn,
         manufacturer: at(row, 'manufacturer'),
-        lcsc: isMpnPlaceholder(at(row, 'lcsc')) ? '' : at(row, 'lcsc'),
+        lcsc: isPlaceholderCell(lcscCell) ? '' : lcscCell,
         unverified: row.cells.some((c) => UNVERIFIED_RE.test(c)),
-        hasMpn: !isMpnPlaceholder(mpn),
+        hasMpn: !isPlaceholderCell(mpn),
         offBoard,
         noPart,
       });
@@ -246,15 +242,8 @@ function partition(
 }
 
 function groupBy(rows: BomRow[], key: (r: BomRow) => string): Line[] {
-  const map = new Map<string, BomRow[]>();
-  for (const r of rows) {
-    const k = key(r);
-    const arr = map.get(k);
-    if (arr) arr.push(r);
-    else map.set(k, [r]);
-  }
   const lines: Line[] = [];
-  for (const groupRows of map.values()) {
+  for (const groupRows of collect(rows, key).values()) {
     const sorted = [...groupRows].sort((a, b) => naturalCompare(a.refdes, b.refdes));
     // Groups are never empty (a key exists because a row produced it).
     lines.push({ rows: sorted, head: sorted[0]!, designators: sorted.map((r) => r.refdes) });
@@ -299,20 +288,88 @@ function buildWarnings(
         'NOTE: --boards/--spares are ignored for jlcpcb — quantity is set from the board count you enter at JLCPCB upload',
       );
     }
-    const blank = included.filter((r) => !r.lcsc).map((r) => r.refdes);
+    // Name the MPN beside each designator: the JLCPCB file has no MPN column,
+    // so two blank-LCSC lines with the same Comment and Footprint are otherwise
+    // indistinguishable to whoever matches them by hand (#535).
+    const blank = included.filter((r) => !r.lcsc).map(describe);
     if (blank.length) {
       warnings.push(
         `NOTE: no LCSC part # for ${blank.join(', ')} — JLCPCB accepts the upload but needs manual matching for these`,
       );
+    }
+    warnings.push(...lcscConsistencyWarnings(included));
+  }
+  return warnings;
+}
+
+const describe = (r: BomRow): string => `${r.refdes} (${r.mpn})`;
+
+/** Collect rows under a key, keeping first-seen order (deterministic output). */
+function collect(rows: BomRow[], key: (r: BomRow) => string): Map<string, BomRow[]> {
+  const map = new Map<string, BomRow[]>();
+  for (const r of rows) {
+    const k = key(r);
+    const arr = map.get(k);
+    if (arr) arr.push(r);
+    else map.set(k, [r]);
+  }
+  return map;
+}
+
+/**
+ * BOM.md disagreements between the MPN and LCSC columns. The MPN is the part;
+ * the LCSC number is JLCPCB's catalog number for it, so the two must map one to
+ * one. The export never repairs BOM.md (it is the source of truth), it says
+ * where BOM.md contradicts itself or leaves out a number it already has:
+ *
+ * - one LCSC number on different MPNs: JLCPCB places that one part on every
+ *   designator, so at least one row names the wrong part;
+ * - one MPN under different LCSC numbers: the same part is ordered twice;
+ * - one MPN with an LCSC number on some rows only: the blank rows go to manual
+ *   matching although BOM.md already holds their number.
+ *
+ * MPNs compare case-insensitively, as distributors match them.
+ */
+function lcscConsistencyWarnings(included: BomRow[]): string[] {
+  const warnings: string[] = [];
+  const mpnKey = (r: BomRow): string => r.mpn.toUpperCase();
+  const withLcsc = included.filter((r) => r.lcsc);
+
+  for (const [lcsc, rows] of collect(withLcsc, (r) => r.lcsc)) {
+    if (new Set(rows.map(mpnKey)).size > 1) {
+      warnings.push(
+        `WARNING: LCSC ${lcsc} is given for different MPNs: ${rows.map(describe).join(', ')} — JLCPCB will place one part on all of them; check BOM.md`,
+      );
+    }
+  }
+
+  for (const rows of collect(included, mpnKey).values()) {
+    const known = [...new Set(rows.filter((r) => r.lcsc).map((r) => r.lcsc))];
+    if (known.length > 1) {
+      warnings.push(
+        `WARNING: MPN ${rows[0]!.mpn} has different LCSC numbers: ${rows
+          .filter((r) => r.lcsc)
+          .map((r) => `${r.refdes} (${r.lcsc})`)
+          .join(', ')} — check BOM.md`,
+      );
+    } else if (known.length === 1) {
+      const missing = rows.filter((r) => !r.lcsc).map((r) => r.refdes);
+      const source = rows.find((r) => r.lcsc)!;
+      if (missing.length) {
+        warnings.push(
+          `NOTE: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} the same MPN as ${source.refdes} (${source.mpn}), which has LCSC ${known[0]} — add it to BOM.md to skip manual matching`,
+        );
+      }
     }
   }
   return warnings;
 }
 
 function emitJlcpcb(lines: Line[]): string {
-  // JLCPCB assembly-service BOM: one line per Comment+Footprint+LCSC, designators
-  // grouped. Quantity is derived by JLCPCB from the designator count × the board
-  // count entered at upload, so there is no quantity column here (design/proposal).
+  // JLCPCB assembly-service BOM: one line per Comment+Footprint+LCSC (or
+  // Comment+Footprint+MPN when the LCSC number is blank), designators grouped.
+  // Quantity is derived by JLCPCB from the designator count × the board count
+  // entered at upload, so there is no quantity column here (design/proposal).
   const header = 'Comment,Designator,Footprint,LCSC Part #';
   const body = lines.map((l) =>
     csvRow([l.head.value, l.designators.join(','), l.head.footprint, l.head.lcsc]),
@@ -339,8 +396,12 @@ export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOpti
   const { included, excluded } = partition(rows, supplier, opts.includeUnverified);
   const lines =
     supplier === 'jlcpcb'
-      ? groupBy(included, (r) =>
-          r.lcsc ? `${r.value} ${r.footprint} ${r.lcsc}` : `${r.value} ${r.footprint}  ${r.mpn}`,
+      ? // With an LCSC number, that number is the part JLCPCB places. Without one,
+        // Comment+Footprint alone is not a part identity (a 6.3 V and a 50 V
+        // 10uF 0805 share both), so the MPN keeps different parts apart (#535).
+        // NUL separators cannot occur in a BOM.md cell, so keys never collide.
+        groupBy(included, (r) =>
+          r.lcsc ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${r.mpn}`,
         )
       : groupBy(included, (r) => r.mpn);
 

@@ -264,3 +264,80 @@ describe('export command end-to-end (supplier-bom-export)', () => {
     expect(fetched).toBe(false);
   });
 });
+
+// #535 / #547: on a JLCPCB line the LCSC number is the part, so a row without
+// one must not be grouped by Comment+Footprint alone, a placeholder in the LCSC
+// column must never pass as a part number, and BOM.md rows whose MPN and LCSC
+// columns disagree are reported rather than silently merged or split.
+describe('JLCPCB part identity when the LCSC number is missing or inconsistent', () => {
+  const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
+  const OPTS = { boards: 1, spares: 10, includeUnverified: false };
+  const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
+  const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
+
+  it('keeps different MPNs with a blank LCSC on separate lines, and names each MPN in the note', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | PART-50V |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,Capacitor_SMD:C_0805,\n' + '10uF,C2,Capacitor_SMD:C_0805,\n');
+    expect(res.warnings.join('\n')).toMatch(/no LCSC part # for C1 \(PART-6V3\), C2 \(PART-50V\)/);
+  });
+
+  it('still groups one MPN with a blank LCSC onto one line', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",Capacitor_SMD:C_0805,\n');
+  });
+
+  it.each(['-', '—', '–', 'TBD', 'TODO', 'N/A', 'na', 'none', '?', '`TBD`'])(
+    'reads LCSC placeholder %j as blank: no part number, no merge, a missing-LCSC note',
+    (placeholder) => {
+      const res = jlc(
+        `| C1 | 10uF | C_0805 | PART-6V3 | ${placeholder} |\n` + `| C2 | 10uF | C_0805 | PART-50V | ${placeholder} |\n`,
+      );
+      expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,\n' + '10uF,C2,C_0805,\n');
+      expect(res.warnings.join('\n')).toMatch(/no LCSC part # for C1 \(PART-6V3\), C2 \(PART-50V\)/);
+    },
+  );
+
+  it('warns when one LCSC number is given for different MPNs (one row names the wrong part)', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-50V | C111 |\n');
+    // The CSV follows the LCSC number, which is what JLCPCB places.
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",C_0805,C111\n');
+    expect(res.warnings.join('\n')).toMatch(
+      /WARNING: LCSC C111 is given for different MPNs: C1 \(PART-6V3\), C2 \(PART-50V\)/,
+    );
+  });
+
+  it('warns when one MPN has different LCSC numbers', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | part-6v3 | C222 |\n');
+    expect(res.warnings.join('\n')).toMatch(/WARNING: MPN PART-6V3 has different LCSC numbers: C1 \(C111\), C2 \(C222\)/);
+  });
+
+  it('points at the LCSC number BOM.md already has for the same MPN, without filling it in', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 |  |\n');
+    // BOM.md is the source of truth: the export reports the gap, it does not repair it.
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,C111\n' + '10uF,C2,C_0805,\n');
+    expect(res.warnings.join('\n')).toMatch(
+      /NOTE: C2 has the same MPN as C1 \(PART-6V3\), which has LCSC C111 — add it to BOM\.md/,
+    );
+  });
+
+  it('adds no consistency warning when MPN and LCSC agree', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | C111 |\n');
+    expect(res.warnings).toEqual([]);
+  });
+});
+
+describe('placeholder MPNs never reach a distributor cart', () => {
+  it.each(['N/A', '–', 'TBC', '?'])('excludes MPN %j as no MPN', (placeholder) => {
+    const res = buildExport(
+      parseBom(`| Refdes | Value | Footprint | MPN |\n|---|---|---|---|\n| C1 | 10uF | C_0805 | ${placeholder} |\n`),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+    expect(res.csv).toBe('Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n');
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['C1', 'no MPN']]);
+  });
+});

@@ -263,14 +263,27 @@ export interface TableRow {
   }
 
   /**
+   * The one vocabulary for a BOM.md cell that holds no real value yet: blank,
+   * a dash (hyphen, en dash, em dash), "N/A" or "NA", "TBD", "TBC", "TODO",
+   * "none", "?", or the scaffold's "UNVERIFIED". The Footprint reader below and
+   * the supplier export's MPN and LCSC columns share it, so a placeholder one of
+   * them recognises can never pass as a real identifier in another (#535).
+   */
+  const PLACEHOLDER_CELL_RE = /^(-|—|–|n\/?a|tbd|tbc|todo|none|\?|unverified)?$/i;
+
+  export function isPlaceholderCell(cell: string | undefined): boolean {
+    return PLACEHOLDER_CELL_RE.test((cell ?? '').replace(/[`*\s]/g, ''));
+  }
+
+  /**
    * A BOM.md Footprint cell as a `Lib:Name` id (#314): markdown backticks and
-   * spacing dropped, and a placeholder ("-", "N/A", "TBD", "none") read as no
+   * spacing dropped, and a placeholder (see `isPlaceholderCell`) read as no
    * footprint at all, so it is reported as unassigned rather than looked up.
    */
   export function bomFootprintId(cell: string | undefined): string {
     if (isOffBoardCell(cell)) return '';
     const s = normalizeFootprint((cell ?? '').replace(/`/g, ''));
-    return /^(-|—|–|n\/?a|tbd|none)?$/i.test(s) ? '' : s;
+    return isPlaceholderCell(s) ? '' : s;
   }
 
   /**
