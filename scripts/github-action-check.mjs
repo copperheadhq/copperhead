@@ -1,9 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+export const MAX_SUMMARY_DETAILS_BYTES = 64 * 1024;
 
 /**
  * Parse raw stdout from `copperhead --json check` into a CheckResult object.
@@ -67,6 +69,24 @@ function formatDrcDetails(drc) {
   if (drc.intrinsic) parts.push(`${drc.intrinsic} intrinsic`);
   if (drc.fills?.stale) parts.push('stale pour fills');
   return parts.join(', ');
+}
+
+/**
+ * Cap step-summary violation details so the overall summary stays well below
+ * GitHub Actions' 1 MiB per-step summary limit, cutting on a UTF-8 and line boundary.
+ */
+export function truncateDetailsForSummary(text, maxBytes = MAX_SUMMARY_DETAILS_BYTES) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return { text: '', truncated: false };
+  const buf = Buffer.from(raw, 'utf8');
+  if (buf.length <= maxBytes) return { text: raw, truncated: false };
+
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  let cut = buf.subarray(0, end).toString('utf8');
+  const lastNewline = cut.lastIndexOf('\n');
+  if (lastNewline > 0) cut = cut.slice(0, lastNewline);
+  return { text: cut.trimEnd(), truncated: true };
 }
 
 /**
@@ -154,19 +174,22 @@ export function formatStepSummary(result, options = {}) {
     lines.push('', `> **Warning:** ${result.drift.warning}`);
   }
 
-  const failureDetails = String(options.failureDetails ?? '').trim();
-  if (failureDetails) {
+  const { text: summaryDetails, truncated: detailsTruncated } = truncateDetailsForSummary(options.failureDetails);
+  if (summaryDetails) {
     lines.push(
       '',
       '<details>',
       '<summary>ERC / DRC violation details (from <code>copperhead check</code>)</summary>',
       '',
       '```text',
-      failureDetails,
+      summaryDetails,
       '```',
       '',
+      ...(detailsTruncated ? ['Output truncated to 64 KiB in this summary; the full output is in the job log.', ''] : []),
       '</details>',
     );
+  } else if (options.detailError) {
+    lines.push('', `> **Note:** ERC / DRC violation details unavailable: ${options.detailError}`);
   }
 
   lines.push('');
@@ -265,6 +288,38 @@ function recordErrorResult(options, stepSummaryEnabled, exitCode, stderrText, st
 }
 
 /**
+ * Run a child CLI process with stdout backed by a regular file instead of a pipe.
+ * Node writes to regular files synchronously, so `process.exit()` in the child
+ * cannot discard unflushed JSON or violation output.
+ */
+function runWithStdoutFile(spawn, command, args, { cwd, env, shell, stdoutPath }) {
+  mkdirSync(path.dirname(stdoutPath), { recursive: true });
+  let fd = openSync(stdoutPath, 'w');
+  try {
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      encoding: 'utf8',
+      shell,
+      stdio: ['ignore', fd, 'pipe'],
+    });
+    closeSync(fd);
+    fd = null;
+    const stdoutText = existsSync(stdoutPath) ? readFileSync(stdoutPath, 'utf8') : '';
+    return { child, stdoutText };
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close errors during cleanup
+      }
+    }
+    rmSync(stdoutPath, { force: true });
+  }
+}
+
+/**
  * Execute `copperhead --json --repo <repoPath> check`, record GitHub Action outputs,
  * and write `$GITHUB_STEP_SUMMARY` when enabled.
  */
@@ -276,6 +331,7 @@ export function runActionCheck(options = {}) {
   const stepSummaryEnabled = options.stepSummary !== false && options.stepSummary !== 'false';
   const tempDir = options.tempDir || process.env.RUNNER_TEMP || os.tmpdir();
   const resultJsonPath = options.resultJsonPath || uniqueResultJsonPath(tempDir, repoPath);
+  const spawn = options.spawnSync ?? spawnSync;
 
   const configFile = path.join(targetRepo, '.copperhead', 'config.json');
   if (requireHardware && !existsSync(configFile)) {
@@ -294,27 +350,20 @@ export function runActionCheck(options = {}) {
     );
   }
 
-  const MAX_BUFFER_BYTES = 256 * 1024 * 1024;
   const { command, prefixArgs, shell } = resolveRunnerCommand(options);
   const args = [...prefixArgs, '--json', '--repo', repoPath, 'check'];
-  const child = spawnSync(command, args, {
+  const { child, stdoutText } = runWithStdoutFile(spawn, command, args, {
     cwd,
     env: options.env || process.env,
-    encoding: 'utf8',
     shell,
-    maxBuffer: MAX_BUFFER_BYTES,
+    stdoutPath: `${resultJsonPath}.stdout`,
   });
 
   if (child.error) {
-    const leadText =
-      child.error.code === 'ENOBUFS'
-        ? `\`copperhead --json check\` output exceeded the ${Math.round(MAX_BUFFER_BYTES / (1024 * 1024))} MiB runner buffer limit (ENOBUFS).`
-        : '';
-    return recordErrorResult(options, stepSummaryEnabled, 1, child.error.message, '', 'Error', leadText);
+    return recordErrorResult(options, stepSummaryEnabled, 1, child.error.message, '');
   }
 
   const exitCode = typeof child.status === 'number' ? child.status : 1;
-  const stdoutText = child.stdout ?? '';
   const stderrText = child.stderr ?? '';
   const parsed = parseCheckJson(stdoutText);
 
@@ -330,17 +379,19 @@ export function runActionCheck(options = {}) {
       (effectiveResult.drc && !effectiveResult.drc.ok);
 
     let failureDetails = '';
+    let detailError = '';
     if (hasHardwareFailure) {
       const detailArgs = [...prefixArgs, '--repo', repoPath, 'check'];
-      const detailChild = spawnSync(command, detailArgs, {
+      const { child: detailChild, stdoutText: detailStdout } = runWithStdoutFile(spawn, command, detailArgs, {
         cwd,
         env: options.env || process.env,
-        encoding: 'utf8',
         shell,
-        maxBuffer: MAX_BUFFER_BYTES,
+        stdoutPath: `${resultJsonPath}.details.stdout`,
       });
-      if (!detailChild.error) {
-        failureDetails = [detailChild.stdout, detailChild.stderr]
+      if (detailChild.error) {
+        detailError = detailChild.error.message || 'failed to spawn copperhead check for violation details';
+      } else {
+        failureDetails = [detailStdout, detailChild.stderr]
           .map((s) => String(s ?? '').trim())
           .filter(Boolean)
           .join('\n');
@@ -350,13 +401,13 @@ export function runActionCheck(options = {}) {
     mkdirSync(path.dirname(resultJsonPath), { recursive: true });
     writeFileSync(resultJsonPath, `${JSON.stringify(effectiveResult, null, 2)}\n`, 'utf8');
     const outputs = extractOutputs(effectiveResult, resultJsonPath);
-    const summary = formatStepSummary(effectiveResult, { repoPath, hardwareError, failureDetails });
+    const summary = formatStepSummary(effectiveResult, { repoPath, hardwareError, failureDetails, detailError });
 
     writeGithubOutput(options.githubOutput ?? process.env.GITHUB_OUTPUT, outputs);
     const summaryFile = options.githubStepSummary ?? process.env.GITHUB_STEP_SUMMARY;
     if (stepSummaryEnabled && summaryFile) appendFileSync(summaryFile, summary, 'utf8');
 
-    const finalStderr = [stderrText, failureDetails, hardwareError].filter(Boolean).join('\n');
+    const finalStderr = [stderrText, failureDetails, detailError, hardwareError].filter(Boolean).join('\n');
     return {
       exitCode: effectiveResult.ok ? exitCode : exitCode || 1,
       outputs,

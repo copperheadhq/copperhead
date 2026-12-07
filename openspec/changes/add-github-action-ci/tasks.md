@@ -3,7 +3,7 @@
 ## 1. Composite action and runner
 
 - [x] 1.1 Add root `action.yml` setting up Node.js, KiCad + `kicad-footprints`, `$HOME/.config/kicad/<ver>/fp-lib-table`, and `copperhead`, passing inputs via `env:`
-- [x] 1.2 Add zero-dependency `scripts/github-action-check.mjs` running `copperhead --json --repo <path> check`, writing `$GITHUB_OUTPUT`, writing `$GITHUB_STEP_SUMMARY`, and propagating exit codes
+- [x] 1.2 Add zero-dependency `scripts/github-action-check.mjs` running `copperhead --json --repo <path> check` with file-backed stdout capture, writing `$GITHUB_OUTPUT`, writing `$GITHUB_STEP_SUMMARY` (with 64 KiB capped violation details and spawn-error notes), and propagating exit codes
 - [x] 1.3 Add `.github/workflows/check-reusable.yml` `workflow_call` wrapper and update `.github/labeler.yml`
 
 ## 2. Tests, docs, and specs

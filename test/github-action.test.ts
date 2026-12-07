@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  MAX_SUMMARY_DETAILS_BYTES,
   extractOutputs,
   formatFailureSummary,
   formatStepSummary,
   parseCheckJson,
   resolveRunnerCommand,
   runActionCheck,
+  truncateDetailsForSummary,
   writeGithubOutput,
 } from '../scripts/github-action-check.mjs';
 
@@ -282,21 +284,47 @@ describe('github-action-check helpers', () => {
     });
   });
 
-  it('formats preflight errors and explicit leadText (such as ENOBUFS) cleanly', () => {
+  it('caps large failureDetails in the step summary below 1 MiB at a line break', () => {
+    const line = '[clearance] Track U1-pad1 to GND (0.12mm < 0.20mm) at (102.5, 48.0)\n';
+    const bigDetails = line.repeat(Math.ceil((2 * 1024 * 1024) / Buffer.byteLength(line, 'utf8')));
+    expect(Buffer.byteLength(bigDetails, 'utf8')).toBeGreaterThan(2 * 1024 * 1024);
+
+    const cut = truncateDetailsForSummary(bigDetails);
+    expect(cut.truncated).toBe(true);
+    expect(Buffer.byteLength(cut.text, 'utf8')).toBeLessThanOrEqual(MAX_SUMMARY_DETAILS_BYTES);
+    expect(cut.text.split('\n').every((l) => l === line.trimEnd())).toBe(true);
+
+    const summary = formatStepSummary(
+      { ...basePassResult, ok: false, drc: { ...basePassResult.drc, ok: false, violations: 5200 } },
+      { failureDetails: bigDetails },
+    );
+    expect(Buffer.byteLength(summary, 'utf8')).toBeLessThan(1024 * 1024);
+    expect(summary).toContain('## Copperhead Hardware Check: Failed');
+    expect(summary).toContain('| DRC | Fail | 5200 violations |');
+    expect(summary).toContain('Output truncated to 64 KiB in this summary; the full output is in the job log.');
+
+    // UTF-8 multi-byte boundary safety
+    const multiByte = `${'✓'.repeat(30)}\nnext line`;
+    const smallCut = truncateDetailsForSummary(multiByte, 10);
+    expect(smallCut.truncated).toBe(true);
+    expect(smallCut.text).not.toContain('\uFFFD');
+  });
+
+  it('formats preflight errors and explicit leadText cleanly', () => {
     const md = formatFailureSummary(1, 'kicad-cli not found on PATH');
     expect(md).toContain('## Copperhead Hardware Check: Error');
     expect(md).toContain('exited with code 1');
     expect(md).toContain('kicad-cli not found on PATH');
 
-    const enobufsMd = formatFailureSummary(
+    const customLeadMd = formatFailureSummary(
       1,
-      'spawnSync copperhead ENOBUFS',
+      'spawnSync copperhead EACCES',
       '',
       'Error',
-      '`copperhead --json check` output exceeded the 256 MiB runner buffer limit (ENOBUFS).',
+      'Custom preflight lead text.',
     );
-    expect(enobufsMd).toContain('exceeded the 256 MiB runner buffer limit (ENOBUFS)');
-    expect(enobufsMd).not.toContain('without returning a JSON check report');
+    expect(customLeadMd).toContain('Custom preflight lead text.');
+    expect(customLeadMd).not.toContain('without returning a JSON check report');
   });
 
   it('writes single-line and multiline outputs to GITHUB_OUTPUT', () => {
@@ -600,7 +628,7 @@ describe('runActionCheck integration with stubbed CLI', () => {
     }
   });
 
-  it('handles passing JSON check reports larger than 1 MiB without ENOBUFS and runs check only once', () => {
+  it('handles passing JSON check reports larger than 1 MiB across console.log + process.exit(0) without pipe truncation', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-large-'));
     try {
       writeStubConfig(dir);
@@ -629,12 +657,14 @@ describe('runActionCheck integration with stubbed CLI', () => {
 
       const payloadPath = path.join(dir, 'large-pass.json');
       writeFileSync(payloadPath, payload, 'utf8');
+      // Match src/cli.ts:169-170 (`console.log(...); process.exit(0);`), where a pipe can drop unflushed stdout.
       const stub = writeStubCli(
         dir,
         [
           `import { appendFileSync, readFileSync } from 'node:fs';`,
           `appendFileSync(${JSON.stringify(countFile)}, process.argv.slice(2).join(' ') + '\\n', 'utf8');`,
-          `process.stdout.write(readFileSync(${JSON.stringify(payloadPath)}, 'utf8') + '\\n');`,
+          `console.log(readFileSync(${JSON.stringify(payloadPath)}, 'utf8'));`,
+          `process.exit(0);`,
         ].join('\n'),
       );
 
@@ -648,8 +678,61 @@ describe('runActionCheck integration with stubbed CLI', () => {
       expect(res.exitCode).toBe(0);
       expect(res.outputs.ok).toBe('true');
       expect(res.parsed?.legibility?.findings).toHaveLength(4000);
+      expect(() => readFileSync(`${res.outputs['result-json']}.stdout`, 'utf8')).toThrow();
       const invocations = readFileSync(countFile, 'utf8').trim().split('\n');
       expect(invocations).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('notes in the summary when the follow-up violation-details check fails to spawn', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ch-action-detail-err-'));
+    try {
+      writeStubConfig(dir);
+      const failing = {
+        ...basePassResult,
+        ok: false,
+        erc: { ok: false, violations: 1 },
+      };
+      const stub = writeStubCli(
+        dir,
+        `console.log(${JSON.stringify(JSON.stringify(failing))}); process.exit(1);`,
+      );
+      const outputFile = path.join(dir, 'gh-output.txt');
+      const summaryFile = path.join(dir, 'gh-summary.md');
+
+      let spawnCalls = 0;
+      const res = runActionCheck({
+        command: process.execPath,
+        prefixArgs: [stub],
+        cwd: dir,
+        githubOutput: outputFile,
+        githubStepSummary: summaryFile,
+        tempDir: dir,
+        spawnSync: (cmd, args, opts) => {
+          spawnCalls++;
+          if (spawnCalls === 1) return spawnSync(cmd, args, opts);
+          return {
+            pid: 0,
+            output: [null, '', ''],
+            stdout: '',
+            stderr: '',
+            status: null,
+            signal: null,
+            error: Object.assign(new Error('spawnSync copperhead ENOENT'), { code: 'ENOENT' }),
+          };
+        },
+      });
+
+      expect(spawnCalls).toBe(2);
+      expect(res.exitCode).toBe(1);
+      expect(res.outputs.ok).toBe('false');
+      expect(res.outputs['erc-ok']).toBe('false');
+      const summaryText = readFileSync(summaryFile, 'utf8');
+      expect(summaryText).toContain('ERC / DRC violation details unavailable: spawnSync copperhead ENOENT');
+      expect(summaryText).not.toContain('<details>');
+      expect(res.stderr).toContain('spawnSync copperhead ENOENT');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

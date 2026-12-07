@@ -11,8 +11,8 @@ Copperhead SHALL publish a root `action.yml` composite action and `.github/workf
 
 #### Scenario: Hardware repository has missing config, skipped hardware, or check failures
 - **WHEN** `.copperhead/config.json` is missing, both ERC and DRC are skipped while `require-hardware` is `true`, or `copperhead --json check` fails or exits non-zero
-- **THEN** the action sets `ok=false` in `$GITHUB_OUTPUT`, appends an actionable failure or error summary to `$GITHUB_STEP_SUMMARY` (including collapsible `copperhead check` violation details when ERC or DRC fails, or an explicit buffer-limit explanation on `ENOBUFS`), and exits non-zero
+- **THEN** the action sets `ok=false` in `$GITHUB_OUTPUT`, appends an actionable failure or error summary to `$GITHUB_STEP_SUMMARY` (including collapsible `copperhead check` violation details capped at 64 KiB with a pointer to the job log when ERC or DRC fails, or a note when detail capture fails to spawn), and exits non-zero
 
 #### Scenario: Large advisory legibility output or pinned reusable workflow
-- **WHEN** `copperhead --json check` emits a passing JSON payload exceeding 1 MiB (up to the 256 MiB runner buffer cap), or a caller pins `check-reusable.yml@<tag-or-sha>` with `with: action-ref`
-- **THEN** the runner parses the full JSON report and exits `0` without truncating on Node's default 1 MiB `ENOBUFS` cap, and the reusable workflow checks out the pinned action ref rather than `main`
+- **WHEN** `copperhead --json check` emits a passing JSON payload exceeding 1 MiB and exits immediately via `process.exit(0)`, or a caller pins `check-reusable.yml@<tag-or-sha>` with `with: action-ref`
+- **THEN** file-backed stdout capture preserves the complete JSON report so the runner parses it and exits `0` without pipe truncation, and the reusable workflow checks out the pinned action ref rather than `main`
