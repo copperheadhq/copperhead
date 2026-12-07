@@ -25,11 +25,30 @@ Order quantity per line SHALL be `ceil(perBoardCount × boards × (1 + spares/10
 - **THEN** the exported quantity is 3
 
 ### Requirement: Unorderable rows are excluded and reported
-Rows lacking an MPN and rows flagged `UNVERIFIED` SHALL be excluded from supplier files and listed in a warnings footer printed to stderr and appended as CSV comments where the format permits. `--include-unverified` SHALL include `UNVERIFIED` rows (but never MPN-less rows) and still report them.
+Rows lacking an orderable part number and rows flagged `UNVERIFIED` SHALL be excluded from supplier files and listed in a warnings footer printed to stderr and appended as CSV comments where the format permits. For the DigiKey and Mouser carts the orderable part number is the MPN; for the JLCPCB assembly BOM an LCSC number is one too, so a row with an LCSC number and no MPN SHALL stay on the JLCPCB BOM and be named in a notice. A placeholder cell (a run of dashes, `N/A`, `TBD`, `TBA`, `TBC`, `TODO`, `none`, a run of `?`, `UNVERIFIED`) SHALL count as no value in the MPN and LCSC columns. `--include-unverified` SHALL include `UNVERIFIED` rows (but never rows with no part number) and still report them.
 
 #### Scenario: Missing MPN excluded
 - **WHEN** BOM.md contains a row without an MPN and `export bom --supplier mouser` runs
 - **THEN** the row is absent from the CSV and named in the warnings output
+
+#### Scenario: LCSC-only row stays on the JLCPCB BOM
+- **WHEN** BOM.md contains a row whose MPN cell is a placeholder and whose LCSC cell holds an LCSC number, and `export bom --supplier jlcpcb` runs
+- **THEN** the row is on the JLCPCB CSV with that LCSC number, a notice names it, and a `--supplier digikey` or `--supplier mouser` export excludes it as having no MPN
+
+#### Scenario: Placeholder is never a part number
+- **WHEN** a row's MPN or LCSC cell is a placeholder such as `--` or `N/A`
+- **THEN** no supplier file carries that placeholder as a part number
+
+### Requirement: Part identity on a supplier line
+Each supplier line SHALL carry one part. On the JLCPCB BOM, rows SHALL group by Comment, Footprint and LCSC number, or by Comment, Footprint and MPN when the LCSC number is blank; on a DigiKey or Mouser cart, by MPN. MPNs SHALL compare case-insensitively, and LCSC numbers SHALL be written and compared without markdown emphasis and uppercased. The export SHALL warn, without editing BOM.md, when one LCSC number is given for different MPNs, when one MPN has different LCSC numbers, when an MPN's LCSC number is missing on some rows only, and when rows on one cart line name different manufacturers.
+
+#### Scenario: Different parts without an LCSC number stay apart
+- **WHEN** two rows share Value and Footprint, have different MPNs and a blank LCSC cell, and `export bom --supplier jlcpcb` runs
+- **THEN** they are on separate JLCPCB lines and a notice names each row's MPN
+
+#### Scenario: One LCSC number on different MPNs
+- **WHEN** two rows carry the same LCSC number and different MPNs
+- **THEN** the JLCPCB export warns that the LCSC number is given for different MPNs, naming both rows
 
 #### Scenario: --include-unverified opts in
 - **WHEN** the same export runs with `--include-unverified` and BOM.md has an `UNVERIFIED` row with an MPN

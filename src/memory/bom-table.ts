@@ -264,12 +264,13 @@ export interface TableRow {
 
   /**
    * The one vocabulary for a BOM.md cell that holds no real value yet: blank,
-   * a dash (hyphen, en dash, em dash), "N/A" or "NA", "TBD", "TBC", "TODO",
-   * "none", "?", or the scaffold's "UNVERIFIED". The Footprint reader below and
-   * the supplier export's MPN and LCSC columns share it, so a placeholder one of
+   * a run of dashes (hyphen, en dash, em dash: `-`, `--`, `—`), "N/A", "NA" or
+   * "n.a." (a trailing dot allowed), "TBD", "TBA", "TBC", "TODO", "none", a run
+   * of "?", or the scaffold's "UNVERIFIED". The Footprint reader below and the
+   * supplier export's MPN and LCSC columns share it, so a placeholder one of
    * them recognises can never pass as a real identifier in another (#535).
    */
-  const PLACEHOLDER_CELL_RE = /^(-|—|–|n\/?a|tbd|tbc|todo|none|\?|unverified)?$/i;
+  const PLACEHOLDER_CELL_RE = /^([-—–]+|n\.?\/?a\.?|tb[adc]\.?|todo|none\.?|\?+|unverified)?$/i;
 
   export function isPlaceholderCell(cell: string | undefined): boolean {
     return PLACEHOLDER_CELL_RE.test((cell ?? '').replace(/[`*\s]/g, ''));

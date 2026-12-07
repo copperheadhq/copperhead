@@ -290,7 +290,7 @@ describe('JLCPCB part identity when the LCSC number is missing or inconsistent',
     expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",Capacitor_SMD:C_0805,\n');
   });
 
-  it.each(['-', '—', '–', 'TBD', 'TODO', 'N/A', 'na', 'none', '?', '`TBD`'])(
+  it.each(['-', '—', '–', 'TBD', 'TODO', 'N/A', 'na', 'none', '?', '`TBD`', '--', '—–', '??', 'TBA', 'n.a.', 'N/A.'])(
     'reads LCSC placeholder %j as blank: no part number, no merge, a missing-LCSC note',
     (placeholder) => {
       const res = jlc(
@@ -335,6 +335,50 @@ describe('JLCPCB part identity when the LCSC number is missing or inconsistent',
     const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | C111 |\n');
     expect(res.warnings).toEqual([]);
   });
+
+  it('writes the LCSC number as JLCPCB matches it: no backticks, no emphasis, uppercase', () => {
+    const res = jlc('| R1 | 10k | R_0603 | RC0603FR-0710KL | `C25804` |\n' + '| R2 | 4k7 | R_0603 | RC0603FR-074K7L | **c23162** |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C25804\n' + '4k7,R2,R_0603,C23162\n');
+  });
+
+  it('treats one LCSC number written differently as one number: one line, no warning', () => {
+    const res = jlc(
+      '| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' +
+        '| C2 | 10uF | C_0805 | PART-6V3 | c111 |\n' +
+        '| C3 | 10uF | C_0805 | PART-6V3 | `C111` |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2,C3",C_0805,C111\n');
+    expect(res.warnings).toEqual([]);
+  });
+
+  it.each(['N/A', '–', '-', 'TBD'])(
+    'keeps a row with an LCSC number and MPN %j on the JLCPCB BOM, placed by that number',
+    (placeholder) => {
+      const res = jlc(`| J1 | USB-C | Connector_USB:USB_C | ${placeholder} | C165948 |\n`);
+      expect(res.csv).toBe(CSV_HEAD + 'USB-C,J1,Connector_USB:USB_C,C165948\n');
+      expect(res.excluded).toEqual([]);
+      expect(res.warnings).toEqual([
+        'NOTE: no MPN for J1 (LCSC C165948) — placed by LCSC number; the digikey and mouser exports exclude it until BOM.md names an MPN',
+      ]);
+    },
+  );
+
+  it('leaves LCSC-only rows out of the MPN/LCSC consistency checks', () => {
+    const res = jlc('| J1 | USB-C | USB_C | N/A | C165948 |\n' + '| J2 | USB-C | USB_C | PART-USB | C165948 |\n');
+    expect(res.csv).toBe(CSV_HEAD + 'USB-C,"J1,J2",USB_C,C165948\n');
+    expect(res.warnings.join('\n')).not.toMatch(/WARNING/);
+  });
+
+  it('still excludes a row with neither an MPN nor an LCSC number', () => {
+    const res = jlc('| J1 | USB-C | USB_C | N/A | -- |\n');
+    expect(res.csv).toBe(CSV_HEAD);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+  });
+
+  it('keeps an LCSC-only row off a distributor cart', () => {
+    const res = buildExport(parseBom(HEAD + '| J1 | USB-C | USB_C | N/A | C165948 |\n'), 'digikey', OPTS);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+  });
 });
 
 describe('distributor carts group MPNs case-insensitively', () => {
@@ -351,6 +395,28 @@ describe('distributor carts group MPNs case-insensitively', () => {
     expect(res.csv).toBe(
       'Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n' + 'PART-6V3,Acme,4,"C1,C2"\n',
     );
+  });
+
+  const cart = (body: string) =>
+    buildExport(
+      parseBom('| Refdes | Value | Footprint | MPN | Manufacturer |\n|---|---|---|---|---|\n' + body),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+
+  it('takes the Manufacturer from a later row when the first row leaves it blank', () => {
+    const res = cart('| C1 | 10uF | C_0805 | part-6v3 |  |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | Acme |\n');
+    expect(res.csv).toBe(
+      'Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n' + 'part-6v3,Acme,4,"C1,C2"\n',
+    );
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('warns when rows merged on one MPN name different manufacturers', () => {
+    const res = cart('| C1 | 10uF | C_0805 | PART-6V3 | Acme |\n' + '| C2 | 10uF | C_0805 | part-6v3 | Globex |\n');
+    expect(res.warnings).toEqual([
+      'WARNING: MPN PART-6V3 has different manufacturers: C1 (Acme), C2 (Globex) — the cart line carries one; check BOM.md',
+    ]);
   });
 });
 
