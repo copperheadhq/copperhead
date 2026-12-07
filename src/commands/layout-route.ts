@@ -33,10 +33,19 @@ import {
 /** The label Draft quality must carry when no router could run (AC-24.15). */
 export const UNAVAILABLE_LABEL = 'router unavailable';
 
-/** Does the Draft quality section say how many connections are unrouted, giving exactly `count`? */
+/** The label the route step writes for a clean partial route (AC-24.13). */
+export const PARTIAL_LABEL = 'Autorouted, partially';
+
+/**
+ * Does Draft quality carry the route step's own partial-route label, stating
+ * exactly `count` unrouted connections? Only that line counts: a label written
+ * when no router was available states the count too, but nothing was routed.
+ */
 export function namesUnroutedCount(layoutMd: string, count: number): boolean {
   const section = draftQualityBody(layoutMd) ?? '';
-  return /\bunrouted\b/i.test(section) && new RegExp(`(?<![\\d.])${count}(?![\\d.])`).test(section);
+  return section
+    .split(/\r?\n/)
+    .some((line) => line.includes(`**${PARTIAL_LABEL}**`) && new RegExp(`(?<![\\d.])${count} connection\\(s\\) still unrouted\\b`).test(line));
 }
 
 /** How Draft quality may name each missing piece. */
@@ -197,7 +206,8 @@ export async function routeAfterPlacement(opts: {
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
-  if (result.unroutedAfter >= result.unroutedBefore) {
+  // nothing left is never "no progress": the agent may have routed it all with auto_route already
+  if (result.unroutedAfter > 0 && result.unroutedAfter >= result.unroutedBefore) {
     const failure =
       `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
       `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;
@@ -232,7 +242,7 @@ export async function routeAfterPlacement(opts: {
     const line = complete
       ? `- **Autorouted** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
         `zero unrouted connections; ${drc}. Differential pairs, if any, are routed but not length- or phase-tuned.`
-      : `- **Autorouted, partially** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
+      : `- **${PARTIAL_LABEL}** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
         `${result.unroutedAfter} connection(s) still unrouted (${left.join('; ')}); ${drc}. Route those by hand, or move parts and route again.`;
     await writeFile(layoutDoc, appendToDraftQuality(layoutBefore, [notes ? `${line} ${notes}` : line]), 'utf8');
   }

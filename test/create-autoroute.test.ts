@@ -94,6 +94,8 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
 });
 
 import { runCreate } from '../src/commands/create.js';
+import { routeAfterPlacement } from '../src/commands/layout-route.js';
+import { loadConfig } from '../src/config.js';
 import { findKicadPython } from '../src/routing-engine/discovery.js';
 import { routerEnv } from '../src/routing-engine/process.js';
 
@@ -207,6 +209,22 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       await cleanup();
     }
   }, 300_000);
+
+  it('a board already fully routed in the run is accepted, not failed for making no progress (Codex, #545)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      layout.attempts = [place()];
+      expect((await run(repo, brief)).completed).toContain('layout-draft');
+      // route the routed board again, as after the agent's own auto_route: nothing is left
+      const runDir = await mkdtemp(path.join(tmpdir(), 'copperhead-route-again-'));
+      const step = await routeAfterPlacement({ repoRoot: repo, config: await loadConfig(repo), runDir, log: () => {} });
+      expect(step).toEqual({ status: 'routed' });
+      await rm(runDir, { recursive: true, force: true });
+    } finally {
+      await cleanup();
+    }
+  }, 600_000);
 
   it('a clean partial route is written, names what is left in Draft quality, and completes the stage (AC-24.13)', async (ctx) => {
     if (!routing.python) return ctx.skip();

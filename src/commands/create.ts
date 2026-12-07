@@ -34,7 +34,7 @@ import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
 import { copper, dim, ok, stageLine, warn } from '../agent/theme.js';
 import { describeMissing, discoverRouter } from '../routing-engine/index.js';
-import { namesUnroutedCount, routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
+import { namesUnroutedCount, PARTIAL_LABEL, routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
 import { openspecInit } from '../openspec/cli.js';
 import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
 import { bomSymbolDossier } from '../kicad/dossier.js';
@@ -600,7 +600,7 @@ async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pen
     // is left (AC-24.13); the route step writes that line itself
     const layoutDoc = path.posix.join(docs, 'LAYOUT.md');
     if (!namesUnroutedCount(await readFile(path.join(root, layoutDoc), 'utf8'), unrouted)) {
-      return `a router is available and the board still has ${unrouted} unrouted connection(s): the stage completes on a partial route only when the "## Draft quality" section in ${layoutDoc} says how many connections are unrouted (${unrouted})`;
+      return `a router is available and the board still has ${unrouted} unrouted connection(s): the stage completes on a partial route only once the route step has labelled it ("${PARTIAL_LABEL}", ${unrouted} still unrouted) in the "## Draft quality" section of ${layoutDoc}`;
     }
   }
   return null;
