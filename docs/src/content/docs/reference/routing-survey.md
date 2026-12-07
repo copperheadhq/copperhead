@@ -18,7 +18,7 @@ The renders show every copper layer, front silkscreen and the board edge, with p
 
 ## Results
 
-Routing the eleven boards from stripped took copperhead from 1816 connections to route down to 115 (1701 routed, 94%), with no DRC finding added on nine of them. "Clean" means the route added no DRC finding the stripped board did not already have: findings are matched one by one, and an island of pour by its zone, so a route may not leave any zone with more islands than it had. `copperhead route --write` and the agent's `auto_route` write any clean route that connects something; the layout step of `copperhead create` writes only a complete, clean one.
+Routing the eleven boards from stripped took copperhead from 1816 connections to route down to 115 (1701 routed, 94%), with no DRC finding added on nine of them. "Clean" means the route added no DRC finding the stripped board did not already have: findings are matched one by one, and an island of pour by its zone, so a route may not leave any zone with more islands than it had. `copperhead route --write` and the agent's `auto_route` write any clean route that connects something; the layout step of `copperhead create` writes a clean route too, and when it is partial, Draft quality names the connections left.
 
 | Board | Layers | Parts | Connections routed | Result | Track length (routed / published) | Vias (routed / published) | Time |
 |---|---|---|---|---|---|---|---|
@@ -114,7 +114,7 @@ Each fix below came from one of these boards failing, and each is now part of ev
 
 - **Pour pieces connected to nothing** remain where no via fits: moteus x1, whose inner layers are all split pours, ends with 34 isolated pieces against its stripped board's 28, so its route is not written. KiCad's island removal on those zones is the designer's call.
 - **Power widths are a heuristic.** They come from net names and pin types, not from the current a net carries; on dense boards they cost connections (ESP32-C3: 72 of 84, 75 at class widths).
-- **Not every connection routes.** Five boards routed completely; the other six were left with between 0.2% (HackRF One) and 25% (STM32 logger) of their connections open. Raising the router's pass limit from 20 to 40 or 80 helped only ESP32-C3 (77 of 84); the STM32 logger and moteus x1 routed no more, and HealthyPi Move did not finish within an hour. A partial route reports the connections still open; `create` does not write it.
+- **Not every connection routes.** Five boards routed completely; the other six were left with between 0.2% (HackRF One) and 25% (STM32 logger) of their connections open. Raising the router's pass limit from 20 to 40 or 80 helped only ESP32-C3 (77 of 84); the STM32 logger and moteus x1 routed no more, and HealthyPi Move did not finish within an hour. A partial route reports the connections still open; `create` writes a clean one and names them in Draft quality.
 - **Large boards take time.** HealthyPi Move, moteus x1 and HackRF One route in 10 to 30 minutes; `router.timeoutSec` defaults to 30 minutes, and a router stopped at the limit leaves nothing.
 - **Routing quality beyond DRC** is not judged: the router does not know about impedance, matched lengths, return paths or current beyond what the board's net classes and rules say. Mains (OpenEVSE) and RF (HackRF One) layouts in particular need a human's review, whatever DRC says.
 
@@ -131,7 +131,7 @@ Each fix below came from one of these boards failing, and each is now part of ev
 5. Splice only the new tracks, arcs and vias into your board's text, leaving every other byte as it was. Refill and run DRC.
 6. Add stitching vias where the route starved a thermal pad or split a pour; route the connections around pads still starved once more; stitch ground pours across layers. Each step is checked with DRC and undone if it adds a finding.
 7. If wider power tracks made the route add a finding, route once more at class widths and keep the better route.
-8. Write the board only if DRC finds nothing the route added: for `route --write` and `auto_route`, when it connected something; for `create`, when every connection is routed.
+8. Write the board only if DRC finds nothing the route added: for `route --write` and `auto_route`, when it connected something; for `create`, the same, with a partial route's unrouted connections named in Draft quality.
 
 Install and configuration: [Board routing in the README](https://github.com/copperheadhq/copperhead#board-routing-optional) and the `router` keys in [Configuration](/reference/configuration/).
 
