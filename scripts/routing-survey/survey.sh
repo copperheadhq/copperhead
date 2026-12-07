@@ -29,7 +29,9 @@ kpy() { "$py" -I "$@" 2>/dev/null | grep '^{' || true; }
 
 grep -v '^#' "$here/boards.tsv" | while IFS=$'\t' read -r id repo commit dir pcb _name _maker _licence; do
   if [ $# -gt 0 ] && [[ " $* " != *" $id "* ]]; then continue; fi
-  src="$work/src/$(basename "$repo")"
+  # a clone per board, not per repository: boards surveyed at once (several
+  # survey.sh runs on one work dir) never clone into or check out the same tree
+  src="$work/src/$id"
   if [ ! -d "$src/.git" ]; then git clone -q --filter=blob:none "$repo" "$src"; fi
   git -C "$src" checkout -q "$commit"
 
