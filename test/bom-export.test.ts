@@ -301,6 +301,13 @@ describe('JLCPCB part identity when the LCSC number is missing or inconsistent',
     },
   );
 
+  it('treats MPNs that differ only in case as one part on a blank-LCSC line', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | part-6v3 |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",Capacitor_SMD:C_0805,\n');
+  });
+
   it('warns when one LCSC number is given for different MPNs (one row names the wrong part)', () => {
     const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-50V | C111 |\n');
     // The CSV follows the LCSC number, which is what JLCPCB places.
@@ -327,6 +334,23 @@ describe('JLCPCB part identity when the LCSC number is missing or inconsistent',
   it('adds no consistency warning when MPN and LCSC agree', () => {
     const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | C111 |\n');
     expect(res.warnings).toEqual([]);
+  });
+});
+
+describe('distributor carts group MPNs case-insensitively', () => {
+  it('puts MPNs that differ only in case on one cart line', () => {
+    const res = buildExport(
+      parseBom(
+        '| Refdes | Value | Footprint | MPN | Manufacturer |\n|---|---|---|---|---|\n' +
+          '| C1 | 10uF | C_0805 | PART-6V3 | Acme |\n' +
+          '| C2 | 10uF | C_0805 | part-6v3 | Acme |\n',
+      ),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+    expect(res.csv).toBe(
+      'Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n' + 'PART-6V3,Acme,4,"C1,C2"\n',
+    );
   });
 });
 

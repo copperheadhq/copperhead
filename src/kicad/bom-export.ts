@@ -304,6 +304,14 @@ function buildWarnings(
 
 const describe = (r: BomRow): string => `${r.refdes} (${r.mpn})`;
 
+/**
+ * An MPN as a part identity. Distributors match MPNs case-insensitively, so
+ * `PART-6V3` and `part-6v3` are one part: every place that groups or compares
+ * rows by MPN (JLCPCB lines without an LCSC number, DigiKey and Mouser cart
+ * lines, the MPN/LCSC consistency warnings) uses this one key.
+ */
+const mpnKey = (r: BomRow): string => r.mpn.toUpperCase();
+
 /** Collect rows under a key, keeping first-seen order (deterministic output). */
 function collect(rows: BomRow[], key: (r: BomRow) => string): Map<string, BomRow[]> {
   const map = new Map<string, BomRow[]>();
@@ -328,11 +336,10 @@ function collect(rows: BomRow[], key: (r: BomRow) => string): Map<string, BomRow
  * - one MPN with an LCSC number on some rows only: the blank rows go to manual
  *   matching although BOM.md already holds their number.
  *
- * MPNs compare case-insensitively, as distributors match them.
+ * MPNs compare through `mpnKey`, as the grouping does.
  */
 function lcscConsistencyWarnings(included: BomRow[]): string[] {
   const warnings: string[] = [];
-  const mpnKey = (r: BomRow): string => r.mpn.toUpperCase();
   const withLcsc = included.filter((r) => r.lcsc);
 
   for (const [lcsc, rows] of collect(withLcsc, (r) => r.lcsc)) {
@@ -401,9 +408,9 @@ export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOpti
         // 10uF 0805 share both), so the MPN keeps different parts apart (#535).
         // NUL separators cannot occur in a BOM.md cell, so keys never collide.
         groupBy(included, (r) =>
-          r.lcsc ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${r.mpn}`,
+          r.lcsc ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${mpnKey(r)}`,
         )
-      : groupBy(included, (r) => r.mpn);
+      : groupBy(included, mpnKey);
 
   let csv: string;
   if (supplier === 'jlcpcb') csv = emitJlcpcb(lines);
