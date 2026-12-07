@@ -190,7 +190,7 @@ program
     try {
       const { runRoute, formatRoute, exitCodeOf } = await import('./commands/route.js');
       const res = await runRoute(repo, { write: Boolean(opts.write) });
-      const { routedText: _routed, ...shown } = res;
+      const { routedText: _routed, beforeText: _before, ...shown } = res;
       console.log(json ? JSON.stringify(shown, null, 2) : formatRoute(res));
       process.exit(exitCodeOf(res));
     } catch (err) {

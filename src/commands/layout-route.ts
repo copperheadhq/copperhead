@@ -17,8 +17,10 @@ import type { CopperheadConfig } from '../config.js';
 import {
   describeMissing,
   discoverRouter,
+  describeFills,
   describePowerWidths,
   formatNetClassGaps,
+  newFindings,
   layoutBudgets,
   routeBoard,
   RouteError,
@@ -30,6 +32,12 @@ import {
 
 /** The label Draft quality must carry when no router could run (AC-24.15). */
 export const UNAVAILABLE_LABEL = 'router unavailable';
+
+/** Does the Draft quality section say how many connections are unrouted, giving exactly `count`? */
+export function namesUnroutedCount(layoutMd: string, count: number): boolean {
+  const section = draftQualityBody(layoutMd) ?? '';
+  return /\bunrouted\b/i.test(section) && new RegExp(`(?<![\\d.])${count}(?![\\d.])`).test(section);
+}
 
 /** How Draft quality may name each missing piece. */
 const PIECE_NAMES: Record<MissingPiece['what'], RegExp> = {
@@ -83,7 +91,8 @@ export function routerPromptNote(availability: RouterAvailability): string {
   if (availability.ok) {
     return (
       `## Routing on this machine\nThe router (${availability.engine} ${availability.version}) is available. After your placement passes, ` +
-      'the pipeline routes the board and the stage completes only with zero unrouted connections, so place for routability: short, ' +
+      'the pipeline routes the board. A route that leaves connections unrouted is kept only when it adds no DRC finding, and Draft quality ' +
+      'then names what is left, so place for routability: short, ' +
       'uncrossed connections, and room around dense parts. Put every width or clearance budget recorded with nets into the project ' +
       '.kicad_pro net classes first: the router reads them, and it does not run while one is unmet. After moving parts in a repair, ' +
       'call auto_route to re-route.'
@@ -96,8 +105,12 @@ export function routerPromptNote(availability: RouterAvailability): string {
 }
 
 export interface RouteStep {
-  /** routed: written and committed; unavailable: nothing to do; blocked/partial/failed: nothing written. */
-  status: 'routed' | 'unavailable' | 'blocked' | 'partial' | 'failed';
+  /**
+   * routed: complete, written and committed; routed-partial: a clean partial
+   * route written and committed, its unrouted connections named in Draft
+   * quality; unavailable: nothing to do; blocked/partial/failed: nothing written.
+   */
+  status: 'routed' | 'routed-partial' | 'unavailable' | 'blocked' | 'partial' | 'failed';
   /** For blocked/partial/failed: the attempt's failure, naming what to fix. */
   failure?: string;
 }
@@ -175,22 +188,24 @@ export async function routeAfterPlacement(opts: {
     unroutedBefore: result.unroutedBefore,
     unroutedAfter: result.unroutedAfter,
   };
-  if (result.outcome === 'partial') {
-    const left = result.report.unroutedConnections ?? [];
-    const failure =
-      `the router (${record.engine} ${record.version}) left ${result.unroutedAfter} connection(s) unrouted, so the placed board is unchanged. ` +
-      `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${left.map((c) => `- ${c}`).join('\n')}`;
-    await recordRouterRun(opts.runDir, { ...record, detail: failure });
-    return { status: 'partial', failure };
-  }
-  if (!result.report.ok) {
-    const added = result.introduced.length ? ` (the route added ${result.introduced.join(', ')})` : '';
-    const failure = `the routed board fails DRC${added}, so the placed board is unchanged:\n${formatViolations(result.report)}`;
+  const left = result.report.unroutedConnections ?? [];
+  const listed = left.map((c) => `- ${c}`).join('\n');
+  // judged on what routing added, as auto_route and copperhead route are: a
+  // finding the placed board already had is not the route's (AC-24.12)
+  if (result.introduced.length) {
+    const failure = `the route adds DRC findings (${result.introduced.join(', ')}), so the placed board is unchanged:\n${formatViolations(result.report)}`;
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
+  if (result.unroutedAfter >= result.unroutedBefore) {
+    const failure =
+      `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
+      `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;
+    await recordRouterRun(opts.runDir, { ...record, detail: failure });
+    return { status: 'partial', failure };
+  }
 
-  // fully routed and clean: write, confirm in place, label, commit
+  // complete, or partial and clean (AC-24.13): write, confirm in place, label, commit
   if ((await readFile(boardPath, 'utf8')) !== before) {
     const failure = `${config.board} changed on disk while it was being routed, so the route was not written`;
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
@@ -198,37 +213,53 @@ export async function routeAfterPlacement(opts: {
   }
   await writeFile(boardPath, result.text, 'utf8');
   const inPlace = await runDrc(boardPath).catch((e: unknown) => e as Error);
-  if (inPlace instanceof Error || !inPlace.ok || (inPlace.unrouted ?? 0) > 0) {
+  const worse = inPlace instanceof Error ? [] : newFindings(inPlace, result.report);
+  if (inPlace instanceof Error || worse.length || (inPlace.unrouted ?? 0) > result.unroutedAfter) {
     await writeFile(boardPath, before, 'utf8');
-    const why = inPlace instanceof Error ? inPlace.message : !inPlace.ok ? formatViolations(inPlace) : `${inPlace.unrouted} unrouted connection(s)`;
+    const why =
+      inPlace instanceof Error ? inPlace.message : worse.length ? `${worse.join(', ')}\n${formatViolations(inPlace)}` : `${inPlace.unrouted} unrouted connection(s), not ${result.unroutedAfter}`;
     const failure = `the routed board did not verify in place, so the placed board is restored: ${why}`;
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
   const layoutDoc = path.join(repoRoot, config.docs, 'LAYOUT.md');
+  const layoutBefore = existsSync(layoutDoc) ? await readFile(layoutDoc, 'utf8') : null;
   const { segments, arcs, vias } = result.added;
-  if (existsSync(layoutDoc)) {
-    const md = await readFile(layoutDoc, 'utf8');
-    await writeFile(
-      layoutDoc,
-      appendToDraftQuality(md, [
-        `- **Autorouted** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
-          `zero unrouted connections; DRC clean. Differential pairs, if any, are routed but not length- or phase-tuned.` +
-          (describePowerWidths(result) ? ` Track widths: ${describePowerWidths(result)}` : ''),
-      ]),
-      'utf8',
-    );
+  const complete = result.unroutedAfter === 0;
+  const drc = inPlace.ok ? 'DRC clean' : 'the route adds no DRC finding';
+  const notes = [describeFills(result), describePowerWidths(result) ? `Track widths: ${describePowerWidths(result)}` : ''].filter(Boolean).join(' ');
+  if (layoutBefore !== null) {
+    const line = complete
+      ? `- **Autorouted** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
+        `zero unrouted connections; ${drc}. Differential pairs, if any, are routed but not length- or phase-tuned.`
+      : `- **Autorouted, partially** by ${record.engine} ${record.version} (copperhead routing engine): ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
+        `${result.unroutedAfter} connection(s) still unrouted (${left.join('; ')}); ${drc}. Route those by hand, or move parts and route again.`;
+    await writeFile(layoutDoc, appendToDraftQuality(layoutBefore, [notes ? `${line} ${notes}` : line]), 'utf8');
   }
-  // the routing commit is a design change of its own: it gets a CHANGELOG entry
-  // (best effort, as the loop's: bookkeeping never costs a verified board its commit)
-  await appendChangelog(repoRoot, config, {
-    changeId: null,
-    request: `layout-draft: autorouted with ${record.engine} ${record.version}`,
-    files: [config.board!, ...(existsSync(layoutDoc) ? [path.posix.join(config.docs, 'LAYOUT.md')] : [])],
-    verification: `${segments + arcs} track segment(s) and ${vias} via(s) added by the router; ${result.unroutedBefore} connection(s) routed, zero unrouted; DRC clean`,
-  }).catch((e: unknown) => opts.log(`warning: changelog append failed (${(e as Error).message}); committing the routed board without a changelog entry`));
-  await commitAll(repoRoot, `copperhead: layout-draft — autorouted with ${record.engine} ${record.version}`);
+  // the routing commit is a design change of its own, and its CHANGELOG entry
+  // is a gate (AGENTS.md invariant 5): if it cannot be written, nothing is committed
+  try {
+    await appendChangelog(repoRoot, config, {
+      changeId: null,
+      request: `layout-draft: autorouted with ${record.engine} ${record.version}`,
+      files: [config.board!, ...(layoutBefore !== null ? [path.posix.join(config.docs, 'LAYOUT.md')] : [])],
+      verification:
+        `${segments + arcs} track segment(s) and ${vias} via(s) added by the router; ${result.unroutedBefore - result.unroutedAfter} connection(s) routed, ` +
+        `${complete ? 'zero' : result.unroutedAfter} unrouted; ${drc}`,
+    });
+  } catch (e) {
+    await writeFile(boardPath, before, 'utf8');
+    if (layoutBefore !== null) await writeFile(layoutDoc, layoutBefore, 'utf8');
+    const failure = `the routed board was not committed, and the placed board is restored: its CHANGELOG entry could not be written (${(e as Error).message})`;
+    await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
+    return { status: 'failed', failure };
+  }
+  await commitAll(repoRoot, `copperhead: layout-draft — autorouted with ${record.engine} ${record.version}${complete ? '' : ` (${result.unroutedAfter} unrouted)`}`);
   await recordRouterRun(opts.runDir, record);
-  opts.log(`routed: ${result.unroutedBefore} connection(s) by ${record.engine} ${record.version}, DRC clean`);
-  return { status: 'routed' };
+  opts.log(
+    complete
+      ? `routed: ${result.unroutedBefore} connection(s) by ${record.engine} ${record.version}, ${drc}`
+      : `routed ${result.unroutedBefore - result.unroutedAfter} of ${result.unroutedBefore} connection(s) by ${record.engine} ${record.version}; ${result.unroutedAfter} left, named in Draft quality`,
+  );
+  return { status: complete ? 'routed' : 'routed-partial' };
 }

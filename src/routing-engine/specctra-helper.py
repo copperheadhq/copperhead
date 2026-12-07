@@ -5,13 +5,16 @@ only with KiCad's interpreter, in isolated mode (python -I), and only on a
 scratch copy of a board: it never touches a design file.
 
   specctra-helper.py version
-  specctra-helper.py export <board.kicad_pcb> <out.dsn>
+  specctra-helper.py export <board.kicad_pcb> <out.dsn> [--no-power-widths] [<ref>:<pad>:<layer> ...]
   specctra-helper.py import <board.kicad_pcb> <in.ses> <out.kicad_pcb>
   specctra-helper.py tidy <routed.kicad_pcb> <before.kicad_pcb> <out.kicad_pcb>
   specctra-helper.py stitch <board.kicad_pcb> <out.kicad_pcb> [<ref>:<pad>:<layer> | zone:<net> ...]
+  specctra-helper.py clear-spokes <routed.kicad_pcb> <before.kicad_pcb> <out.kicad_pcb> [<ref>:<pad>:<layer> ...]
+  specctra-helper.py ground <board.kicad_pcb> <out.kicad_pcb> [<pitch mm> | auto] [grid | islands | both]
 
-Prints exactly one JSON line on stdout. Exit 0 on success, 2 on bad
-arguments, 3 when pcbnew cannot do it. KiCad prints a harmless wxApp assert
+`export`'s pads have all four thermal spokes kept out (the second pass round
+starved pads). Prints exactly one JSON line on stdout. Exit 0 on success, 2
+on bad arguments (an unknown layer name included), 3 when pcbnew cannot do it. KiCad prints a harmless wxApp assert
 on stderr for every call, so callers read the JSON line, not stderr.
 
 It takes only arguments and reads or writes only the paths it is given.
@@ -291,7 +294,9 @@ def add_layer_costs(dsn_path, layers, cost):
     """
     if not layers:
         return
-    with open(dsn_path) as f:
+    # KiCad writes the DSN as UTF-8; -I drops PYTHONUTF8, so without this a
+    # Windows code page would mangle non-ASCII net and layer names
+    with open(dsn_path, encoding="utf-8", newline="") as f:
         text = f.read()
     q = lambda name: name if re.fullmatch(r"[A-Za-z0-9_.+-]+", name) else '"' + name.replace('"', '') + '"'  # noqa: E731
     rules = "".join(
@@ -302,10 +307,13 @@ def add_layer_costs(dsn_path, layers, cost):
         f"      )\n"
         for name in layers
     )
-    block = f"    (autoroute_settings\n{rules}    )\n"
+    eol = "\r\n" if "\r\n" in text else "\n"
+    block = f"    (autoroute_settings\n{rules}    )\n".replace("\n", eol)
     placement = text.index("\n  (placement")
-    close = text.rindex("\n  )\n", 0, placement + 1) + 1  # the structure's own closing line
-    with open(dsn_path, "w") as f:
+    # the structure's own closing line, "  )", ending in \n or \r\n
+    closes = [m.start() + 1 for m in re.finditer(r"\n  \)\r?\n", text[: placement + 1])]
+    close = closes[-1]
+    with open(dsn_path, "w", encoding="utf-8", newline="") as f:
         f.write(text[:close] + block + text[close:])
 
 
@@ -374,6 +382,14 @@ def _thermal(pcbnew, pad, zone):
 def _pour_zones(board):
     """The board's copper pours: zones on a net, not rule areas."""
     return [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetCode() > 0]
+
+
+def _layer_id(board, name):
+    """The id of the layer `name`; an unknown name fails the command, rather than matching no pad."""
+    layer = board.GetLayerID(name)
+    if layer < 0:
+        emit(2, ok=False, error="unknown layer %r" % name)
+    return layer
 
 
 def _net_of(item):
@@ -1041,7 +1057,7 @@ def stitch_starved_islands(pcbnew, board, targets):
                                 break
                         added -= 1
 
-    wanted = {(ref, num, board.GetLayerID(layer)) for ref, num, layer in pads}
+    wanted = {(ref, num, _layer_id(board, layer)) for ref, num, layer in pads}
     for pad, zone, layer, fill, spokes in thermal_spokes(pcbnew, board, zones):
         if (pad.GetParentFootprint().GetReference(), pad.GetNumber(), layer) not in wanted:
             continue
@@ -1466,7 +1482,7 @@ def main(argv):
                 widen = False
                 continue
             ref, num, layer = arg.rsplit(":", 2)
-            reserve.add((ref, num, board.GetLayerID(layer)))
+            reserve.add((ref, num, _layer_id(board, layer)))
         # Existing copper is fixed: locked items are written as protected wiring,
         # so the router routes around them instead of ripping them up (design D2).
         locked = 0
@@ -1543,7 +1559,7 @@ def main(argv):
         pads = set()
         for arg in argv[4:]:
             ref, num, layer = arg.rsplit(":", 2)
-            pads.add((ref, num, board.GetLayerID(layer)))
+            pads.add((ref, num, _layer_id(board, layer)))
         removed = clear_spokes(pcbnew, board, original, pads)
         if removed and not pcbnew.SaveBoard(argv[3], board, True):
             emit(3, ok=False, error="SaveBoard failed")

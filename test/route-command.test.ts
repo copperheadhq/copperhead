@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -188,9 +188,19 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     const edited = (await readFile(path.join(dir, BOARD), 'utf8')) + '\n';
     routing.during = () => writeFile(path.join(dir, BOARD), edited, 'utf8');
     const r = await runRoute(dir, { write: true });
-    expect(r).toMatchObject({ outcome: 'routed', written: false });
+    expect(r).toMatchObject({ outcome: 'routed', written: false, ok: false });
     expect(r.error).toContain('changed on disk while it was being routed');
     expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(edited);
+    // a refused write is not a success: exit 1, and the reason is said (review #545, finding 1)
+    expect(exitCodeOf(r)).toBe(1);
+    expect(exitPathOf(r)).not.toBe('done');
+    expect(formatRoute(r)).toContain('board not written: demo-board.kicad_pcb changed on disk while it was being routed');
+    const { readdir } = await import('node:fs/promises');
+    const runDir = path.join(dir, '.copperhead', 'runs', (await readdir(path.join(dir, '.copperhead', 'runs')))[0]!);
+    const events = (await readFile(path.join(runDir, 'transcript.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { type: string; data: Record<string, unknown> });
+    expect(events.at(-1)!.data.error).toContain('changed on disk');
+    // the board as it was before routing is kept with the run (review #545, finding 11)
+    expect(existsSync(path.join(runDir, 'before.kicad_pcb'))).toBe(true);
   });
 
   it('a board KiCad cannot check fails the route as a router error, with a run-end, instead of throwing (review #545, finding 3)', async (ctx) => {

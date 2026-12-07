@@ -34,7 +34,7 @@ import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
 import { copper, dim, ok, stageLine, warn } from '../agent/theme.js';
 import { describeMissing, discoverRouter } from '../routing-engine/index.js';
-import { routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
+import { namesUnroutedCount, routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
 import { openspecInit } from '../openspec/cli.js';
 import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
 import { bomSymbolDossier } from '../kicad/dossier.js';
@@ -566,7 +566,8 @@ export async function layoutDocGap(root: string, docs: string): Promise<string |
  * read, then a netlist export, then a full DRC.
  *
  * Routing (add-autoroute-stage): with a router available, the stage completes
- * only on a fully routed board (AC-24.12). `routing: 'pending'` is the in-run
+ * on a fully routed board (AC-24.12), or on a clean partial route whose Draft
+ * quality names the unrouted count (AC-24.13). `routing: 'pending'` is the in-run
  * finish gate, which runs before the pipeline's route step and so does not
  * ask for it. Without a router, Draft quality must say so (AC-24.15/16).
  */
@@ -593,8 +594,14 @@ async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pen
     }
     return null;
   }
-  if (opts.routing !== 'pending' && (report.unrouted ?? 0) > 0) {
-    return `a router is available and the board still has ${report.unrouted} unrouted connection(s): the stage completes only on a fully routed board`;
+  const unrouted = report.unrouted ?? 0;
+  if (opts.routing !== 'pending' && unrouted > 0) {
+    // a clean partial route completes the stage when Draft quality names what
+    // is left (AC-24.13); the route step writes that line itself
+    const layoutDoc = path.posix.join(docs, 'LAYOUT.md');
+    if (!namesUnroutedCount(await readFile(path.join(root, layoutDoc), 'utf8'), unrouted)) {
+      return `a router is available and the board still has ${unrouted} unrouted connection(s): the stage completes on a partial route only when the "## Draft quality" section in ${layoutDoc} says how many connections are unrouted (${unrouted})`;
+    }
   }
   return null;
 }

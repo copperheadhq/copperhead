@@ -208,25 +208,46 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
-  it('a partial route writes nothing, names what is left to the next attempt, and exhaustion keeps the verified board (AC-24.13, AC-24.14)', async (ctx) => {
+  it('a clean partial route is written, names what is left in Draft quality, and completes the stage (AC-24.13)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      routing.sessions = ['partial.ses'];
+      layout.attempts = [place()];
+      const res = await run(repo, brief);
+      expect(res.completed).toContain('layout-draft');
+      expect(routing.routeCalls).toBe(1);
+      // the routed copper is committed, with what is left named in Draft quality and the CHANGELOG
+      const board = await readFile(path.join(repo, PCB), 'utf8');
+      expect(copperCount(board)).toBeGreaterThan(0);
+      expect(await head(repo, PCB)).toBe(board);
+      expect((await execa('git', ['log', '-1', '--format=%s'], { cwd: repo })).stdout).toBe('copperhead: layout-draft — autorouted with fake fake-1 (2 unrouted)');
+      const md = await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8');
+      expect(md).toMatch(/- \*\*Autorouted, partially\*\* by fake fake-1 .*; 2 connection\(s\) still unrouted \(.*SIG_IN: J1\.3 to R1\.1.*\); DRC clean\. Route those by hand/);
+      const changelog = (await execa('git', ['show', 'HEAD:docs/CHANGELOG.md'], { cwd: repo })).stdout;
+      expect(changelog).toMatch(/- Verification: .* added by the router; \d+ connection\(s\) routed, 2 unrouted; DRC clean/);
+    } finally {
+      await cleanup();
+    }
+  }, 600_000);
+
+  it('a CHANGELOG entry that cannot be written keeps the route out of the commit and restores the placed board (Codex, #545)', async (ctx) => {
     if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       verdict.value = 'retry';
-      routing.sessions = ['partial.ses', 'partial.ses', 'partial.ses'];
-      layout.attempts = [place(), place(), place()];
-      const res = await run(repo, brief);
-      expect(res.completed).not.toContain('layout-draft');
-      expect(routing.routeCalls).toBe(3);
-      // the next attempt's prompt names the connections the router could not make
-      const second = layout.calls[1]!.stagePrompt!;
-      expect(second).toContain('From the route step: the router (fake fake-1) left 2 connection(s) unrouted, so the placed board is unchanged.');
-      expect(second).toContain('- SIG_IN: J1.3 to R1.1');
-      // nothing routed was ever kept: the board is the placement an attempt committed
+      // a directory where the CHANGELOG should be: appending to it fails
+      const blocked: Attempt = async (o) => {
+        const r = await place()(o);
+        await mkdir(path.join(o.repoRoot, 'docs', 'CHANGELOG.md'), { recursive: true });
+        return r;
+      };
+      layout.attempts = [blocked, blocked, blocked];
+      await run(repo, brief);
       const board = await readFile(path.join(repo, PCB), 'utf8');
       expect(copperCount(board)).toBe(0);
-      expect(boardFootprints(board)).toHaveLength(5);
       expect(await head(repo, PCB)).toBe(board);
+      expect(layout.calls[1]!.stagePrompt).toContain('From the route step: the routed board was not committed, and the placed board is restored: its CHANGELOG entry could not be written');
     } finally {
       await cleanup();
     }

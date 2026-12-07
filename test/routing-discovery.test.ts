@@ -27,11 +27,13 @@ interface Machine {
   config?: RouterEnv['config'];
 }
 
-function stub(m: Machine): { over: Partial<RouterEnv>; calls: string[] } {
+function stub(m: Machine): { over: Partial<RouterEnv>; calls: string[]; timeouts: Record<string, number | undefined> } {
   const calls: string[] = [];
+  const timeouts: Record<string, number | undefined> = {};
   const files = new Set(m.files);
-  const run = async (file: string, args: string[]): Promise<ProcessResult> => {
+  const run = async (file: string, args: string[], opts?: { timeoutMs?: number }): Promise<ProcessResult> => {
     calls.push([path.basename(file), ...args.map((a) => (a.endsWith('.py') ? 'helper' : a))].join(' '));
+    timeouts[path.basename(file)] = opts?.timeoutMs;
     if (file.endsWith('kicad-cli')) return { exitCode: 0, stdout: m.cli ?? '10.0.8\n', stderr: '' };
     if (path.basename(file) === 'java') {
       if (m.java === null) return { exitCode: -1, stdout: '', stderr: '', notFound: true };
@@ -54,7 +56,7 @@ function stub(m: Machine): { over: Partial<RouterEnv>; calls: string[] } {
     exists: (p) => files.has(p) || p.endsWith('specctra-helper.py'),
     list: (dir) => (path.normalize(dir) === path.normalize(`${APP}/Frameworks/Python.framework/Versions`) ? ['3.9', 'Current'] : []),
   };
-  return { over, calls };
+  return { over, calls, timeouts };
 }
 
 const fullMachine: Machine = { files: [CLI, PY, JAR], config: { freeroutingJar: JAR } };
@@ -144,6 +146,13 @@ describe('Freerouting adapter run (design D3)', () => {
 });
 
 describe('discoverRouter (AC-24.6, AC-24.7)', () => {
+  it('bounds every probe, kicad-cli included (review #545, finding 6)', async () => {
+    const { over, timeouts } = stub(fullMachine);
+    await discoverRouter(fullMachine.config, over);
+    expect(timeouts['kicad-cli']).toBe(30_000);
+    for (const [program, ms] of Object.entries(timeouts)) expect(ms, program).toBeGreaterThan(0);
+  });
+
   it('is available when KiCad Python, Java and the jar are all here', async () => {
     const { over } = stub(fullMachine);
     expect(await discoverRouter(fullMachine.config, over)).toEqual({ ok: true, engine: 'freerouting', version: '2.6.0', python: { path: PY, version: '10.0.8' } });

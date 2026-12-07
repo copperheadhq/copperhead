@@ -29,6 +29,11 @@ describe('starvedPads', () => {
     expect(starvedPads(after, before)).toEqual(['J1:1:F.Cu']);
   });
 
+  it('keeps a renamed layer whole when its name has a space (review #545, finding 7)', () => {
+    const after = report([starved('Power Plane', 'PTH pad 2 [GND] of J1')]);
+    expect(starvedPads(after, report([]))).toEqual(['J1:2:Power Plane']);
+  });
+
   it('ignores every other finding', () => {
     const other = { ...starved('B.Cu', 'PTH pad 8 [GND] of U2'), type: 'clearance' };
     expect(starvedPads(report([other]), report([]))).toEqual([]);

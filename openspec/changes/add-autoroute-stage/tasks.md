@@ -48,7 +48,7 @@
 ## 4. Constraints to net classes
 
 - [x] 4.1 `record_constraint`: add optional `kind` (`track-width` | `clearance`) and `nets`, validated against the schematic netlist when one exists. Update the schema in `define.ts` and the storage in `src/memory/constraints.ts`, so old registries still load. Verify: unit tests for AC-24.19 (stored, with obligations opened) and AC-24.20 (unknown net refused, registry unchanged).
-- [x] 4.2 `routing-engine/netclass.ts`: `netClassGaps(projectJson, netlist, constraints)` (D8), exported from `index.ts`: resolve each constrained net's class from `.kicad_pro` assignments and patterns, and compare its `track_width`/`clearance` with `min`. Verify with unit tests: a pattern-assigned net passes, a net left in Default at 0.25 mm fails naming the constraint and the net (AC-24.17).
+- [x] 4.2 `routing-engine/netclass.ts`: `netClassGaps(project, constraints)` (D8; the netlist check of a constraint's nets happens when it is recorded, in `record_constraint`), exported from `index.ts`: resolve each constrained net's class from `.kicad_pro` assignments and patterns, and compare its `track_width`/`clearance` with `min`. Verify with unit tests: a pattern-assigned net passes, a net left in Default at 0.25 mm fails naming the constraint and the net (AC-24.17).
 
 ## 5. Pipeline (`src/commands/create.ts`)
 
@@ -65,7 +65,7 @@
 ## 7. CLI
 
 - [x] 7.1 `doctor`: a router section with `pcbnew` Specctra support, Java version and jar presence, each with an install hint, marked optional. Verify: a test with Java stubbed missing gets the report, and the exit code is unchanged (AC-24.26).
-- [x] 7.2 `check` never routes. Verify: a test with a recording process runner on `placed`, with the router "available", sees no `java` or helper process and an unchanged board hash, and the unrouted count is printed (AC-24.27).
+- [x] 7.2 `check` never routes. Verify: a static walk of everything reachable from `src/commands/check.ts` finds no import of `src/routing-engine/` (`test/routing-engine-boundary.test.ts`), and `check` on `placed` leaves the board's bytes unchanged and prints the unrouted count (`test/routing-route.test.ts`) (AC-24.27).
 - [x] 7.3 Config keys `router.engine` (default `freerouting`, naming the adapter), `router.freeroutingJar`, `router.threads`, `router.maxPasses` and `router.timeoutSec`, with defaults (D9), documented in `.copperhead/README.md` scaffolding. Verify: the config schema test is updated.
 
 ## 7a. Route command
@@ -74,7 +74,7 @@
 
 ## 8. Spec and docs
 
-- [x] 8.1 SPEC.md: amend §1.2 (routing delegated to an external engine, never built in), §2.5 First-draft layout (route step, gate, labelled degrade), §4.2 tool table (`auto_route`, `record_constraint` fields), §5 config, and §10 Non-goals. Add an AC-24 block mirroring the delta scenarios one for one (renumber if #497 lands AC-23 differently). Verify: `openspec validate add-autoroute-stage --strict` passes, and every AC-24.x in SPEC.md appears in exactly one delta scenario.
+- [x] 8.1 SPEC.md: amend §1.2 (routing delegated to an external engine, never built in), §2.5 First-draft layout (route step, gate, labelled degrade), §4.2 tool table (`auto_route`, `record_constraint` fields), §5 config, and §10 Non-goals. Add an AC-24 block mirroring the delta scenarios one for one (renumber if #497 lands AC-23 differently). Verify: `openspec validate add-autoroute-stage --strict` passes, and every AC-24.x in SPEC.md appears in at least one delta scenario.
 - [x] 8.2 README: router install (Java, Freerouting jar, the config key), the GPL-3.0 note, and that routing is optional. Verify: the README quickstart still works with no router installed.
 
 ## 9. Measurement

@@ -18,22 +18,32 @@ When an agent attempt of the layout-draft stage finishes with a passing DRC, the
 
 ### Requirement: Routed completion when a router is available
 
-When the router is available, the layout-draft stage SHALL complete only when every condition of the strict layout-draft completion holds and the board also has zero unrouted connections. When routing fails or leaves unrouted connections, or the routed board fails DRC, the pipeline SHALL restore the pre-route board and give the next attempt the router's report: which nets are left, and why.
+When the router is available, the layout-draft stage SHALL complete when every condition of the strict layout-draft completion holds and the route adds no DRC finding: fully routed, or partially routed with the `## Draft quality` section stating the unrouted count and naming each connection left. When routing fails, makes no progress, or adds a DRC finding, the pipeline SHALL keep the pre-route board and give the next attempt the router's report: which nets are left, and why.
 
 #### Scenario: Fully routed board completes (AC-24.12)
 
 - **WHEN** the router leaves no unrouted connection and DRC passes
 - **THEN** the stage is complete, and Draft quality states that the board was autorouted and names the router version
 
-#### Scenario: Partial route goes back to the agent (AC-24.13)
+#### Scenario: Clean partial route completes, labelled (AC-24.13)
 
-- **WHEN** the router leaves three connections unrouted
-- **THEN** the board is byte-identical to the pre-route board, the stage is not complete, and the next attempt's prompt names the three connections and their nets
+- **WHEN** the router leaves three connections unrouted and its route adds no DRC finding
+- **THEN** the routed board is written and committed, Draft quality states that three connections are unrouted and names each, and the stage is complete
+
+#### Scenario: A route that adds a finding goes back to the agent (AC-24.13)
+
+- **WHEN** the route adds a DRC finding, or connects nothing
+- **THEN** the board is byte-identical to the pre-route board, the stage is not complete, and the next attempt's prompt names the finding or the connections left
 
 #### Scenario: Exhausted attempts keep the verified board (AC-24.14)
 
-- **WHEN** every attempt's routing leaves connections unrouted and the stage's retries run out
+- **WHEN** every attempt's route adds a finding or makes no progress and the stage's retries run out
 - **THEN** the board is the last verified board, as for any stage that does not complete
+
+#### Scenario: A CHANGELOG entry that cannot be written blocks the commit (AC-24.13)
+
+- **WHEN** the routing commit's CHANGELOG entry cannot be written
+- **THEN** nothing is committed, the placed board and LAYOUT.md are restored, and the attempt fails naming the CHANGELOG
 
 ### Requirement: Labelled ratsnest when no router is available
 

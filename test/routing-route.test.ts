@@ -333,6 +333,32 @@ describe('dropping routed points after the session import (design D2)', () => {
   }, 120_000);
 });
 
+describe('the route time budget (review #545, finding 4)', () => {
+  it('gives each router run only what is left of router.timeoutSec', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { pcb, cleanup } = await project();
+    try {
+      const given: number[] = [];
+      const router: RouterAdapter = {
+        name: 'fake',
+        discover: async () => ({ ok: true, version: 'fake-1' }),
+        route: async (_dsn, ses, opts) => {
+          given.push(opts.timeoutSec);
+          await copyFile(path.join(FIX, 'routed.ses'), ses);
+          return { version: 'fake-1', exitCode: 0, outputTail: '' };
+        },
+      };
+      await routeBoard(pcb, undefined, { adapter: router, availability: available(), config: { timeoutSec: 300 } });
+      expect(given.length).toBeGreaterThan(0);
+      // the scratch copy, refill, DRC and export ran first, out of the same budget
+      for (const t of given) expect(t).toBeLessThan(300);
+      for (const t of given) expect(t).toBeGreaterThan(0);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+});
+
 describe('routeBoard without a router', () => {
   it('raises RouterUnavailableError before exporting anything', async () => {
     const router = fakeRouter('routed.ses');

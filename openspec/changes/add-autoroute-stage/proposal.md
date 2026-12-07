@@ -20,10 +20,17 @@ Placement is a judgement the agent can make with rules and intent. Routing is a 
   - The router returns text and never writes the design file itself.
 - **Router discovery and a typed "unavailable" result.** The router looks for a `pcbnew` that imports (KiCad's bundled Python first), a Java runtime, and a Freerouting jar named by config or the environment. If any is missing, it raises `RouterUnavailableError`, which names the missing piece and how to install it. `copperhead doctor` reports the same check. Freerouting is GPL-3.0 and is never vendored: the user installs it, and copperhead runs it as a separate process.
 - **Layout-draft routes after placement.** Once the agent's placement attempt passes its DRC, the pipeline runs the router once:
-  - When the router is available, the stage completes only when DRC is clean with **zero unrouted connections**. If routing fails, or the routed board fails DRC, the board goes back to the pre-route board and the agent gets the router's report for a repair cycle.
+  - When the router is available, the stage completes on a route that adds no DRC finding: fully routed, or partially routed with `## Draft quality` stating the unrouted count and naming each connection left. If routing fails, connects nothing, or adds a DRC finding, the board goes back to the pre-route board and the agent gets the router's report for a repair cycle.
   - When the router is unavailable, the stage degrades with a label: it keeps today's ratsnest behaviour, and `## Draft quality` must name the reason and the install hint.
   - The stage prompt stops asking the agent to hand-route. Its job becomes placement, the outline, and turning the design's width and clearance constraints into net-class rules the router honours.
 - **An `auto_route` agent tool**, spec-gated and absent until edits unlock, like `fill_zones`. It runs the same router on the configured board so the agent can re-route after moving parts in a repair cycle. It records the board as touched, so `finish` still needs a passing `run_drc`.
+- **A `copperhead route` command.** It routes the configured board from the command line, LLM-free and network-free, and writes the board only with `--write` and only when the route adds no DRC finding. With `--json` it prints the outcome, the unrouted counts, the copper added and the router identity, and its exit code is 0 for a full, clean route and 2 when no router can run. copperbench's router track drives it.
+- **Routing quality that DRC does not judge.** These were found by comparing routes with the published routing of real boards (the routing survey):
+  - Inner layers that are mostly pour cost more to route on.
+  - Pads' own clearances reach the router.
+  - Power nets left in the Default class are routed wider, within their pads (AC-24.29).
+  - Ground pours are stitched across layers with a grid of vias, and pieces of pour touching nothing are joined (AC-24.30).
+  - Thermal pads the route starves get repair vias, or one more router pass.
 - **Constraints reach the router.** Net-class track width and clearance set in the project's `.kicad_pro` (and custom rules in `.kicad_dru`) are what the DSN export carries. A width constraint recorded in the registry and assigned to a net must appear as that net's net-class width before the router runs. This closes #328's B-21 gap, where a clean DRC said nothing about a 3 A net's width.
 - **Pinned, recorded router runs.** The Freerouting version, thread count, pass limits and DSN/SES hashes are recorded in the run metadata, so a resumed or replayed run is explainable.
 - **The spec text says routing is delegated.** SPEC §1.2 ("Not an autorouter … routing stays human or delegated"), the First-draft layout Routing bullet, and §10 Non-goals are rewritten to match. `check` stays LLM-free and network-free and never runs the router.
@@ -44,9 +51,9 @@ Out of scope:
 ### Modified Capabilities
 
 - `kicad-tooling`: a board router that runs an external autorouter on a scratch copy with the project's rules and splices only new copper into the board text, plus a typed unavailable result.
-- `create-pipeline`: layout-draft routes after placement. It completes on zero unrouted when a router is available, and degrades with a label when one is not.
+- `create-pipeline`: layout-draft routes after placement. When a router is available, it completes on a route that adds no DRC finding, with a partial route's unrouted connections named in Draft quality; when one is not, it degrades with a label.
 - `agent-core`: a spec-gated `auto_route` tool, and router runs recorded in the run metadata.
-- `cli-surface`: `doctor` reports router availability; `check` never routes.
+- `cli-surface`: `copperhead route`; `doctor` reports router availability; `check` never routes.
 - `docs-memory`: `record_constraint` takes an optional `kind` (`track-width`, `clearance`) and `nets`, so a layout budget names the nets it binds and can be checked against net-class rules.
 
 ## Impact
@@ -58,16 +65,22 @@ Out of scope:
   - `specctra.ts` and `specctra-helper.py`: DSN/SES through KiCad's own Python; the helper ships with the package, takes only arguments, and makes no network access.
   - `splice.ts`: the copper splice.
   - `adapters/freerouting.ts`: the first router adapter.
-  - `test/routing-engine-boundary.test.ts`.
+  - `netclass.ts`: layout budgets against net classes.
+  - `test/routing-engine-boundary.test.ts`, and a harness for the helper under KiCad's Python (`test/routing-helper.test.ts`).
+- **New outside the engine:**
+  - `src/commands/route.ts`: `copperhead route`.
+  - `src/commands/layout-route.ts`: the layout-draft route step.
+  - `src/capabilities/route.ts`: the `auto_route` tool.
+  - `src/memory/changelog.ts`: the CHANGELOG writer, shared by the agent loop and the route step.
 - **Moved:** `uuidv5` goes to `src/util/uuid.ts`, shared by the schematic emitter, board populate and the copper splice (follows the #542 review).
 - **Depends on #542** for the `src/schematic-engine/` pattern. If #542 has not merged when this is implemented, the routing engine still follows the same rules on its own.
 - **Changed:**
-  - `src/kicad/cli.ts`: locate KiCad's Python.
-  - `src/capabilities/handlers.ts`, `define.ts`, `index.ts`: the `auto_route` tool.
+  - `src/capabilities/handlers.ts`, `index.ts`: the `auto_route` tool.
   - `src/commands/create.ts`: the route step, the stage prompt, and the completion gap.
   - `src/commands/doctor.ts`.
   - `src/agent/runmeta.ts`.
-  - `src/config.ts`: `router.engine`, `router.freeroutingJar`, `router.maxPasses`, `router.threads`, `router.timeoutSec`.
+  - `src/config.ts`: `router.engine`, `router.freeroutingJar`, `router.maxPasses`, `router.threads`, `router.timeoutSec`, `router.groundVias`, `router.groundViaPitchMm`, `router.powerWidths`.
+  - `src/cli.ts`: the `route` command.
   - `src/memory/constraints.ts` and the `record_constraint` schema: optional `kind` and `nets`.
 - **SPEC.md:** §1.2, §2.5 First-draft layout, §4.2 tool table, §5 config, §10 Non-goals, and a new AC-24 block. (AC-23 is claimed by open PR #497.)
 - **Runtime dependencies (optional, user-installed):** the Java runtime the Freerouting jar needs (Java 25 for 2.6.0) and the jar. Without them, behaviour is today's, with a label.
@@ -75,4 +88,4 @@ Out of scope:
   - Splice unit tests on recorded DSN/SES fixtures, which need no Java or KiCad.
   - A fake router binary for the pipeline paths (success, partial, failure, unavailable).
   - A live test, run only when `COPPERHEAD_TEST_ROUTER=1`, that routes the open-key fixture.
-- **Cost:** one router run per layout-draft attempt (seconds on small boards, minutes on large ones; bounded by `router.timeoutSec`), plus one DRC.
+- **Cost:** one router run per layout-draft attempt, seconds on small boards and minutes on large ones. Repairs can add up to three more runs. All of them are bounded together by `router.timeoutSec`, plus one DRC.

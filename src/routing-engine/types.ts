@@ -142,6 +142,8 @@ export interface RouteResult {
   identity: RouterIdentity;
   /** False when pour fills could not be refreshed (no refill support): the DRC read stored fills. */
   fillsRefreshed: boolean;
+  /** Why the pours were not refilled (KiCad 8, teardrop zones), when they were not: the route was judged against their stored fills. */
+  fillsNotRefreshed?: string;
   /**
    * DRC findings the route added, by type (`clearance (3 vs 1)`), against the
    * same board's DRC just before routing. Empty when routing made nothing

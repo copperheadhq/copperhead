@@ -41,18 +41,21 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 /** At most this many pads still starved after the stitch get a second routing pass (design D2). */
 const REROUTE_MAX_PADS = 10;
 
+/** A later router pass (round starved pads, or at class widths) is not started with less time than this left of router.timeoutSec. */
+const LATER_PASS_MIN_MS = 60_000;
+
 /**
  * Refresh pour fills on `text` beside `scratch`'s rule files. Unavailable
  * refill (KiCad 8, teardrop zones) keeps stored fills and says so; any other
  * refill failure fails the route (#523's rule: never fall back on a real error).
  */
-async function refreshed(scratch: string, text: string): Promise<{ text: string; refreshed: boolean; report: CheckReport | null }> {
+async function refreshed(scratch: string, text: string): Promise<{ text: string; refreshed: boolean; report: CheckReport | null; why?: string }> {
   if (!hasPours(text)) return { text, refreshed: true, report: null };
   try {
     const r = await refreshZoneFills(scratch, text);
     return { text: r.text, refreshed: true, report: r.report };
   } catch (e) {
-    if (e instanceof ZoneRefillUnavailableError) return { text, refreshed: false, report: null };
+    if (e instanceof ZoneRefillUnavailableError) return { text, refreshed: false, report: null, why: e.message };
     throw new RouteError(`the pour fills could not be refreshed around the routed copper: ${(e as Error).message}`);
   }
 }
@@ -114,7 +117,8 @@ export function starvedPads(report: CheckReport, start: CheckReport): string[] {
   const keys = (r: CheckReport): string[] =>
     r.violations.flatMap((v) => {
       if (v.type !== 'starved_thermal') return [];
-      const layer = /\(layer ([^;)\s]+)/.exec(v.description)?.[1];
+      // a renamed copper layer may hold spaces ("Power Plane"): up to the ; or )
+      const layer = /\(layer ([^;)]+?)\s*[;)]/.exec(v.description)?.[1];
       return v.items.flatMap((i) => {
         const pad = /\bpad (\S+) \[[^\]]*\] of (\S+)/i.exec(i.description);
         return pad && layer ? [`${pad[2]}:${pad[1]}:${layer}`] : [];
@@ -128,6 +132,15 @@ export function starvedPads(report: CheckReport, start: CheckReport): string[] {
  * One sentence on the power nets' widths (design D8), for a route's report,
  * the auto_route reply and Draft quality; empty when there were none.
  */
+/**
+ * One sentence on stale pour fills (design D4), for every caller's report;
+ * empty when the pours were refilled around the route.
+ */
+export function describeFills(r: Pick<RouteResult, 'fillsRefreshed' | 'fillsNotRefreshed'>): string {
+  if (r.fillsRefreshed) return '';
+  return `the pours could not be refilled around the route (${r.fillsNotRefreshed ?? 'unavailable here'}), so it was checked against their stored fills: refill them in KiCad and run DRC before relying on it.`;
+}
+
 export function describePowerWidths(r: Pick<RouteResult, 'widened' | 'powerAtMinimum' | 'widthsDropped'>): string {
   const widened = Object.entries(r.widened ?? {});
   const parts: string[] = [];
@@ -172,16 +185,28 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
     maxPasses: config.maxPasses ?? ROUTER_DEFAULTS.maxPasses,
     timeoutSec: config.timeoutSec ?? ROUTER_DEFAULTS.timeoutSec,
   };
+  // router.timeoutSec bounds the whole route, every router run in it included
+  // (the main route, a second pass round starved pads, a route at class widths):
+  // each run gets what is left, and a later one is skipped when too little is
+  const deadline = Date.now() + settings.timeoutSec * 1000;
   const ground = { on: config.groundVias !== false, pitchMm: config.groundViaPitchMm, powerWidths: config.powerWidths !== false };
   const original = text ?? (await readFile(boardPath, 'utf8'));
 
   try {
-    const first = await routeInScratch(boardPath, original, env, availability, adapter, settings, ground);
+    const first = await routeInScratch(boardPath, original, env, availability, adapter, settings, ground, deadline);
     // wider power tracks can crowd a dense board into a route that adds a DRC
     // finding (DMX baseboard: 7 starved GND pads): route once more without
     // them, and keep whichever route is better
     if (!ground.powerWidths || !first.introduced.length || !Object.keys(first.widened ?? {}).length) return first;
-    const plain = await routeInScratch(boardPath, original, env, availability, adapter, settings, { ...ground, powerWidths: false });
+    if (deadline - Date.now() < LATER_PASS_MIN_MS) return first;
+    let plain: RouteResult;
+    try {
+      plain = await routeInScratch(boardPath, original, env, availability, adapter, settings, { ...ground, powerWidths: false }, deadline);
+    } catch (e) {
+      // out of time, or a failure on the way: the first route stands
+      if (e instanceof RouteError) return first;
+      throw e;
+    }
     const better =
       (plain.introduced.length === 0 && first.introduced.length > 0) ||
       plain.introduced.length < first.introduced.length ||
@@ -201,7 +226,9 @@ async function routeInScratch(
   adapter: RouterAdapter,
   settings: { threads: number; maxPasses: number; timeoutSec: number },
   groundSettings: { on: boolean; pitchMm?: number; powerWidths: boolean },
+  deadline: number,
 ): Promise<RouteResult> {
+  const secondsLeft = (): number => Math.floor((deadline - Date.now()) / 1000);
   return inScratchProject(boardPath, original, async (scratch) => {
     const dir = path.dirname(scratch);
     const stem = path.basename(scratch, '.kicad_pcb');
@@ -215,7 +242,7 @@ async function routeInScratch(
     const dsn = path.join(dir, `${stem}.dsn`);
     const ses = path.join(dir, `${stem}.ses`);
     const exported = await exportDsn(env, availability.python, scratch, dsn, [], groundSettings.powerWidths);
-    const run = await adapter.route(dsn, ses, { ...settings, cwd: dir }, env);
+    const run = secondsLeft() >= 1 ? await adapter.route(dsn, ses, { ...settings, timeoutSec: secondsLeft(), cwd: dir }, env) : { version: '', exitCode: -1, outputTail: '', timedOut: true };
     if (run.timedOut) {
       throw new RouteError(
         `the router did not finish within router.timeoutSec (${settings.timeoutSec} s) and was stopped, so nothing was written; ` +
@@ -275,7 +302,7 @@ async function routeInScratch(
     // deleted, their spokes are all kept out, and those connections are routed
     // once more; kept only if fewer pads are starved and nothing else is worse
     const starvedLeft = starvedPads(checked.report, startReport);
-    if (starvedLeft.length > 0 && starvedLeft.length <= REROUTE_MAX_PADS) {
+    if (starvedLeft.length > 0 && starvedLeft.length <= REROUTE_MAX_PADS && deadline - Date.now() >= LATER_PASS_MIN_MS) {
       // from the spliced text, in its canonical order: KiCad saves the imported
       // copy in an order that follows random uuids, and a DSN made from it would
       // list wires differently on each run, and route differently
@@ -289,7 +316,7 @@ async function routeInScratch(
         const dsn2 = path.join(impDir, `${stem}-reroute.dsn`);
         const ses2 = path.join(impDir, `${stem}-reroute.ses`);
         await exportDsn(env, availability.python, imported, dsn2, starvedLeft, groundSettings.powerWidths);
-        const run2 = await adapter.route(dsn2, ses2, { ...settings, cwd: impDir }, env);
+        const run2 = await adapter.route(dsn2, ses2, { ...settings, timeoutSec: Math.max(1, secondsLeft()), cwd: impDir }, env);
         let kept = false;
         if (!run2.timedOut && run2.exitCode === 0 && existsSync(ses2)) {
           await importSes(env, availability.python, imported, ses2, imported);
@@ -347,6 +374,7 @@ async function routeInScratch(
         sesSha256: sha256(await readFile(ses, 'utf8')),
       },
       fillsRefreshed: before.refreshed && after.refreshed,
+      ...(before.refreshed && after.refreshed ? {} : { fillsNotRefreshed: before.why ?? after.why ?? 'the pours could not be refilled here' }),
       introduced,
       stitched,
       tidied,

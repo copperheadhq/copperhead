@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { formatViolations } from '../kicad/report.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import type { RunContext } from '../agent/context.js';
-import { describeMissing, describePowerWidths, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
+import { describeFills, describeMissing, describePowerWidths, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
 import { markTouched } from './helpers.js';
 
 const blank = (engine: string): Omit<RouterRecord, 'outcome'> => ({
@@ -88,8 +88,13 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
     ok: true,
     text:
       `routed with ${r.identity.engine} ${r.identity.version}: ${segments + arcs} track segment(s) and ${vias} via(s) added; ` +
-      `unrouted ${r.unroutedBefore} -> ${r.unroutedAfter}. Only new copper was written, and it adds no DRC finding` +
+      `unrouted ${r.unroutedBefore} -> ${r.unroutedAfter}. ` +
+      // with pours, KiCad's refill rewrites their fills too: say so rather than claim only copper changed
+      (/\(zone\b/.test(r.text) && r.fillsRefreshed
+        ? 'Only new tracks and vias were added, and KiCad refilled the copper pours around them; the route adds no DRC finding'
+        : 'Only new copper was written, and it adds no DRC finding') +
       `${r.report.ok ? '' : ' (the board had findings of its own before routing, which run_drc still reports)'}. Run run_drc to check the board.` +
+      `${describeFills(r) ? ` Warning: ${describeFills(r)}` : ''}` +
       `${describePowerWidths(r) ? ` ${describePowerWidths(r)}` : ''}${leftText}`,
   };
 }

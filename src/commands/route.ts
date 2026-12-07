@@ -17,6 +17,7 @@ import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import {
   describeMissing,
   discoverRouter,
+  describeFills,
   describePowerWidths,
   formatNetClassGaps,
   layoutBudgets,
@@ -30,6 +31,11 @@ import {
 export interface RouteCommandResult {
   /** The routed board text, whether or not it was written; saved beside the transcript as the run's artifact. */
   routedText?: string;
+  /** The board as it was before routing, saved beside it, so a written route can be undone from the run alone. */
+  beforeText?: string;
+  /** Whether the pours were refilled around the route; false names why in `fillsNotRefreshed`. */
+  fillsRefreshed?: boolean;
+  fillsNotRefreshed?: string;
   /** True when the board is (or would be) fully routed with no finding added. */
   ok: boolean;
   outcome: 'routed' | 'partial' | 'failed' | 'unavailable' | 'blocked';
@@ -100,6 +106,7 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
   // the route as the router made it, kept with the run even when not written
   // (refused for a finding it adds, or partial), so it can be inspected later
   if (result.routedText !== undefined) await writeFile(path.join(transcript.dir, 'routed.kicad_pcb'), result.routedText, 'utf8');
+  if (result.beforeText !== undefined) await writeFile(path.join(transcript.dir, 'before.kicad_pcb'), result.beforeText, 'utf8');
   const r = result.router;
   const record: RouterRecord = {
     source: 'route',
@@ -123,6 +130,8 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
     introduced: result.introduced,
     unroutedConnections: result.unroutedConnections,
     ...(result.erc !== undefined ? { erc: result.erc } : {}),
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.fillsRefreshed === false ? { fillsNotRefreshed: result.fillsNotRefreshed } : {}),
     wallClockMs: result.wallClockMs,
   });
   return result;
@@ -196,7 +205,11 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
   return {
     ...(error ? { error } : {}),
     ...(erc !== undefined ? { erc } : {}),
-    ok: r.outcome === 'routed' && clean,
+    // a write that was asked for and refused (the board changed meanwhile) is not a success
+    ok: r.outcome === 'routed' && clean && !error,
+    beforeText: before,
+    fillsRefreshed: r.fillsRefreshed,
+    ...(r.fillsRefreshed ? {} : { fillsNotRefreshed: r.fillsNotRefreshed }),
     outcome: r.outcome,
     written,
     board: config.board,
@@ -241,8 +254,14 @@ export function formatRoute(r: RouteCommandResult): string {
       `+${(r.added?.segments ?? 0) + (r.added?.arcs ?? 0)} track segment(s), +${r.added?.vias ?? 0} via(s); ` +
       `${r.router?.engine} ${r.router?.version}, ${(r.wallClockMs / 1000).toFixed(1)} s`,
     r.introduced.length ? `the route adds DRC findings: ${r.introduced.join(', ')}` : 'the route adds no DRC finding',
-    r.written ? `wrote ${r.board}` : 'board not written' + (r.introduced.length ? ' (the route adds findings)' : r.unroutedAfter === r.unroutedBefore ? ' (no progress)' : ' (pass --write to write it)'),
+    r.written
+      ? `wrote ${r.board}`
+      : r.error
+        ? `board not written: ${r.error}`
+        : 'board not written' + (r.introduced.length ? ' (the route adds findings)' : r.unroutedAfter === r.unroutedBefore ? ' (no progress)' : ' (pass --write to write it)'),
   ];
+  const fills = describeFills({ fillsRefreshed: r.fillsRefreshed !== false, fillsNotRefreshed: r.fillsNotRefreshed });
+  if (fills) lines.push(`warning: ${fills}`);
   if (r.rerouted) lines.push(`routed around ${r.rerouted} thermal pad(s) the first pass left starved`);
   if (r.groundVias || r.islandVias) {
     lines.push(`ground pours stitched with ${r.groundVias ?? 0} via(s)${r.islandVias ? `; ${r.islandVias} via(s) join pieces of pour that touched nothing` : ''}`);

@@ -662,16 +662,19 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
     }
   });
 
-  it('with a router available, an unrouted board does not complete (AC-24.12)', async () => {
+  it('with a router available, an unrouted board completes only when Draft quality names the unrouted count (AC-24.12, AC-24.13)', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
-      await withLayoutDoc(repo);
       router.available = true;
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; the router ran.\n', 'utf8');
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
       expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
-        /a router is available and the board still has \d+ unrouted connection\(s\): the stage completes only on a fully routed board/,
+        /a router is available and the board still has \d+ unrouted connection\(s\): the stage completes on a partial route only when the "## Draft quality" section in docs\/LAYOUT\.md says how many connections are unrouted \(\d+\)/,
       );
+      // the route step's own label states the count: that completes it
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
     } finally {
       await cleanup();
     }

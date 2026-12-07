@@ -44,7 +44,7 @@ A run that wrote the board through `auto_route` or the layout-draft route step a
 
 ### Requirement: Router runs are recorded
 
-Every router run in an agent run or a pipeline stage SHALL be recorded in that run's metadata, with the router version, threads, pass limit, the DSN and SES hashes, the unrouted count before and after, and the outcome (routed, partial, failed, unavailable).
+Every router run in an agent run, a pipeline stage or `copperhead route` SHALL be recorded in that run's transcript, and in its summary when the run writes one, with the router version, threads, pass limit, the DSN and SES hashes, the unrouted count before and after, and the outcome (routed, partial, failed, unavailable).
 
 #### Scenario: Metadata names the route (AC-24.25)
 

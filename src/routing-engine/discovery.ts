@@ -75,7 +75,8 @@ export const majorMinor = (v: string): string | null => /(\d+)\.(\d+)/.exec(v)?.
 /** The first candidate whose pcbnew has Specctra support and matches kicad-cli's version, or why none does. */
 export async function findKicadPython(env: RouterEnv): Promise<{ ok: true; python: KicadPython } | { ok: false; missing: MissingPiece }> {
   const cli = kicadCliPath(env);
-  const cliVersion = cli ? majorMinor((await env.run(cli, ['--version'])).stdout) : null;
+  // bounded like every other probe: a kicad-cli stuck on a lock must not hang doctor, create and route
+  const cliVersion = cli ? majorMinor((await env.run(cli, ['--version'], { timeoutMs: 30_000 })).stdout) : null;
   const helper = helperPath(env.exists);
   const tried: string[] = [];
   for (const py of pythonCandidates(env, cli)) {
