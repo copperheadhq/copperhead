@@ -101,6 +101,18 @@ describe('moveFootprint places the Reference text by board position (#380)', () 
     expect(moveFootprint(R2, 'R2', 105, 107, 90)).toBe(moveFootprint(R2, 'R2', 105, 107, 90, undefined));
     expect(atOf(moveFootprint(R2, 'R2', 105, 107, 90), '(property "Reference"')).toBe('(at 0 -1.43 90)');
   });
+
+  it('refuses a label when the Reference text is not one of the footprint\'s own children', () => {
+    // the footprint is found by its refdes anywhere inside it, but only its own
+    // Reference child can be placed; one nested deeper is refused, not guessed at
+    const nested = board('(fp_text_box (property "Reference" "R2"\n\t\t\t(at 0 -1.43 0)\n\t\t))');
+    expect(() => moveFootprint(nested, 'R2', 100, 100, undefined, { x: 102, y: 102 })).toThrow(/R2 has no Reference text to place/);
+  });
+
+  it('refuses a label when the Reference text has no (at …) to place', () => {
+    const noAt = board('(property "Reference" "R2"\n\t\t)');
+    expect(() => moveFootprint(noAt, 'R2', 100, 100, undefined, { x: 102, y: 102 })).toThrow(/R2's Reference text has no \(at/);
+  });
 });
 
 describe('the move_footprint tool and the stage-5 prompt offer label placement (#380)', () => {
