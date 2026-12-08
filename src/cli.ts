@@ -180,6 +180,27 @@ program
   .description('ERC + DRC + doc-drift + spec validation; no LLM calls; CI-safe')
   .action(checkAction);
 
+program
+  .command('explain')
+  .description('look up a refdes, net, or pin in the schematic and docs; no LLM, no network')
+  .argument('<query>', 'refdes (U1), net (GND), or pin (U1.GPIO14 / R2.1)')
+  .action(async (query: string) => {
+    const repo = repoOf(program.opts());
+    const json = Boolean(program.opts().json);
+    try {
+      const { runExplain } = await import('./commands/explain.js');
+      const { result, text } = await runExplain(repo, query);
+      if (json) console.log(JSON.stringify(result, null, 2));
+      else process.stdout.write(text.startsWith('\n') ? text.slice(1) : text);
+      process.exit(result.ok ? 0 : 1);
+    } catch (err) {
+      const message = (err as Error).message;
+      if (json) console.log(JSON.stringify({ ok: false, error: message, suggestions: [] }, null, 2));
+      else console.error(message);
+      process.exit(1);
+    }
+  });
+
 // `draft` and `score` are command groups taking the artifact as a noun
 // (`draft schematic` today, `draft pcb` when layout drafting exists), so the
 // verb alone never has to guess what it applies to.
@@ -251,6 +272,50 @@ scoreGroup
       });
       console.log(json ? JSON.stringify(report, null, 2) : formatScore(report));
       process.exit(0); // the exit code never depends on the composite (AC-16.26 family)
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+
+// RFC 11 Section 14.4: the views of a change to a board. They read files only:
+// no LLM, no network, no CAD tool, and they write nothing.
+const pcbGroup = program
+  .command('pcb')
+  .description('PCB layout records and their change views (RFC 11); no LLM, no network');
+pcbGroup
+  .command('diff <before> <after>')
+  .description(
+    'what <after> changes relative to <before>: each a layout input, a candidate (after only), a .kicad_pcb, or <rev>:<path>.kicad_pcb',
+  )
+  .option('--blocks <dir>', 'where the block layouts a candidate places are (default: beside <after>)')
+  .option('--project <id>', 'project identifiers are derived under for a board (default: the board file name)')
+  .option('--json', 'print the placement diff record (RFC 11 Section 6.11)')
+  .action(async (before: string, after: string, opts: { blocks?: string; project?: string; json?: boolean }) => {
+    try {
+      const { pcbDiff } = await import('./commands/pcb.js');
+      const res = await pcbDiff(before, after, {
+        ...(opts.blocks && { blocks: opts.blocks }),
+        ...(opts.project && { project: opts.project }),
+      });
+      // What an import could not represent goes to stderr, so --json stays one record.
+      for (const note of res.notes) console.error(`note: ${note}`);
+      if (opts.json || program.opts().json) console.log(JSON.stringify(res.diff, null, 2));
+      else process.stdout.write(res.text);
+      process.exit(0);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+pcbGroup
+  .command('textconv <board>')
+  .description('print a .kicad_pcb one fact per line, for git diff: set diff.copperhead-pcb.textconv to this command')
+  .action(async (board: string) => {
+    try {
+      const { pcbTextconv } = await import('./commands/pcb.js');
+      process.stdout.write(await pcbTextconv(board));
+      process.exit(0);
     } catch (err) {
       console.error((err as Error).message);
       process.exit(1);
@@ -575,7 +640,9 @@ program
 
 program
   .command('create')
-  .description('Mode A: full pipeline from a product brief to the output package')
+  .description(
+    'Mode A: full pipeline from a product brief to the output package. Stops for a decision on a verified constraint conflict or a footprint that is not installed; re-run to resume at that stage',
+  )
   .requiredOption('--brief <file>', 'product brief (markdown)')
   .option('--model <model>', 'codex | cursor | gpt-5 | claude | claude-code | compat:<id> (or a provider-specific model id)')
   .option('--interactive', 're-enable the human gates (spec approval, pre-export)')
