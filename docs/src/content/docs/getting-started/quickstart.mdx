@@ -18,15 +18,9 @@ Install copperhead for this repo using https://raw.githubusercontent.com/copperh
 ## Requirements
 
 - Node.js >= 20
-- [KiCad](https://www.kicad.org/) >= 8, with `kicad-cli` on your `PATH`
+- [KiCad](https://www.kicad.org/) >= 8, which includes `kicad-cli`
 - One model backend: an authenticated local Codex CLI, a logged-in Claude Code (saved login, no API key), or an OpenAI/Anthropic API key supplied through the environment
 - A git repository (copperhead snapshots before it edits, and rolls back if verification fails)
-
-Check that KiCad's CLI is visible, since every command probes it before doing anything:
-
-```bash
-kicad-cli version
-```
 
 ## Setup
 
@@ -37,6 +31,10 @@ kicad-cli version
    ```bash
    npm install -g copperhead
    ```
+
+   Run `copperhead doctor` and look for `[ok] kicad-cli`. Copperhead checks your `PATH` and also searches standard KiCad install locations on macOS and Windows. If you installed KiCad elsewhere, set `COPPERHEAD_KICAD_CLI` to the full path to the executable. On macOS it lives inside `KiCad.app/Contents/MacOS/`.
+
+   `init` and `check` run without a model backend. Set up a backend before running `do`.
 
 2. **Choose a model backend.**
 
@@ -106,7 +104,7 @@ copperhead do "..." --interactive   # pause for approval once the proposal valid
 copperhead check     # alias: copperhead verify
 ```
 
-It exits 0 when everything agrees and 1 when it does not.
+It exits 0 when its verification checks pass and 1 when any of them fail. [Schematic legibility findings](/reference/schematic-legibility/) appear in the report. Even findings marked `error` leave the exit status unchanged.
 
 ## Next
 
