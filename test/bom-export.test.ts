@@ -431,3 +431,53 @@ describe('placeholder MPNs never reach a distributor cart', () => {
     expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['C1', 'no MPN']]);
   });
 });
+
+describe('markdown-decorated cells are the same part', () => {
+  const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
+  const OPTS = { boards: 1, spares: 10, includeUnverified: false };
+  const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
+  const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
+
+  it.each(['`RC0603FR-0710KL`', '**RC0603FR-0710KL**', '*RC0603FR-0710KL*', '__RC0603FR-0710KL__', '[RC0603FR-0710KL](https://example.com/p)'])(
+    'reads MPN %j as the plain MPN: one JLCPCB line, no "different MPNs" warning',
+    (decorated) => {
+      const res = jlc(`| R1 | 10k | R_0603 | ${decorated} | C98220 |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+      expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+      expect(res.warnings).toEqual([]);
+    },
+  );
+
+  it('keeps one part on one blank-LCSC line when one row bolds its MPN', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | **CL21A106KAYNNNE** |  |\n' + '| C2 | 10uF | C_0805 | CL21A106KAYNNNE |  |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",C_0805,\n');
+  });
+
+  it('orders the plain MPN on a distributor cart, one line', () => {
+    const res = buildExport(
+      parseBom(HEAD + '| R1 | 10k | R_0603 | `RC0603FR-0710KL` |  |\n' + '| R2 | 10k | R_0603 | RC0603FR-0710KL |  |\n'),
+      'digikey',
+      OPTS,
+    );
+    expect(res.csv).toBe('Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\nRC0603FR-0710KL,,4,"R1,R2"\n');
+  });
+
+  it('writes the footprint without backticks, grouping it with the plain spelling', () => {
+    const res = jlc('| R1 | 10k | `R_0603` | RC0603FR-0710KL | C98220 |\n' + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+  });
+
+  it.each([
+    ['[C98220](https://jlcpcb.com/partdetail/C98220)', 'a markdown link'],
+    ['C98220 (basic)', 'a basic/extended note'],
+    ['**c98220** (UNVERIFIED)', 'emphasis and an annotation'],
+  ])('takes the LCSC number out of %j (%s)', (cell) => {
+    const res = jlc(`| R1 | 10k | R_0603 | RC0603FR-0710KL | ${cell} |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + (cell.includes('UNVERIFIED') ? '10k,R2,R_0603,C98220\n' : '10k,"R1,R2",R_0603,C98220\n'));
+    expect(res.warnings.join('\n')).not.toMatch(/different LCSC numbers/);
+  });
+
+  it('keeps an LCSC cell with two numbers as written, rather than guessing', () => {
+    const res = jlc('| R1 | 10k | R_0603 | RC0603FR-0710KL | C98220 or C25804 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C98220ORC25804\n');
+  });
+});

@@ -73,7 +73,22 @@ const UNVERIFIED_RE = /\bUNVERIFIED\b/i;
  * annotation. The manifest renderer writes `RC0603FR-0710KL (UNVERIFIED)`, and
  * a supplier matches on `RC0603FR-0710KL`; the flag travels on `unverified`.
  */
-const orderableMpn = (cell: string): string => cell.replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/\s+/g, ' ').trim();
+const orderableMpn = (cell: string): string =>
+  markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * A BOM.md cell's text without markdown decoration: a link reads as its text
+ * (`[C25804](https://...)` is `C25804`), backticks are dropped, and emphasis
+ * wrapping the whole cell (`**X**`, `*X*`, `__X__`) is unwrapped. BOM.md is
+ * hand- or model-written, and a decorated part number is the same part: it must
+ * group, compare and reach a supplier file as the plain number, or one part
+ * splits into lines and draws "different MPNs" warnings against itself.
+ */
+const markdownText = (cell: string): string => {
+  let s = cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/`/g, '').trim();
+  for (let m; (m = /^(\*\*|__|\*|_)(.+)\1$/.exec(s)); ) s = m[2]!.trim();
+  return s;
+};
 
 /**
  * The LCSC number in an LCSC cell, as JLCPCB matches it: markdown emphasis
@@ -83,8 +98,14 @@ const orderableMpn = (cell: string): string => cell.replace(/\(\s*UNVERIFIED\s*\
  * or join unrelated rows on one line (#535).
  */
 const lcscNumber = (cell: string): string => {
-  const s = cell.replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/[`*\s]/g, '').toUpperCase();
-  return isPlaceholderCell(s) ? '' : s;
+  const text = markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '');
+  const s = text.replace(/[`*\s]/g, '').toUpperCase();
+  if (isPlaceholderCell(s)) return '';
+  // An LCSC number is "C" and digits. A cell holding exactly one, beside a note
+  // ("C25804 (basic)") or as a link's text, is that number; anything else is
+  // kept as written, so it shows in the file rather than being guessed at.
+  const found = new Set([...text.matchAll(/\bC\d+\b/gi)].map((m) => m[0].toUpperCase()));
+  return found.size === 1 ? [...found][0]! : s;
 };
 
 /**
@@ -128,7 +149,7 @@ export function parseBom(md: string): BomRow[] {
       rows.push({
         refdes,
         value: at(row, 'value'),
-        footprint: offBoard ? '' : footprintCell,
+        footprint: offBoard ? '' : markdownText(footprintCell),
         mpn,
         manufacturer: at(row, 'manufacturer'),
         lcsc: lcscNumber(at(row, 'lcsc')),
