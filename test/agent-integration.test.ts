@@ -199,18 +199,11 @@ for (const { model, key } of providers) {
 
           const sch = path.join(repo, 'hardware', 'rgb-key.kicad_sch');
           const before = new Set((await listSymbols(sch)).map((s) => s.ref));
-          // what is free before the run, so a second LED must be driven on its own pins
-          const pinsBefore = await pinNets(sch);
-          const freeGpios = new Set(pinsBefore.filter((p) => p.ref === 'U1' && /^GPIO/.test(p.pinName) && !p.net).map((p) => p.pinName));
-          const d1Nets = new Set(
-            pinsBefore.filter((p) => ['D1', 'R3', 'R4', 'R5'].includes(p.ref) && p.net && p.net !== '3V3').map((p) => p.net!),
-          );
           const res = await runAgentLoop({
             repoRoot: repo,
-            // AC-3.3's "add a second RGB LED", with the independence the GPIO check below
-            // requires said out loud: a live run that wired D2 onto D1's LED_R/G/B nets was a
-            // reasonable reading of the bare request, and the check rightly rejects it
-            request: 'add a second RGB LED, driven independently on its own GPIOs',
+            // SPEC.md AC-3.3's request, word for word; the GPIO check below asks only what
+            // AC-3.3 asks, so sharing D1's channel nets is a valid reading (maintainer decision on #436)
+            request: 'add a second RGB LED',
             model,
             // a complete live run used 16 turns and stopped one short of finish, so 24 leaves
             // room; at the slowest ~90 s per claude-code turn seen live that is about 36 min,
@@ -230,21 +223,14 @@ for (const { model, key } of providers) {
           const resolver = await FootprintResolver.create({ projectDir: path.dirname(sch) });
           expect(await missingFootprints(added.map((s) => ({ ref: s.ref, footprint: s.footprint })), resolver)).toEqual([]);
 
-          // the new parts are driven on their own GPIOs: they reach at least three of the
-          // GPIOs that were free before the run, and share none of D1's channel nets
+          // AC-3.3: a net connected to a real GPIO, i.e. a new part shares a net with one of U1's GPIO pins
           const pins = await pinNets(sch);
           const addedRefs = new Set(added.map((s) => s.ref));
-          const newGpioNet = new Map(
-            pins.filter((p) => p.ref === 'U1' && freeGpios.has(p.pinName) && p.net).map((p) => [p.net!, p.pinName]),
-          );
+          const gpioNet = new Map(pins.filter((p) => p.ref === 'U1' && /^GPIO/.test(p.pinName) && p.net).map((p) => [p.net!, p.pinName]));
           const reached = new Set(
-            pins.filter((p) => addedRefs.has(p.ref) && p.net && newGpioNet.has(p.net)).map((p) => newGpioNet.get(p.net!)),
+            pins.filter((p) => addedRefs.has(p.ref) && p.net && gpioNet.has(p.net)).map((p) => gpioNet.get(p.net!)),
           );
-          expect(reached.size, `GPIOs reached by new parts: ${[...reached].join(', ')}`).toBeGreaterThanOrEqual(3);
-          expect(
-            pins.filter((p) => addedRefs.has(p.ref) && p.net && d1Nets.has(p.net)).map((p) => `${p.ref}.${p.pinName}=${p.net}`),
-            'new parts must not share D1 channel nets',
-          ).toEqual([]);
+          expect(reached.size, 'no new part is on a net connected to a U1 GPIO').toBeGreaterThan(0);
 
           // BOM.md gains a row per new LED: MPN flagged UNVERIFIED, with a rationale;
           // columns are found by header name, as parseBomTable does, since they get reordered
