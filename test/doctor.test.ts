@@ -237,6 +237,20 @@ describe('copperhead doctor', () => {
     }
   });
 
+  it('a config.json that is not an object is reported as malformed, naming the file', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'config.json'), '[]', 'utf8');
+      const r = await runDoctor({ repoRoot: repo, model: 'gpt-5', deps: deps({ env: { OPENAI_API_KEY: 'sk-x' } }) });
+      const project = r.checks.find((c) => c.name === 'project')!;
+      expect(project.status).toBe('fail');
+      expect(project.detail).toBe(`malformed config: ${path.join(repo, '.copperhead', 'config.json')} must hold a JSON object`);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('an unreadable .copperhead/config.json (e.g. EISDIR) gets read-failure advice, not "malformed"', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {

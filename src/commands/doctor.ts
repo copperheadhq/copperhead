@@ -474,7 +474,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
         ? {
             name: 'project',
             status: 'fail',
-            detail: `.copperhead/config.json is malformed: ${err.message}`,
+            detail: `malformed config: ${err.message}`,
             hint: 'fix or delete .copperhead/config.json (rerun `copperhead init`/`copperhead create` to regenerate it).',
           }
         : {
