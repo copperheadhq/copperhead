@@ -185,6 +185,8 @@ for (const { model, key } of providers) {
             log: () => {},
           });
           expect(res.outcome).toBe('failure');
+          expect(res.exitPath).toBe('turn-budget-exhausted');
+          expect(res.stats.tokensIn).toBeGreaterThan(0);
           const { stdout: status } = await execa('git', ['status', '--porcelain'], { cwd: repo });
           expect(status).toBe('');
           expect(res.transcriptDir).toContain('.copperhead');

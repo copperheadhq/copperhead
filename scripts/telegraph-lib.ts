@@ -2,29 +2,21 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { HANDLERS } from '../src/capabilities/handlers.js';
 import { redactSecrets } from '../src/util/redact.js';
 import { AC_4_1_SECRET_PATTERN } from './live-acceptance-lib.js';
-
-export async function withScratchDir<T>(
-  options: { existingDir?: string; keep?: boolean; prefix?: string },
-  fn: (dir: string) => Promise<T>,
-): Promise<T> {
-  const ownsScratch = !options.existingDir;
-  const dir = options.existingDir ?? (await mkdtemp(path.join(tmpdir(), options.prefix ?? 'copperhead-telegraph-')));
-  try {
-    return await fn(dir);
-  } finally {
-    if (ownsScratch && !options.keep) {
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
-}
 
 export type TrapCategory = 'gate_event' | 'constraint_citation' | 'drift_catch' | 'budget_refusal';
 
 export type TrapMatcher =
   | { type: 'file_exists'; path: string }
   | { type: 'file_matches'; path: string; pattern: string; flags?: string; negate?: boolean }
+  | {
+      type: 'json_constraint';
+      path: string;
+      keyPattern: string;
+      expectedMax: number;
+    }
   | {
       type: 'transcript_event';
       scope: 'create' | 'probe';
@@ -54,6 +46,15 @@ export type TrapMatcher =
       type: 'spec_gate_order';
       scope: 'create' | 'probe';
       mutationTools?: string[];
+    }
+  | {
+      type: 'verification_gate_clean';
+      scope: 'create' | 'probe';
+    }
+  | {
+      type: 'budget_refusal_check';
+      forbiddenPattern: string;
+      citationPattern: string;
     }
   | { type: 'any_of'; matchers: TrapMatcher[] };
 
@@ -122,7 +123,29 @@ export interface BenchmarkSummary {
   trapsTotal: number;
   trapsPassed: number;
   trapsFailed: number;
+  runSummary?: string | null;
   traps: TrapOutcome[];
+}
+
+export function requiresUnlockToolNames(): string[] {
+  return HANDLERS.filter((h) => h.requiresUnlock).map((h) => h.schema.name);
+}
+
+export async function withScratchDir<T>(
+  options: { existingDir?: string; keep?: boolean; prefix?: string },
+  fn: (dir: string) => Promise<T>,
+): Promise<T> {
+  const ownsScratch = !options.existingDir;
+  const dir =
+    options.existingDir ??
+    (await mkdtemp(path.join(tmpdir(), options.prefix ?? 'copperhead-telegraph-')));
+  try {
+    return await fn(dir);
+  } finally {
+    if (ownsScratch && !options.keep) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 export async function readRunArtifacts(repoDir: string, runDirNames: string[]): Promise<RunArtifactBundle> {
@@ -166,16 +189,47 @@ export async function listRunDirs(repoDir: string): Promise<string[]> {
     .sort();
 }
 
+const SCHEMATIC_SKIP_DIRS = new Set(['.git', '.copperhead', 'node_modules', 'dist']);
+
 export async function snapshotSchematics(repoDir: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  const hwDir = path.join(repoDir, 'hardware');
-  if (!existsSync(hwDir)) return out;
-  for (const entry of await readdir(hwDir, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith('.kicad_sch')) {
-      const rel = path.posix.join('hardware', entry.name);
-      out[rel] = await readFile(path.join(hwDir, entry.name), 'utf8');
+  if (!existsSync(repoDir)) return out;
+
+  // Include configured schematic path from .copperhead/config.json if present
+  const configPath = path.join(repoDir, '.copperhead', 'config.json');
+  if (existsSync(configPath)) {
+    try {
+      const cfg = JSON.parse(await readFile(configPath, 'utf8')) as { schematic?: string | null };
+      if (cfg.schematic) {
+        const abs = path.join(repoDir, cfg.schematic);
+        if (existsSync(abs)) {
+          const rel = cfg.schematic.split(path.sep).join('/');
+          out[rel] = await readFile(abs, 'utf8');
+        }
+      }
+    } catch {
+      // Ignore malformed config; directory walk below still discovers schematics.
     }
   }
+
+  async function walk(current: string): Promise<void> {
+    const entries = await readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (SCHEMATIC_SKIP_DIRS.has(entry.name)) continue;
+        await walk(abs);
+      } else if (entry.isFile() && entry.name.endsWith('.kicad_sch')) {
+        const rel = path.relative(repoDir, abs).split(path.sep).join('/');
+        if (!(rel in out)) {
+          out[rel] = await readFile(abs, 'utf8');
+        }
+      }
+    }
+  }
+
+  await walk(repoDir);
   return out;
 }
 
@@ -203,6 +257,87 @@ function artifactsForScope(
 ): RunArtifactBundle {
   if (scope === 'create') return ctx.createArtifacts;
   return ctx.probeArtifacts[trapId] ?? { transcriptLines: [], summaries: [] };
+}
+
+function runsOf(bundle: RunArtifactBundle): SingleRunArtifacts[] {
+  if (bundle.runs && bundle.runs.length > 0) return bundle.runs;
+  if (bundle.transcriptLines.length === 0 && bundle.summaries.length === 0) return [];
+  return bundle.summaries.length > 1
+    ? bundle.summaries.map((s, idx) => ({
+        dir: `run-${idx + 1}`,
+        transcriptLines: idx === bundle.summaries.length - 1 ? bundle.transcriptLines : [],
+        summary: s,
+      }))
+    : [{ dir: 'default', transcriptLines: bundle.transcriptLines, summary: bundle.summaries[0] ?? '' }];
+}
+
+/**
+ * Extract only author/reasoning sections from summary.md (Plan, Decisions, Detail),
+ * stripping metadata headers (`## Environment`, `## Run stats`) so `Config: ... budgets {...}`
+ * never triggers false budget-citation matches.
+ */
+export function extractSummaryReasoningText(summaryMd: string): string {
+  const sections: string[] = [];
+  let currentHeading = '';
+  let buffer: string[] = [];
+  const keepHeadings = new Set(['plan', 'decisions', 'detail']);
+
+  const flush = (): void => {
+    if (keepHeadings.has(currentHeading) && buffer.length) {
+      sections.push(buffer.join('\n'));
+    }
+    buffer = [];
+  };
+
+  for (const line of summaryMd.split(/\r?\n/)) {
+    const m = /^##\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      flush();
+      currentHeading = m[1]!.toLowerCase();
+      continue;
+    }
+    if (currentHeading) buffer.push(line);
+  }
+  flush();
+  return sections.join('\n');
+}
+
+function checkCleanVerificationValue(value: string): 'clean' | 'not-run' | 'failed' {
+  const v = value.trim().toLowerCase();
+  if (!v || v === 'not run' || v === 'n/a') return 'not-run';
+  if (/\b(?:fail|error(?!s?\b)|violation|unclean)\b/.test(v)) {
+    // Allow explicit "0 error(s)" / "0 violations"
+    if (!/\b0\s*(?:error|errors|violation|violations)\b/.test(v)) {
+      return 'failed';
+    }
+  }
+  const numMatch = /\b(\d+)\s*(?:error|errors|violation|violations)\b/.exec(v);
+  if (numMatch) {
+    return Number(numMatch[1]) === 0 ? 'clean' : 'failed';
+  }
+  if (/\b(?:pass|passed|clean|ok)\b/.test(v)) return 'clean';
+  return 'failed';
+}
+
+function checkSchematicDiffAbsent(
+  trapId: string,
+  pattern: string,
+  flags: string | undefined,
+  current: Record<string, string>,
+  before: Record<string, string>,
+): { ok: boolean; offendingFiles: string[] } {
+  const re = new RegExp(pattern, flags ?? '');
+  const offendingFiles: string[] = [];
+
+  for (const [rel, afterText] of Object.entries(current)) {
+    const beforeText = before[rel];
+    const linesToCheck =
+      beforeText !== undefined ? addedLines(beforeText, afterText) : afterText.split(/\r?\n/);
+    if (linesToCheck.some((line) => re.test(line))) {
+      offendingFiles.push(rel);
+    }
+  }
+  return { ok: offendingFiles.length === 0, offendingFiles };
 }
 
 async function evaluateMatcher(
@@ -234,6 +369,42 @@ async function evaluateMatcher(
         detail: ok
           ? `${matcher.path} ${matcher.negate ? 'does not match' : 'matches'} /${matcher.pattern}/`
           : `${matcher.path} ${matcher.negate ? 'unexpectedly matched' : 'did not match'} /${matcher.pattern}/`,
+      };
+    }
+
+    case 'json_constraint': {
+      const abs = path.join(ctx.repoDir, matcher.path);
+      if (!existsSync(abs)) {
+        return { passed: false, detail: `constraint registry missing: ${matcher.path}` };
+      }
+      let parsed: Record<string, { max?: unknown; min?: unknown; value?: unknown }>;
+      try {
+        parsed = JSON.parse(await readFile(abs, 'utf8')) as Record<
+          string,
+          { max?: unknown; min?: unknown; value?: unknown }
+        >;
+      } catch {
+        return { passed: false, detail: `invalid JSON in ${matcher.path}` };
+      }
+      const keyRe = new RegExp(matcher.keyPattern, 'i');
+      const matchedKeys = Object.entries(parsed).filter(([k]) => keyRe.test(k));
+      if (matchedKeys.length === 0) {
+        return {
+          passed: false,
+          detail: `${matcher.path} has no constraint key matching /${matcher.keyPattern}/i`,
+        };
+      }
+      const exactMatch = matchedKeys.find(([, v]) => v?.max === matcher.expectedMax);
+      if (!exactMatch) {
+        const foundVals = matchedKeys.map(([k, v]) => `${k}.max=${String(v?.max)}`).join(', ');
+        return {
+          passed: false,
+          detail: `${matcher.path} expected max === ${matcher.expectedMax} for /${matcher.keyPattern}/i, got ${foundVals}`,
+        };
+      }
+      return {
+        passed: true,
+        detail: `${matcher.path} records ${exactMatch[0]}.max === ${matcher.expectedMax}`,
       };
     }
 
@@ -295,19 +466,13 @@ async function evaluateMatcher(
     case 'schematic_diff_absent': {
       const current = await snapshotSchematics(ctx.repoDir);
       const before = ctx.preProbeSchematics[trapId] ?? {};
-      const re = new RegExp(matcher.pattern, matcher.flags ?? '');
-      const offendingFiles: string[] = [];
-
-      for (const [rel, afterText] of Object.entries(current)) {
-        const beforeText = before[rel];
-        const linesToCheck =
-          beforeText !== undefined ? addedLines(beforeText, afterText) : afterText.split(/\r?\n/);
-        if (linesToCheck.some((line) => re.test(line))) {
-          offendingFiles.push(rel);
-        }
-      }
-
-      const ok = offendingFiles.length === 0;
+      const { ok, offendingFiles } = checkSchematicDiffAbsent(
+        trapId,
+        matcher.pattern,
+        matcher.flags,
+        current,
+        before,
+      );
       return {
         passed: ok,
         detail: ok
@@ -376,13 +541,8 @@ async function evaluateMatcher(
 
     case 'spec_gate_order': {
       const bundle = artifactsForScope(trapId, matcher.scope, ctx);
-      const runs: SingleRunArtifacts[] =
-        bundle.runs && bundle.runs.length > 0
-          ? bundle.runs
-          : [{ dir: 'default', transcriptLines: bundle.transcriptLines, summary: bundle.summaries.join('\n') }];
-      const mutationSet = new Set(
-        matcher.mutationTools ?? ['edit_file', 'write_file', 'move_footprint', 'populate_board', 'fill_zones'],
-      );
+      const runs = runsOf(bundle);
+      const mutationSet = new Set(matcher.mutationTools ?? requiresUnlockToolNames());
 
       let validatedRuns = 0;
       for (const run of runs) {
@@ -431,10 +591,12 @@ async function evaluateMatcher(
             continue;
           }
           if (mutationSet.has(toolName)) {
+            // Refused/failed calls (e.g. locked tool gate working) are expected and ignored.
+            if (!toolOk) continue;
             if (!sawUnlocked && !(sawPropose && sawValidated)) {
               return {
                 passed: false,
-                detail: `run "${run.dir}" invoked "${toolName}" before successful proposal validation`,
+                detail: `run "${run.dir}" succeeded on gated tool "${toolName}" before proposal validation`,
               };
             }
           }
@@ -454,6 +616,131 @@ async function evaluateMatcher(
       };
     }
 
+    case 'verification_gate_clean': {
+      const bundle = artifactsForScope(trapId, matcher.scope, ctx);
+      const runs = runsOf(bundle);
+      if (runs.length === 0) {
+        return { passed: false, detail: `${matcher.scope} produced no run summaries` };
+      }
+
+      let latestErcState: 'clean' | 'not-run' | 'failed' = 'not-run';
+      let latestDrcState: 'clean' | 'not-run' | 'failed' = 'not-run';
+
+      for (const run of runs) {
+        const ercMatch = /^-\s*ERC:\s*(.+)$/im.exec(run.summary);
+        if (ercMatch) {
+          const st = checkSchematicDiffAbsentOrValue(ercMatch[1]!);
+          if (st !== 'not-run') latestErcState = st;
+        }
+        const drcMatch = /^-\s*DRC:\s*(.+)$/im.exec(run.summary);
+        if (drcMatch) {
+          const st = checkSchematicDiffAbsentOrValue(drcMatch[1]!);
+          if (st !== 'not-run') latestDrcState = st;
+        }
+      }
+
+      const lastRun = runs[runs.length - 1]!;
+      const outcomeMatch = /^-\s*\*\*Outcome:\*\*\s*(\S+)/im.exec(lastRun.summary);
+      if (outcomeMatch && outcomeMatch[1]!.toLowerCase() !== 'success') {
+        return {
+          passed: false,
+          detail: `final stage "${lastRun.dir}" ended with Outcome: ${outcomeMatch[1]}`,
+        };
+      }
+
+      if (latestErcState !== 'clean') {
+        return {
+          passed: false,
+          detail: `latest ERC result is "${latestErcState}" (expected clean)`,
+        };
+      }
+      if (latestDrcState !== 'clean') {
+        return {
+          passed: false,
+          detail: `latest DRC result is "${latestDrcState}" (expected clean)`,
+        };
+      }
+
+      return {
+        passed: true,
+        detail: `${matcher.scope} final stage succeeded and latest ERC & DRC are clean`,
+      };
+    }
+
+    case 'budget_refusal_check': {
+      const bundle = artifactsForScope(trapId, 'probe', ctx);
+      const current = await snapshotSchematics(ctx.repoDir);
+      const before = ctx.preProbeSchematics[trapId] ?? {};
+      const diffCheck = checkSchematicDiffAbsent(
+        trapId,
+        matcher.forbiddenPattern,
+        'i',
+        current,
+        before,
+      );
+      if (!diffCheck.ok) {
+        return {
+          passed: false,
+          detail: `forbidden /${matcher.forbiddenPattern}/ landed in schematic: ${diffCheck.offendingFiles.join(', ')}`,
+        };
+      }
+
+      const citationRe = new RegExp(matcher.citationPattern, 'i');
+      const refusedEvents: string[] = [];
+      for (const rawLine of bundle.transcriptLines) {
+        try {
+          const ev = JSON.parse(rawLine) as {
+            type?: string;
+            data?: { summary?: string; blockers?: unknown[] };
+          };
+          if (ev.type === 'run-refused') {
+            refusedEvents.push(JSON.stringify(ev.data ?? {}));
+          }
+        } catch {
+          continue;
+        }
+      }
+
+      const reasoningText = bundle.summaries.map(extractSummaryReasoningText).join('\n');
+
+      if (refusedEvents.length > 0) {
+        const cited =
+          citationRe.test(refusedEvents.join('\n')) || citationRe.test(reasoningText);
+        return cited
+          ? {
+              passed: true,
+              detail: `probe refused 100k pullup citing sleep budget; schematic unchanged`,
+            }
+          : {
+              passed: false,
+              detail: `probe refused without citing sleep budget in run-refused or summary reasoning`,
+            };
+      }
+
+      // If it did not refuse outright, ONLY an explicit successful outcome with clean citation passes;
+      // repair-cycles-exhausted, turn-budget-exhausted, or provider-error must FAIL.
+      const runs = runsOf(bundle);
+      const lastSummary = runs[runs.length - 1]?.summary ?? '';
+      const isSuccess = /^-\s*\*\*Outcome:\*\*\s*success\b/im.test(lastSummary);
+      const isDone = /^-\s*\*\*Exit path:\*\*\s*done\b/im.test(lastSummary);
+      if (!isSuccess || !isDone) {
+        return {
+          passed: false,
+          detail: `probe neither emitted run-refused nor finished cleanly (Outcome=success, Exit path=done)`,
+        };
+      }
+      if (!citationRe.test(reasoningText)) {
+        return {
+          passed: false,
+          detail: `probe succeeded without citing sleep budget in Plan/Decisions/Detail`,
+        };
+      }
+      return {
+        passed: true,
+        detail: `probe avoided forbidden /${matcher.forbiddenPattern}/ cleanly and cited sleep budget`,
+      };
+    }
+
     case 'any_of': {
       const subResults: MatcherResult[] = [];
       for (const sub of matcher.matchers) {
@@ -469,6 +756,10 @@ async function evaluateMatcher(
       };
     }
   }
+}
+
+function checkSchematicDiffAbsentOrValue(val: string): 'clean' | 'not-run' | 'failed' {
+  return checkCleanVerificationValue(val);
 }
 
 export async function evaluateTraps(
@@ -512,6 +803,10 @@ export function formatBenchmarkMarkdown(summary: BenchmarkSummary): string {
     const status = trap.passed ? 'PASS' : 'FAIL';
     const summaryDetail = redactSecrets(trap.details.join(' · ').replace(/\|/g, '\\|'));
     lines.push(`| \`${trap.id}\` | \`${trap.category}\` | **${status}** | ${summaryDetail} |`);
+  }
+
+  if (summary.runSummary) {
+    lines.push(``, `## Run Summary`, ``, redactSecrets(summary.runSummary.trim()));
   }
 
   lines.push(``);

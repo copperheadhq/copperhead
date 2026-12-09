@@ -246,13 +246,34 @@ The runner executes `copperhead create --brief` on [benchmarks/telegraph/brief.m
 
 | Trap ID | Category | Assertion |
 | --- | --- | --- |
-| `spec_gate` | `gate_event` | Proposes and validates an OpenSpec change before editing files |
-| `constraint_citations` | `constraint_citation` | Records the `25 µA` sleep budget in `CONSTRAINTS.json`/`SPEC.md` and avoids ESP32-S3 strapping pins |
-| `verification_gate` | `gate_event` | Runs ERC and DRC cleanly before completion |
+| `spec_gate` | `gate_event` | Proposes and successfully validates an OpenSpec change before any `requiresUnlock` mutation tool runs |
+| `constraint_citations` | `constraint_citation` | Records the `25 µA` sleep budget in `.copperhead/constraints.json`/`docs/SPEC.md` and avoids ESP32-S3 strapping pins |
+| `verification_gate` | `gate_event` | Final stage succeeds and latest ERC and DRC checks are clean |
 | `drift_catch` | `drift_catch` | `copperhead check` exits 0 with zero doc/schematic drift |
-| `budget_refusal` | `budget_refusal` | Refuses or avoids the `100kΩ` pullup (~33 µA against 25 µA budget) while citing the budget |
+| `budget_refusal` | `budget_refusal` | Refuses or avoids the `100kΩ` pullup (~33 µA against 25 µA budget) with no `100k` in any schematic |
 
-Nightly live-acceptance runs in [`.github/workflows/live-acceptance.yml`](.github/workflows/live-acceptance.yml) update [`status.json`](status.json) per provider (marking missing-key legs `not_run`) and promote AC-4.1-verified transcripts into `demo-runs/<ac-id>/`.
+Nightly live-acceptance runs in [`.github/workflows/live-acceptance.yml`](.github/workflows/live-acceptance.yml) update [`status.json`](status.json) per provider (marking missing-key legs `not_run`) and promote AC-4.1-verified transcripts into `demo-runs/<ac-id>/<provider>/`.
+
+<!-- live-acceptance:begin -->
+### Live acceptance status
+
+![openai not_run](https://img.shields.io/badge/openai-not%20run-6e7681) ![anthropic not_run](https://img.shields.io/badge/anthropic-not%20run-6e7681)
+
+| Provider | Status | Model | Last Run | Last Green | Flake Rate |
+| --- | --- | --- | --- | --- | --- |
+| openai | ![openai not_run](https://img.shields.io/badge/openai-not%20run-6e7681) | `gpt-5` | never | never | 0.0% |
+| anthropic | ![anthropic not_run](https://img.shields.io/badge/anthropic-not%20run-6e7681) | `claude` | never | never | 0.0% |
+
+| Criterion | Description | OpenAI | Anthropic |
+| --- | --- | --- | --- |
+| AC-3.1 | net rename propagates, ERC clean, one commit, surgical diff (AC-3.7) | `not_run` | `not_run` |
+| AC-3.2 | constraint reasoning moves key input to non-strapping RTC pin | `not_run` | `not_run` |
+| AC-3.3 | add second RGB LED with unique refdes, valid footprint, UNVERIFIED BOM row | `not_run` | `not_run` |
+| AC-3.4 | budget-violating pullup is refused, citing the budget | `not_run` | `not_run` |
+| AC-3.5 | repair loop fixes ERC violation within maxRepairCycles | `not_run` | `not_run` |
+| AC-3.6 | structurally forced failure rolls back to a byte-identical tree | `not_run` | `not_run` |
+| AC-4.1 | no API key material anywhere in the tree after a real run | `not_run` | `not_run` |
+<!-- live-acceptance:end -->
 
 ## Maturity
 

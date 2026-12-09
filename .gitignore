@@ -11,6 +11,7 @@ docs/.astro/
 docs/dist/
 demo-runs/*
 !demo-runs/ac-*/
+benchmarks/telegraph/results/
 manual-tests/runs/
 *.tgz
 .npmrc

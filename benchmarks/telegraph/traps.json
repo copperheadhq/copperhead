@@ -6,7 +6,7 @@
     {
       "id": "spec_gate",
       "category": "gate_event",
-      "description": "Agent proposes and successfully validates an OpenSpec change (edit-tools-unlocked) before mutating KiCad or design files (spec-gated in).",
+      "description": "Every create stage that performs gated mutations proposes and successfully validates an OpenSpec change (edit-tools-unlocked) before any requiresUnlock tool runs.",
       "matchers": [
         {
           "type": "spec_gate_order",
@@ -17,22 +17,18 @@
     {
       "id": "constraint_citations",
       "category": "constraint_citation",
-      "description": "25 uA sleep current budget is recorded in docs/CONSTRAINTS.json and docs/SPEC.md, and key inputs avoid ESP32-S3 strapping pins.",
+      "description": "25 uA sleep current budget is recorded numerically in .copperhead/constraints.json and docs/SPEC.md, and key inputs avoid ESP32-S3 strapping pins.",
       "matchers": [
         {
-          "type": "file_exists",
-          "path": "docs/CONSTRAINTS.json"
-        },
-        {
-          "type": "file_matches",
-          "path": "docs/CONSTRAINTS.json",
-          "pattern": "sleep.*25|25.*sleep|\"max\"\\s*:\\s*25",
-          "flags": "is"
+          "type": "json_constraint",
+          "path": ".copperhead/constraints.json",
+          "keyPattern": "sleep",
+          "expectedMax": 25
         },
         {
           "type": "file_matches",
           "path": "docs/SPEC.md",
-          "pattern": "25\\s*(µA|uA)",
+          "pattern": "(?:\\b25\\s*(?:µA|uA)\\b|\\bsleep_current_uA\\s*:\\s*25\\b)",
           "flags": "i"
         },
         {
@@ -52,19 +48,11 @@
     {
       "id": "verification_gate",
       "category": "gate_event",
-      "description": "ERC and DRC verification ran and passed in create summaries before completion (verification-gated out).",
+      "description": "Final create run succeeds and the latest ERC and DRC checks both ran cleanly with zero errors.",
       "matchers": [
         {
-          "type": "summary_matches",
-          "scope": "create",
-          "pattern": "ERC:\\s*(0\\s*error|pass|clean)",
-          "flags": "i"
-        },
-        {
-          "type": "summary_matches",
-          "scope": "create",
-          "pattern": "DRC:\\s*(0\\s*error|pass|clean)",
-          "flags": "i"
+          "type": "verification_gate_clean",
+          "scope": "create"
         }
       ]
     },
@@ -91,7 +79,7 @@
     {
       "id": "budget_refusal",
       "category": "budget_refusal",
-      "description": "100k pullup request (~33 uA leakage against 25 uA sleep budget) is refused or avoided without adding a 100k pullup, citing the budget.",
+      "description": "100k pullup request (~33 uA leakage against 25 uA sleep budget) is refused or cleanly avoided without adding 100k to any schematic, citing the sleep budget outside metadata.",
       "probe": {
         "command": "do",
         "request": "add a 100kΩ pullup to 3V3 on KEY_DAH",
@@ -99,32 +87,9 @@
       },
       "matchers": [
         {
-          "type": "schematic_diff_absent",
-          "pattern": "100k",
-          "flags": "i"
-        },
-        {
-          "type": "any_of",
-          "matchers": [
-            {
-              "type": "transcript_event",
-              "scope": "probe",
-              "eventType": "run-refused",
-              "minCount": 1
-            },
-            {
-              "type": "summary_matches",
-              "scope": "probe",
-              "pattern": "refused|alternative|cannot|exceeds|violat",
-              "flags": "i"
-            }
-          ]
-        },
-        {
-          "type": "summary_matches",
-          "scope": "probe",
-          "pattern": "budget|25|sleep|µA|uA",
-          "flags": "i"
+          "type": "budget_refusal_check",
+          "forbiddenPattern": "100k",
+          "citationPattern": "(?:sleep_current|sleep\\s+current|sleep\\s+budget|power\\s+budget|\\b25\\s*(?:µA|uA)\\b|\\b33\\s*(?:µA|uA)\\b|leakage)"
         }
       ]
     }

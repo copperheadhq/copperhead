@@ -3,7 +3,7 @@
   "updatedAt": null,
   "providers": {
     "openai": {
-      "status": "partial",
+      "status": "not_run",
       "model": "gpt-5",
       "lastRunAt": null,
       "lastGreenAt": null,
@@ -22,14 +22,14 @@
       "title": "net rename propagates, ERC clean, one commit, surgical diff (AC-3.7)",
       "providers": {
         "openai": {
-          "status": "passed",
+          "status": "not_run",
           "lastRunAt": null,
           "lastGreenAt": null,
           "runs": 0,
           "retries": 0,
           "flakes": 0,
           "evidenceDir": null,
-          "note": "seeded from pre-CI manual acceptance run"
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
         },
         "anthropic": {
           "status": "not_run",
@@ -92,14 +92,14 @@
       "title": "budget-violating pullup is refused, citing the budget",
       "providers": {
         "openai": {
-          "status": "passed",
+          "status": "not_run",
           "lastRunAt": null,
           "lastGreenAt": null,
           "runs": 0,
           "retries": 0,
           "flakes": 0,
           "evidenceDir": null,
-          "note": "seeded from pre-CI manual acceptance run"
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
         },
         "anthropic": {
           "status": "not_run",
@@ -116,14 +116,14 @@
       "title": "repair loop fixes ERC violation within maxRepairCycles",
       "providers": {
         "openai": {
-          "status": "passed",
+          "status": "not_run",
           "lastRunAt": null,
           "lastGreenAt": null,
           "runs": 0,
           "retries": 0,
           "flakes": 0,
           "evidenceDir": null,
-          "note": "seeded from pre-CI manual acceptance run"
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
         },
         "anthropic": {
           "status": "not_run",
@@ -140,14 +140,37 @@
       "title": "structurally forced failure rolls back to a byte-identical tree",
       "providers": {
         "openai": {
-          "status": "passed",
+          "status": "not_run",
           "lastRunAt": null,
           "lastGreenAt": null,
           "runs": 0,
           "retries": 0,
           "flakes": 0,
           "evidenceDir": null,
-          "note": "seeded from pre-CI manual acceptance run"
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-4.1": {
+      "title": "no API key material anywhere in the tree after a real run",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
         },
         "anthropic": {
           "status": "not_run",

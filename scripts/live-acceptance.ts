@@ -13,7 +13,10 @@ import {
   providerDefaultModel,
   readStatusJson,
   renderBadgesMarkdown,
+  renderReadmeLiveAcceptanceSection,
+  scanRepoTrackedSecrets,
   scanSecretsInDirectory,
+  updateReadmeMarkers,
   validateLegsForFinalize,
   writeStatusJson,
   type LegCriterionResult,
@@ -182,6 +185,30 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
       };
     }
 
+    // Strict pre-upload secret scan on staged transcripts so keys never leak via public artifacts.
+    const stagedHits = await scanSecretsInDirectory(path.join(stagingDir, provider), {
+      rootDir: stagingDir,
+      strict: true,
+    });
+    if (stagedHits.length > 0) {
+      for (const hit of stagedHits) {
+        console.error(
+          `AC-4.1 pre-upload redaction failure in staged artifact ${hit.file}:${hit.line} (${hit.pattern})`,
+        );
+      }
+      await rm(path.join(stagingDir, provider), { recursive: true, force: true });
+      const redactedLeg: LegResult = {
+        provider,
+        model,
+        keyPresent: true,
+        timestamp,
+        criteria: {},
+        reportError: `Staged transcript matched AC-4.1 secret pattern (${stagedHits[0]!.file})`,
+      };
+      await writeFile(outPath, JSON.stringify(redactedLeg, null, 2) + '\n', 'utf8');
+      return 1;
+    }
+
     const leg: LegResult = {
       provider,
       model,
@@ -204,6 +231,7 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
   const statusPath = typeof flags.status === 'string' ? flags.status : path.join(repoRoot, 'status.json');
   const shouldPromote = flags.promote === true;
   const shouldCheckSecrets = flags['check-secrets'] === true;
+  const shouldUpdateReadme = flags['update-readme'] === true;
   const expectedProviders: ProviderName[] =
     typeof flags['expected-providers'] === 'string'
       ? flags['expected-providers']
@@ -234,18 +262,22 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
   let anyFailures = false;
 
   for (const leg of legs) {
-
     if (leg.keyPresent && shouldPromote) {
       const passedIds = Object.entries(leg.criteria)
         .filter(([, entry]) => entry.status === 'passed')
         .map(([acId]) => acId);
 
-      const { promoted, hits } = await promoteEvidence({
+      const { promoted, hits, blockedReasons } = await promoteEvidence({
         repoRoot,
         stagingDir,
         provider: leg.provider,
         passedAcIds: passedIds,
       });
+
+      for (const reason of blockedReasons) {
+        console.error(`[live-acceptance] ${reason}`);
+        anyFailures = true;
+      }
 
       if (hits.length > 0) {
         for (const hit of hits) {
@@ -273,12 +305,26 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
 
   await writeStatusJson(statusPath, status);
 
+  if (shouldUpdateReadme) {
+    const readmePath = path.join(repoRoot, 'README.md');
+    const readmeText = await readFile(readmePath, 'utf8');
+    const updatedReadme = updateReadmeMarkers(readmeText, renderReadmeLiveAcceptanceSection(status));
+    await writeFile(readmePath, updatedReadme, 'utf8');
+  }
+
   if (shouldCheckSecrets) {
-    const treeHits = await scanSecretsInDirectory(repoRoot, { rootDir: repoRoot });
+    const extraCandidates = ['status.json', ...(shouldUpdateReadme ? ['README.md'] : [])];
+    if (existsSync(path.join(repoRoot, 'demo-runs'))) {
+      for (const entry of await readdir(path.join(repoRoot, 'demo-runs'), { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name.startsWith('ac-')) {
+          extraCandidates.push(path.join('demo-runs', entry.name));
+        }
+      }
+    }
+    const treeHits = await scanRepoTrackedSecrets(repoRoot, extraCandidates);
     const demoHits = await scanSecretsInDirectory(path.join(repoRoot, 'demo-runs'), {
       rootDir: repoRoot,
       strict: true,
-      extraIgnoreDirs: ['usb-c-breakout'],
     });
     const allHits = [...treeHits, ...demoHits];
     if (allHits.length > 0) {
@@ -287,7 +333,7 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
       }
       return 1;
     }
-    console.log('[live-acceptance] AC-4.1 full-tree + demo-runs secret check passed (0 matches)');
+    console.log('[live-acceptance] AC-4.1 tracked-tree + demo-runs secret check passed (0 matches)');
   }
 
   const badgeTable = renderBadgesMarkdown(status);
@@ -312,11 +358,18 @@ async function cmdFinalize(flags: Record<string, string | boolean>): Promise<num
 
 async function cmdCheckSecrets(flags: Record<string, string | boolean>): Promise<number> {
   const rootDir = typeof flags.root === 'string' ? path.resolve(flags.root) : process.cwd();
-  const treeHits = await scanSecretsInDirectory(rootDir, { rootDir });
+  const extraCandidates = ['status.json'];
+  if (existsSync(path.join(rootDir, 'demo-runs'))) {
+    for (const entry of await readdir(path.join(rootDir, 'demo-runs'), { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith('ac-')) {
+        extraCandidates.push(path.join('demo-runs', entry.name));
+      }
+    }
+  }
+  const treeHits = await scanRepoTrackedSecrets(rootDir, extraCandidates);
   const demoHits = await scanSecretsInDirectory(path.join(rootDir, 'demo-runs'), {
     rootDir,
     strict: true,
-    extraIgnoreDirs: ['usb-c-breakout'],
   });
   const allHits = [...treeHits, ...demoHits];
   if (allHits.length > 0) {
@@ -339,10 +392,10 @@ async function main(): Promise<void> {
     console.error('Usage: live-acceptance.ts <run|finalize|check-secrets> [options]');
     code = 1;
   }
-  process.exit(code);
+  process.exitCode = code;
 }
 
 main().catch((err: unknown) => {
   console.error((err as Error).message);
-  process.exit(1);
+  process.exitCode = 1;
 });

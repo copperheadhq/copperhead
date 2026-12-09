@@ -105,6 +105,7 @@ jobs:
             --staging "live-out/staging"
 
       - name: Upload leg results and staged transcripts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: live-acceptance-${{ matrix.provider }}
@@ -122,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-node@v4
         with:
@@ -138,7 +139,7 @@ jobs:
           path: ${{ runner.temp }}/live-artifacts
           merge-multiple: true
 
-      - name: Promote evidence, update status.json, and verify AC-4.1 redaction
+      - name: Promote evidence, update status.json and README, and verify AC-4.1 redaction
         id: finalize
         run: |
           npx tsx scripts/live-acceptance.ts finalize \
@@ -147,48 +148,66 @@ jobs:
             --expected-providers openai,anthropic \
             --status status.json \
             --promote \
+            --update-readme \
             --check-secrets
 
-      - name: Independent AC-4.1 shell grep on promoted files
+      - name: Independent AC-4.1 shell grep over tracked tree and promoted evidence
         run: |
-          targets=("status.json")
+          set +e
+          files=()
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              test/*.test.ts|test/*/*.test.ts) continue ;;
+              *) files+=("$f") ;;
+            esac
+          done < <(git ls-files -z)
+          for f in status.json README.md; do
+            files+=("$f")
+          done
           if [ -d demo-runs ]; then
-            while IFS= read -r -d '' dir; do
-              targets+=("$dir")
-            done < <(find demo-runs -maxdepth 1 -mindepth 1 -name 'ac-*' -print0)
+            while IFS= read -r -d '' f; do
+              files+=("$f")
+            done < <(find demo-runs -path 'demo-runs/ac-*' -type f -print0)
           fi
-          if grep -rnE 'sk-[A-Za-z0-9_-]{20,}' "${targets[@]}"; then
-            echo "::error::AC-4.1 secret pattern detected in promoted evidence; aborting commit"
+          grep -nE '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' "${files[@]}"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::AC-4.1 secret pattern detected; aborting commit"
             exit 1
+          elif [ "$rc" -ne 1 ]; then
+            echo "::error::AC-4.1 shell grep exited unexpectedly with code $rc"
+            exit "$rc"
           fi
 
-      - name: Commit updated status.json and promoted demo-runs
+      - name: Commit updated status.json, README.md, and promoted demo-runs
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ github.ref_name }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add status.json
+          git add status.json README.md
           if compgen -G "demo-runs/ac-*" > /dev/null; then
             git add demo-runs/ac-*
           fi
 
           if git diff --cached --quiet; then
-            echo "No status.json or demo-runs changes to commit."
+            echo "No status.json, README.md, or demo-runs changes to commit."
             exit 0
           fi
 
           git commit -m "chore(ci): update live acceptance status and evidence [skip ci]"
 
-          if git push origin HEAD:main; then
-            echo "Pushed live acceptance evidence to main."
+          if git push origin "HEAD:${TARGET_REF}"; then
+            echo "Pushed live acceptance evidence to ${TARGET_REF}."
             exit 0
           fi
 
           echo "Push collided with concurrent commit; attempting rebase-and-retry..."
-          git fetch origin main
-          if git rebase origin/main && git push origin HEAD:main; then
+          git fetch origin "${TARGET_REF}"
+          if git rebase "origin/${TARGET_REF}" && git push origin "HEAD:${TARGET_REF}"; then
             echo "Pushed live acceptance evidence after rebase."
             exit 0
           fi
@@ -198,10 +217,10 @@ jobs:
           git checkout -b "$BRANCH"
           git push origin "$BRANCH"
           gh pr create \
-            --base main \
+            --base "${TARGET_REF}" \
             --head "$BRANCH" \
             --title "chore(ci): update live acceptance status and evidence" \
-            --body "Automated nightly live-acceptance status and transcript promotion from workflow run ${GITHUB_RUN_ID} (opened as PR after push conflict on main)."
+            --body "Automated nightly live-acceptance status and transcript promotion from workflow run ${GITHUB_RUN_ID} (opened as PR after push conflict on ${TARGET_REF})."
 
       - name: Fail if any executed provider leg had persistent failures
         if: ${{ steps.finalize.outputs.has_failures == 'true' }}
