@@ -154,6 +154,73 @@ function polygonArea(ring: Pt[]): number {
   return Math.abs(a / 2);
 }
 
+/**
+ * How far apart two edge-cut ends may be and still be one joint: the distance
+ * KiCad joins across when it builds a board outline (its
+ * DEFAULT_CHAINING_EPSILON_MM, 0.01 mm).
+ */
+const CHAINING_REACH_NM = 10_000;
+
+/** Edge cuts chained end to end, and how many drawings the chain is made of. */
+interface EdgeChain {
+  points: Pt[];
+  drawings: number;
+}
+
+/**
+ * Chains edge cuts end to end into rings. Each step takes the chain with an
+ * end nearest the end reached, no farther from it than `reach`. Two ends that
+ * are near but not equal become one corner, the lesser of them by x and then
+ * y, so the ring does not depend on which of them the file draws first. Rings
+ * are added to `rings`; the chains still open are returned.
+ */
+function chainEdges(chains: EdgeChain[], reach: number, rings: Pt[][]): EdgeChain[] {
+  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
+  const apart = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const lesser = (a: Pt, b: Pt) => (a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]) ? a : b);
+  const open: EdgeChain[] = [];
+  const pool = chains.slice();
+  while (pool.length) {
+    const first = pool.shift()!;
+    const chain = first.points.slice();
+    let drawings = first.drawings;
+    for (;;) {
+      const head = chain[0]!;
+      const tail = chain[chain.length - 1]!;
+      if (same(head, tail)) {
+        rings.push(chain.slice(0, -1));
+        break;
+      }
+      // The nearest end in the pool; of ends equally near, the first in the file.
+      let at = -1;
+      let gap = Infinity;
+      let reversed = false;
+      pool.forEach(({ points }, i) => {
+        const fromStart = apart(points[0]!, tail);
+        const fromEnd = apart(points[points.length - 1]!, tail);
+        if (fromStart < gap) [at, gap, reversed] = [i, fromStart, false];
+        if (fromEnd < gap) [at, gap, reversed] = [i, fromEnd, true];
+      });
+      if (gap > reach) {
+        // Nothing goes on from here. As in KiCad, a chain of more than one drawing whose own two ends are near is a ring.
+        if (drawings > 1 && apart(head, tail) <= reach) {
+          chain[0] = lesser(head, tail);
+          rings.push(chain.slice(0, -1));
+        } else {
+          open.push({ points: chain, drawings });
+        }
+        break;
+      }
+      const next = pool.splice(at, 1)[0]!;
+      const points = reversed ? next.points.slice().reverse() : next.points;
+      chain[chain.length - 1] = lesser(tail, points[0]!);
+      for (let k = 1; k < points.length; k++) chain.push(points[k]!);
+      drawings += next.drawings;
+    }
+  }
+  return open;
+}
+
 /** Closed rings from edge-cut drawings, chained end to end. */
 function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: boolean; unsupported: string[] } {
   const rings: Pt[][] = [];
@@ -194,26 +261,11 @@ function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: bo
       unsupported.add(kind === 'gr_arc' ? 'gr_arc without a midpoint' : kind);
     }
   }
-  // Chain open edges into rings: each step takes an edge that starts, or ends, where the chain ends.
-  const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
-  let complete = true;
-  const pool = edges.slice();
-  while (pool.length) {
-    const chain = pool.shift()!.slice();
-    let closed = same(chain[0]!, chain[chain.length - 1]!);
-    while (!closed) {
-      const tail = chain[chain.length - 1]!;
-      const i = pool.findIndex((e) => same(e[0]!, tail) || same(e[e.length - 1]!, tail));
-      if (i < 0) break;
-      const e = pool.splice(i, 1)[0]!;
-      const next = same(e[0]!, tail) ? e : e.slice().reverse();
-      chain.push(...next.slice(1));
-      closed = same(chain[0]!, chain[chain.length - 1]!);
-    }
-    if (closed) rings.push(chain.slice(0, -1));
-    else complete = false;
-  }
-  return { rings, complete, unsupported: [...unsupported].sort() };
+  // Chain open edges into rings. Ends that meet exactly are chained first, so an outline that closes
+  // exactly is the ring it would be alone; what that leaves open is chained across the distance KiCad joins.
+  const exact = chainEdges(edges.map((points) => ({ points, drawings: 1 })), 0, rings);
+  const open = chainEdges(exact, CHAINING_REACH_NM, rings);
+  return { rings, complete: open.length === 0, unsupported: [...unsupported].sort() };
 }
 
 /** The copper of one pad in the footprint frame. */
