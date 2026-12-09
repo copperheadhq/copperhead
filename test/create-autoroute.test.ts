@@ -39,6 +39,8 @@ const routing = vi.hoisted(() => ({
   python: null as KicadPython | null,
   /** The engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits. */
   stale: null as string | null,
+  /** The engine counted nothing unrouted before routing, once it refilled the pours the placed board stores stale. */
+  refilled: false,
 }));
 
 vi.mock('../src/agent/loop.js', async (importOriginal) => ({
@@ -91,7 +93,8 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     routeBoard: async (...args: Parameters<typeof real.routeBoard>) => {
       routing.routeCalls++;
       const r = await real.routeBoard(args[0], args[1], { ...args[2], adapter: fake, availability: available() });
-      return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
+      const counted = routing.refilled ? { ...r, unroutedBefore: 0 } : r;
+      return routing.stale ? { ...counted, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : counted;
     },
   };
 });
@@ -169,6 +172,7 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     routing.sessions = [];
     routing.routeCalls = 0;
     routing.stale = null;
+    routing.refilled = false;
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -251,6 +255,29 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       await cleanup();
     }
   }, 600_000);
+
+  it('a board whose pours only connect it once refilled is written, labelled and committed, and the stage completes (review #545, fourth pass)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      // in place the board shows unrouted connections; the engine, on refilled pours, counts none
+      routing.refilled = true;
+      layout.attempts = [place()];
+      const lines: string[] = [];
+      const res = await run(repo, brief, lines);
+      expect(routing.routeCalls).toBe(1);
+      expect(res.completed).toContain('layout-draft');
+      const board = await readFile(path.join(repo, PCB), 'utf8');
+      expect(copperCount(board)).toBe(29);
+      expect(await head(repo, PCB)).toBe(board);
+      expect((await runDrc(path.join(repo, PCB))).unrouted ?? 0).toBe(0);
+      expect((await execa('git', ['log', '-1', '--format=%s'], { cwd: repo })).stdout).toBe('copperhead: layout-draft — autorouted with fake fake-1');
+      expect(await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8')).toMatch(/- \*\*Autorouted\*\* by fake fake-1 .*zero unrouted connections; DRC clean/);
+      expect(lines.some((l) => l.includes('did not run') || l.includes('nothing was written'))).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
 
   it('a clean partial route is written, names what is left in Draft quality, and completes the stage (AC-24.13)', async (ctx) => {
     if (!routing.python) return ctx.skip();

@@ -190,13 +190,13 @@ Without refill support (KiCad 8, or teardrops stored as zones, per #494 D10), ro
 The layout-draft attempt runs as today until the agent's `finish` passes its gates. In `create.ts`, after a successful attempt and before `isComplete`, the pipeline then:
 - **Router unavailable:** records the reason in the run metadata and passes it to the completion check, which requires Draft quality to name it (AC-24.15/16). The board stays as placed.
 - **Net-class rules unmet** (D8): routing does not run. The attempt is treated as failed, with a gap naming the constraint, and the next attempt's prompt gets it.
-- **Otherwise:** calls `routeBoard`, and judges the route by what it added, as the other two callers do. When the route adds no DRC finding and connects something, the step:
+- **Otherwise:** calls `routeBoard`, and judges the route by what it added, as the other two callers do. When the route adds no DRC finding and either connects something or leaves nothing unrouted, the step (a board whose pours connect it only once refilled counts: the refilled board is what gets written):
   - writes the board, and re-checks it in place;
   - labels Draft quality: a complete route says so; a partial one states the unrouted count and names each connection left;
   - adds a `docs/CHANGELOG.md` entry for the routing, which gates the commit: if it cannot be written, the board and LAYOUT.md are restored and the attempt fails naming it;
   - commits the result as the attempt's verified board.
 
-  When the route fails, connects nothing or adds a DRC finding, the step writes nothing, so the board is still the placed board the attempt committed. It then sends the router's report (the nets still unrouted, or the findings, and why) into the next attempt as the failure cause. Stage recovery's existing attempt budget and escalation apply unchanged.
+  When the route fails, connects nothing while leaving connections unrouted, or adds a DRC finding, the step writes nothing, so the board is still the placed board the attempt committed. It then sends the router's report (the nets still unrouted, or the findings, and why) into the next attempt as the failure cause. Stage recovery's existing attempt budget and escalation apply unchanged.
 
   A clean partial route completes the stage. The completion check accepts only the route step's own "Autorouted, partially" line stating the board's unrouted count. A draft labelled while no router was available states the count too, but was never routed, so it does not count. A board the agent already routed completely in the run (with `auto_route`) has nothing left to route, and is accepted, not failed for making no progress. The first version failed the stage on any unrouted connection, which made a machine with a router installed less likely to finish `create` than one without. Only 5 of the 11 surveyed real boards route completely (their makers' boards: 8 of 11), and the connections left are often not a placement problem the agent can fix. So the gate is what the route adds, and what is left is labelled, as the stage already does for a draft with no router.
 

@@ -2,7 +2,9 @@
  * The layout-draft route step (add-autoroute-stage, design D6 and D10): after
  * the agent's placement passes its gates, route the board once with the
  * routing engine, and keep the result only when it adds no DRC finding and
- * connects something. Everything routing-specific reaches create.ts through here.
+ * either connects something or leaves nothing unrouted. A board whose pours
+ * only connect it once refilled is kept too: the refilled board is the change.
+ * Everything routing-specific reaches create.ts through here.
  */
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -208,8 +210,6 @@ export async function routeAfterPlacement(opts: {
     unroutedBefore: result.unroutedBefore,
     unroutedAfter: result.unroutedAfter,
   };
-  // measured on refilled pours, which can connect what stale fills left open
-  if (result.unroutedBefore === 0) return alreadyRouted('the placed board had no unrouted connection once its pours were refilled, so nothing was written');
   const left = result.report.unroutedConnections ?? [];
   const listed = left.map((c) => `- ${c}`).join('\n');
   // judged on what routing added, as auto_route and copperhead route are: a
@@ -219,7 +219,7 @@ export async function routeAfterPlacement(opts: {
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
-  if (result.unroutedAfter >= result.unroutedBefore) {
+  if (result.unroutedAfter > 0 && result.unroutedAfter >= result.unroutedBefore) {
     const failure =
       `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
       `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;
