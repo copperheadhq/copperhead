@@ -167,6 +167,7 @@ const checkAction = async (): Promise<void> => {
     await kicadCliVersion();
     const res = await runCheck(repo, json ? () => {} : (s) => console.log(s));
     if (json) console.log(JSON.stringify(res, null, 2));
+    else if (res.boardMissing) console.log('Restore the PCB file or update the "board" path in .copperhead/config.json.');
     process.exit(res.ok ? 0 : 1);
   } catch (err) {
     console.error((err as Error).message);

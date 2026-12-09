@@ -17,8 +17,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
  * tests pin that: if a CLI action starts reshaping its result before printing,
  * the server would silently start reporting something else, and this fails.
  */
-const cli = (repo: string, args: string[]) =>
-  execa('npx', ['tsx', 'src/cli.ts', '--repo', repo, '--json', ...args], {
+const cli = (repo: string, args: string[], json = true) =>
+  execa('npx', ['tsx', 'src/cli.ts', '--repo', repo, ...(json ? ['--json'] : []), ...args], {
     cwd: ROOT,
     reject: false,
     env: { NO_COLOR: '1' },
@@ -53,6 +53,11 @@ describe('entry-point results are byte-identical to the CLI --json output', () =
         boardMissing: board,
         drift: { ok: true },
       });
+
+      const missingText = await cli(repo, ['check'], false);
+      expect(missingText.exitCode).toBe(1);
+      expect(missingText.stdout).toContain(`DRC skipped: board configured at ${board} but the file is missing`);
+      expect(missingText.stdout).toContain('Restore the PCB file or update the "board" path in .copperhead/config.json.');
 
       const configFile = configPath(repo);
       const config = JSON.parse(await readFile(configFile, 'utf8'));
