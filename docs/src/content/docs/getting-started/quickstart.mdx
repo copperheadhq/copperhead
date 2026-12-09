@@ -32,7 +32,9 @@ Install copperhead for this repo using https://raw.githubusercontent.com/copperh
    npm install -g copperhead
    ```
 
-   Run `copperhead doctor` and look for `[ok] kicad-cli`. Copperhead checks your `PATH` and also searches standard KiCad install locations on macOS and Windows. If you installed KiCad elsewhere, set `COPPERHEAD_KICAD_CLI` to the full path to the executable. On macOS it lives inside `KiCad.app/Contents/MacOS/`.
+   Run `copperhead doctor` and look for `[ok] kicad-cli`. If you have yet to choose a backend, `doctor` also prints `[FAIL] provider` and exits 1. The next step sets up the backend. A missing OpenSpec CLI also produces `[FAIL] openspec`. You can follow this existing-board workflow without it if the repository has no OpenSpec workspace (`openspec/config.yaml`).
+
+   Copperhead checks your `PATH` and also searches standard KiCad install locations on macOS and Windows. On macOS it looks for `KiCad.app` under `/Applications/KiCad/`, `/Applications/KiCad-10.0/`, `/Applications/KiCad-9.0/`, and `/Applications/KiCad-8.0/`. If you installed KiCad elsewhere, set `COPPERHEAD_KICAD_CLI` to the full path to the executable. On macOS it lives inside `KiCad.app/Contents/MacOS/`.
 
    `init` and `check` run without a model backend. Set up a backend before running `do`.
 
@@ -104,7 +106,7 @@ copperhead do "..." --interactive   # pause for approval once the proposal valid
 copperhead check     # alias: copperhead verify
 ```
 
-It exits 0 when its verification checks pass and 1 when any of them fail. [Schematic legibility findings](/reference/schematic-legibility/) appear in the report. Even findings marked `error` leave the exit status unchanged.
+See the [CLI reference](/reference/cli/#copperhead-check) for exit codes. [Schematic legibility findings](/reference/schematic-legibility/) appear in the report. Even findings marked `error` leave the exit status unchanged.
 
 ## Next
 
