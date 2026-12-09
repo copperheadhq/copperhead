@@ -166,6 +166,48 @@ describe('importing a KiCad board into a layout input', () => {
     expect(one.board.lossy).not.toContain(OPEN_EDGES);
   });
 
+  it('closes an outline with a gap at several corners, in whatever order and direction its edges are drawn', () => {
+    // Three corners miss: by 33 nm along x, by 5 nm on a diagonal, and by 904 nm along y. Only (0, 0) meets exactly.
+    const bottom: [string, string] = ['0 0', '30 0'];
+    const right: [string, string] = ['29.999967 0', '30 20'];
+    const top: [string, string] = ['30.000003 20.000004', '0 20'];
+    const left: [string, string] = ['0 19.999096', '0 0'];
+    const flipped = ([a, b]: [string, string]): [string, string] => [b, a];
+    // Each gap is one corner, the lesser of its two ends.
+    const outline = [
+      { x: 0, y: 0 },
+      { x: 0, y: 19_999_096 },
+      { x: 30_000_000, y: 20_000_000 },
+      { x: 29_999_967, y: 0 },
+    ];
+    const orders = [
+      // From the exact corner: the ring closes where its ends meet.
+      [bottom, right, top, left],
+      // From a gap: the ring closes on its own two ends, which are near and not equal.
+      [right, top, left, bottom],
+      // From the greater end of a gap, with every other edge reversed and out of order.
+      [flipped(bottom), top, flipped(right), flipped(left)],
+    ];
+    for (const edges of orders) {
+      const got = imported(withOutline(...edges));
+      expect(got.board.outline).toEqual(outline);
+      expect(got.board.cutouts ?? []).toEqual([]);
+      expect(got.board.lossy).not.toContain(OPEN_EDGES);
+    }
+  });
+
+  it('joins a gap to the nearest end in reach, not to the first one in the file', () => {
+    // A stray edge is drawn before the right edge and ends 0.005 mm from the corner; the right edge starts 33 nm from it.
+    const got = imported(withOutline(['0 0', '30 0'], ['40 0', '30.005 0'], ['29.999967 0', '30 20'], ['30 20', '0 20'], ['0 20', '0 0']));
+    expect(got.board.outline).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 20_000_000 },
+      { x: 30_000_000, y: 20_000_000 },
+      { x: 29_999_967, y: 0 },
+    ]);
+    expect(got.board.lossy).toContain(OPEN_EDGES);
+  });
+
   it('joins edge cut ends as far apart as KiCad does, 0.01 mm, and no farther', () => {
     const startingAt = (corner: string) => withOutline(['0 0', '30 0'], [corner, '30 20'], ['30 20', '0 20'], ['0 20', '0 0']);
     expect(imported(startingAt('29.99 0')).board.outline).toHaveLength(4);

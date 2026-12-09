@@ -191,16 +191,17 @@ function chainEdges(chains: EdgeChain[], reach: number, rings: Pt[][]): EdgeChai
         rings.push(chain.slice(0, -1));
         break;
       }
-      // The nearest end in the pool; of ends equally near, the first in the file.
+      // The nearest end in the pool; of ends equally near, the first in the file. An end that meets exactly ends the search.
       let at = -1;
       let gap = Infinity;
       let reversed = false;
-      pool.forEach(({ points }, i) => {
+      for (let i = 0; i < pool.length && gap > 0; i++) {
+        const { points } = pool[i]!;
         const fromStart = apart(points[0]!, tail);
         const fromEnd = apart(points[points.length - 1]!, tail);
         if (fromStart < gap) [at, gap, reversed] = [i, fromStart, false];
         if (fromEnd < gap) [at, gap, reversed] = [i, fromEnd, true];
-      });
+      }
       if (gap > reach) {
         // Nothing goes on from here. As in KiCad, a chain of more than one drawing whose own two ends are near is a ring.
         if (drawings > 1 && apart(head, tail) <= reach) {
