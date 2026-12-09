@@ -529,6 +529,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-1.3** PINOUT.md contains the MCU's actual pin-to-net assignments parsed from the schematic.
 - **AC-1.4** Re-running `init` on the same repo exits 0 and changes no hand-edited file (idempotent). With modified docs and no `--force`, it refuses and lists what it would overwrite.
 - **AC-1.5** On a repo with no `.kicad_sch`, exits non-zero with a clear message (no stack trace).
+- **AC-1.8** If KiCad cannot load the selected schematic, `init` exits non-zero and names the file before writing docs, config, or hooks. A loadable project can still be initialized with ERC findings.
 
 ### AC-2 · `copperhead check`
 

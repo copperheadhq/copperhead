@@ -74,6 +74,46 @@ describe('copperhead init (AC-1)', () => {
     await expect(runInit({ repoRoot: dir })).rejects.toThrow(InitError);
     await expect(runInit({ repoRoot: dir })).rejects.toThrow(/no \.kicad_sch found/);
   });
+
+  it.each(['fresh', 'previously initialized'] as const)(
+    'refuses an unreadable schematic before writing to a %s project',
+    async (state) => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        const schematic = path.join('hardware', 'open-key.kicad_sch');
+        const schPath = path.join(repo, schematic);
+        const managedFiles = [
+          'docs/BOM.md',
+          'docs/PINOUT.md',
+          '.copperhead/config.json',
+          '.copperhead/README.md',
+          '.git/hooks/pre-commit',
+        ];
+        const readManaged = () => Promise.all(managedFiles.map((f) => readFile(path.join(repo, f), 'utf8')));
+        let before: string[] | undefined;
+        if (state === 'previously initialized') {
+          await runInit({ repoRoot: repo });
+          const bom = path.join(repo, 'docs', 'BOM.md');
+          await writeFile(bom, (await readFile(bom, 'utf8')) + '\nHand-edited note.\n');
+          before = await readManaged();
+        }
+        const valid = (await readFile(schPath, 'utf8')).trimEnd();
+        expect(valid.endsWith(')')).toBe(true);
+        await writeFile(schPath, valid.slice(0, -1));
+
+        await expect(runInit({ repoRoot: repo, force: true })).rejects.toThrow(`cannot read schematic ${schematic} with KiCad`);
+        if (before) {
+          expect(await readManaged()).toEqual(before);
+        } else {
+          expect(existsSync(path.join(repo, 'docs'))).toBe(false);
+          expect(existsSync(path.join(repo, '.copperhead'))).toBe(false);
+          expect(existsSync(path.join(repo, '.git', 'hooks', 'pre-commit'))).toBe(false);
+        }
+      } finally {
+        await cleanup();
+      }
+    },
+  );
 });
 
 describe('copperhead check (AC-2)', () => {
@@ -101,14 +141,14 @@ describe('copperhead check (AC-2)', () => {
     }
   }, 60_000);
 
-  it('broken schematic (unconnected pin): fails with location (AC-2.2)', async () => {
+  it('initializes a loadable schematic and reports its ERC failure in check (AC-1.8, AC-2.2)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
-      await runInit({ repoRoot: repo });
       const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const text = await readFile(sch, 'utf8');
       // detach the GPIO0 no_connect flag: pin becomes unconnected
       await writeFile(sch, text.replace('(no_connect (at 127 96.52)', '(no_connect (at 127 50.8)'), 'utf8');
+      await runInit({ repoRoot: repo });
       const res = await runCheck(repo, silent);
       expect(res.ok).toBe(false);
       expect(res.erc!.ok).toBe(false);

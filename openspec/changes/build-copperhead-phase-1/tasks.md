@@ -54,7 +54,7 @@
 
 ## 6. docs-memory (`init` + drift)
 
-- [x] 6.1 Implement memory/scaffold.ts: detect .kicad_sch/.kicad_pcb, generate docs/ (SPEC/BOM/PINOUT/SUBSYSTEMS/LAYOUT.md) with fixed table formats pre-filled from list_symbols/pin-net parse, plus .copperhead/config.json (AC-1.1–1.3)
+- [x] 6.1 Implement memory/scaffold.ts: detect .kicad_sch/.kicad_pcb, check that KiCad can load the selected schematic, then generate docs/ (SPEC/BOM/PINOUT/SUBSYSTEMS/LAYOUT.md) with fixed table formats pre-filled from list_symbols/pin-net parse, plus .copperhead/config.json (AC-1.1–1.3, AC-1.8)
 - [x] 6.2 Implement idempotency: parsed-content hashes in config.json; re-run exits 0 unchanged; hand-edit detection refuses without `--force` listing files (AC-1.4); clear non-zero error when no .kicad_sch (AC-1.5)
 - [x] 6.3 Implement memory/drift.ts: parse BOM/PINOUT tables, diff against schematic parse, report `{doc, claim, actual}` (AC-2.3)
 - [x] 6.4 Scaffold `docs/DECISIONS.md` (append-only decision log header + format) and generate `.copperhead/README.md` documenting every config key, budgets semantics, constraints.json format, and runs/ layout; README regenerates on re-runs and is exempt from the `--force` hand-edit refusal
