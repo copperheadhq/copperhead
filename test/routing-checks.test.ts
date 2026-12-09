@@ -1,8 +1,8 @@
 // What routeBoard compares (design D2, D9): the DRC findings a route adds,
 // matched item by item, and the DSN identity, the same for the same routing
-// input on every machine.
+// input on every machine. Also the stale-fills sentence every caller reports (D4).
 import { describe, expect, it } from 'vitest';
-import { dsnHash, newFindings } from '../src/routing-engine/route.js';
+import { describeFills, dsnHash, newFindings } from '../src/routing-engine/route.js';
 import type { CheckReport } from '../src/kicad/report.js';
 
 type V = CheckReport['violations'][number];
@@ -68,5 +68,21 @@ describe('dsnHash', () => {
   it('still tells different routing input apart', () => {
     const a = dsn('"a.dsn"', '10.0.8');
     expect(dsnHash(a.replace('(resolution um 10)', '(resolution um 100)'))).not.toBe(dsnHash(a));
+  });
+});
+
+describe('describeFills (design D4, review #545)', () => {
+  it('is silent when the pours were refilled around the route', () => {
+    expect(describeFills({ fillsRefreshed: true })).toBe('');
+  });
+
+  it('says why the pours could not be refilled, and what to do', () => {
+    const s = describeFills({ fillsRefreshed: false, fillsNotRefreshed: 'kicad-cli 8 has no --refill-zones' });
+    expect(s).toContain('the pours could not be refilled around the route (kicad-cli 8 has no --refill-zones)');
+    expect(s).toContain('refill them in KiCad and run DRC before relying on it');
+  });
+
+  it('still warns when no reason was carried', () => {
+    expect(describeFills({ fillsRefreshed: false })).toContain('could not be refilled around the route (unavailable here)');
   });
 });

@@ -37,6 +37,8 @@ const routing = vi.hoisted(() => ({
   sessions: [] as string[],
   routeCalls: 0,
   python: null as KicadPython | null,
+  /** The engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits. */
+  stale: null as string | null,
 }));
 
 vi.mock('../src/agent/loop.js', async (importOriginal) => ({
@@ -88,7 +90,8 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     discoverRouter: async () => available(),
     routeBoard: async (...args: Parameters<typeof real.routeBoard>) => {
       routing.routeCalls++;
-      return real.routeBoard(args[0], args[1], { ...args[2], adapter: fake, availability: available() });
+      const r = await real.routeBoard(args[0], args[1], { ...args[2], adapter: fake, availability: available() });
+      return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
     },
   };
 });
@@ -165,6 +168,7 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     routing.available = true;
     routing.sessions = [];
     routing.routeCalls = 0;
+    routing.stale = null;
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -198,6 +202,20 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
+  it('Draft quality warns when the pours could not be refilled around the route (review #545, finding 2)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      routing.stale = 'kicad-cli 8 has no --refill-zones';
+      layout.attempts = [place()];
+      expect((await run(repo, brief)).completed).toContain('layout-draft');
+      const md = await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8');
+      expect(md).toMatch(/- \*\*Autorouted\*\* by fake fake-1 .*; DRC clean\..* the pours could not be refilled around the route \(kicad-cli 8 has no --refill-zones\)/);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
   it('never routes after a failing attempt (AC-24.11)', async (ctx) => {
     if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
@@ -210,16 +228,24 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
-  it('a board already fully routed in the run is accepted, not failed for making no progress (Codex, #545)', async (ctx) => {
+  it('a board already fully routed in the run is accepted as it is: no router run, label, CHANGELOG entry or commit (Codex and review #545)', async (ctx) => {
     if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
     try {
       layout.attempts = [place()];
       expect((await run(repo, brief)).completed).toContain('layout-draft');
+      const commits = async (): Promise<string> => (await execa('git', ['rev-list', '--count', 'HEAD'], { cwd: repo })).stdout;
+      const [count, md, changelog, routeCalls] = [await commits(), await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8'), await readFile(path.join(repo, 'docs', 'CHANGELOG.md'), 'utf8'), routing.routeCalls];
       // route the routed board again, as after the agent's own auto_route: nothing is left
       const runDir = await mkdtemp(path.join(tmpdir(), 'copperhead-route-again-'));
-      const step = await routeAfterPlacement({ repoRoot: repo, config: await loadConfig(repo), runDir, log: () => {} });
+      const lines: string[] = [];
+      const step = await routeAfterPlacement({ repoRoot: repo, config: await loadConfig(repo), runDir, log: (l) => lines.push(l) });
       expect(step).toEqual({ status: 'routed' });
+      expect(routing.routeCalls).toBe(routeCalls);
+      expect(await commits()).toBe(count);
+      expect(await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8')).toBe(md);
+      expect(await readFile(path.join(repo, 'docs', 'CHANGELOG.md'), 'utf8')).toBe(changelog);
+      expect(lines).toEqual(['routed: the placed board has no unrouted connection, so the router did not run']);
       await rm(runDir, { recursive: true, force: true });
     } finally {
       await cleanup();

@@ -1,8 +1,8 @@
 /**
  * The layout-draft route step (add-autoroute-stage, design D6 and D10): after
  * the agent's placement passes its gates, route the board once with the
- * routing engine, and keep the result only when it is fully routed and
- * DRC-clean. Everything routing-specific reaches create.ts through here.
+ * routing engine, and keep the result only when it adds no DRC finding and
+ * connects something. Everything routing-specific reaches create.ts through here.
  */
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -138,8 +138,9 @@ const baseRecord = (engine: string): Omit<RouterRecord, 'outcome'> => ({
 
 /**
  * Route the placed board once (design D6). Writes and commits the board, and a
- * line in Draft quality, only when the route is complete and DRC passes;
- * otherwise the board is left exactly as the agent's attempt committed it.
+ * line in Draft quality, only when the route adds no DRC finding and connects
+ * something (AC-24.12, AC-24.13); otherwise, and when nothing is left to route,
+ * the board is left exactly as the agent's attempt committed it.
  */
 export async function routeAfterPlacement(opts: {
   repoRoot: string;
@@ -174,6 +175,16 @@ export async function routeAfterPlacement(opts: {
     return { status: 'blocked', failure };
   }
 
+  // already routed (the agent ran auto_route in its attempt): nothing to add,
+  // so no router run, no second Draft quality line, CHANGELOG entry or commit
+  const alreadyRouted = async (detail: string): Promise<RouteStep> => {
+    await recordRouterRun(opts.runDir, { ...baseRecord(availability.engine), outcome: 'routed', unroutedBefore: 0, unroutedAfter: 0, detail });
+    opts.log(`routed: ${detail}`);
+    return { status: 'routed' };
+  };
+  const placed = await runDrc(boardPath).catch(() => null);
+  if (placed && placed.unrouted === 0) return alreadyRouted('the placed board has no unrouted connection, so the router did not run');
+
   const before = await readFile(boardPath, 'utf8');
   let result;
   try {
@@ -197,6 +208,8 @@ export async function routeAfterPlacement(opts: {
     unroutedBefore: result.unroutedBefore,
     unroutedAfter: result.unroutedAfter,
   };
+  // measured on refilled pours, which can connect what stale fills left open
+  if (result.unroutedBefore === 0) return alreadyRouted('the placed board had no unrouted connection once its pours were refilled, so nothing was written');
   const left = result.report.unroutedConnections ?? [];
   const listed = left.map((c) => `- ${c}`).join('\n');
   // judged on what routing added, as auto_route and copperhead route are: a
@@ -206,8 +219,7 @@ export async function routeAfterPlacement(opts: {
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
-  // nothing left is never "no progress": the agent may have routed it all with auto_route already
-  if (result.unroutedAfter > 0 && result.unroutedAfter >= result.unroutedBefore) {
+  if (result.unroutedAfter >= result.unroutedBefore) {
     const failure =
       `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
       `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;

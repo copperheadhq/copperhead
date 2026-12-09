@@ -18,7 +18,7 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null }));
+const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null, stale: null as string | null }));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
@@ -37,7 +37,11 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   return {
     ...real,
     discoverRouter: async () => available(),
-    routeBoard: (...a: Parameters<typeof real.routeBoard>) => real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() }),
+    // routing.stale: the engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits
+    routeBoard: async (...a: Parameters<typeof real.routeBoard>) => {
+      const r = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
+    },
   };
 });
 
@@ -79,6 +83,7 @@ beforeEach(() => {
   routing.available = true;
   routing.session = 'routed.ses';
   routing.during = null;
+  routing.stale = null;
 });
 
 async function repoWith(board: string, git = false): Promise<string> {
@@ -151,6 +156,16 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     expect(rec).toMatchObject({ source: 'auto_route', outcome: 'routed', engine: 'fake', version: 'fake-1', threads: 1, maxPasses: 20, unroutedBefore: 2, unroutedAfter: 0 });
     expect(rec.dsnSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(rec.sesSha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('warns when the pours could not be refilled around the route (review #545, finding 2)', async (t) => {
+    if (!routing.python) return t.skip();
+    routing.stale = 'kicad-cli 8 has no --refill-zones';
+    const repo = await repoWith(partlyRouted());
+    const out = await dispatchTool(await makeCtx(repo, true), 'auto_route', {});
+    expect(out).toContain(
+      'Warning: the pours could not be refilled around the route (kicad-cli 8 has no --refill-zones), so it was checked against their stored fills: refill them in KiCad and run DRC before relying on it.',
+    );
   });
 
   it('findings the board already had do not block it (AC-24.22b)', async (t) => {

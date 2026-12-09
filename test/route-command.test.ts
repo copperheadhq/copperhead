@@ -18,7 +18,7 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null }));
+const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null, stale: null as string | null }));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
@@ -37,7 +37,11 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   return {
     ...real,
     discoverRouter: async () => available(),
-    routeBoard: (...a: Parameters<typeof real.routeBoard>) => real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() }),
+    // routing.stale: the engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits
+    routeBoard: async (...a: Parameters<typeof real.routeBoard>) => {
+      const r = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
+    },
   };
 });
 
@@ -64,6 +68,7 @@ beforeEach(() => {
   routing.available = true;
   routing.session = 'routed.ses';
   routing.during = null;
+  routing.stale = null;
 });
 
 async function repo(): Promise<string> {
@@ -116,6 +121,19 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     const after = await readFile(path.join(dir, BOARD), 'utf8');
     expect(after.startsWith(before.slice(0, before.lastIndexOf(')')))).toBe(true);
     expect(after).not.toBe(before);
+  });
+
+  it('pours that could not be refilled are carried in the result, the JSON and a warning line (review #545, finding 2)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    routing.stale = 'kicad-cli 8 has no --refill-zones';
+    const r = await runRoute(await repo());
+    expect(r).toMatchObject({ fillsRefreshed: false, fillsNotRefreshed: 'kicad-cli 8 has no --refill-zones' });
+    expect(formatRoute(r)).toContain('warning: the pours could not be refilled around the route (kicad-cli 8 has no --refill-zones)');
+    // the line is absent when they were refilled
+    routing.stale = null;
+    const fresh = await runRoute(await repo());
+    expect(fresh.fillsNotRefreshed).toBeUndefined();
+    expect(formatRoute(fresh)).not.toContain('could not be refilled');
   });
 
   it('a partial route is reported with what is left, and written only when it made progress', async (ctx) => {

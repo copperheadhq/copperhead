@@ -88,4 +88,4 @@ Out of scope:
   - Splice unit tests on recorded DSN/SES fixtures, which need no Java or KiCad.
   - A fake router binary for the pipeline paths (success, partial, failure, unavailable).
   - A live test, run only when `COPPERHEAD_TEST_ROUTER=1`, that routes the open-key fixture.
-- **Cost:** one router run per layout-draft attempt, seconds on small boards and minutes on large ones. Repairs can add up to three more runs. All of them are bounded together by `router.timeoutSec`, plus one DRC.
+- **Cost:** one router run per layout-draft attempt, seconds on small boards and minutes on large ones. Repairs can add up to three more runs. The router's runs share `router.timeoutSec`; exporting, DRC and refills come on top.

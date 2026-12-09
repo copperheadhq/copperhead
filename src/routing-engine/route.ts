@@ -185,9 +185,10 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
     maxPasses: config.maxPasses ?? ROUTER_DEFAULTS.maxPasses,
     timeoutSec: config.timeoutSec ?? ROUTER_DEFAULTS.timeoutSec,
   };
-  // router.timeoutSec bounds the whole route, every router run in it included
-  // (the main route, a second pass round starved pads, a route at class widths):
-  // each run gets what is left, and a later one is skipped when too little is
+  // router.timeoutSec is shared by every router run in one route (the main
+  // route, a second pass round starved pads, a route at class widths): each run
+  // gets what is left, and a later one is skipped when too little is. Exporting,
+  // DRC, refills and the repair steps have their own timeouts on top
   const deadline = Date.now() + settings.timeoutSec * 1000;
   const ground = { on: config.groundVias !== false, pitchMm: config.groundViaPitchMm, powerWidths: config.powerWidths !== false };
   const original = text ?? (await readFile(boardPath, 'utf8'));
