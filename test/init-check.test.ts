@@ -23,6 +23,10 @@ describe('copperhead init (AC-1)', () => {
       }
       expect(existsSync(path.join(repo, '.copperhead', 'config.json'))).toBe(true);
       expect(existsSync(path.join(repo, '.copperhead', 'README.md'))).toBe(true);
+      // the router defaults it states are the engine's own (review #545, finding 5)
+      const readme = await readFile(path.join(repo, '.copperhead', 'README.md'), 'utf8');
+      expect(readme).toContain('`router.timeoutSec` (default 1800;');
+      for (const key of ['router.groundVias', 'router.groundViaPitchMm', 'router.powerWidths']) expect(readme).toContain(`\`${key}\``);
       expect(existsSync(path.join(repo, '.git', 'hooks', 'pre-commit'))).toBe(true);
       expect(res.refused).toEqual([]);
     } finally {

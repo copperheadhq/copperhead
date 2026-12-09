@@ -28,7 +28,7 @@ The agent:
 
 ### 1.2 What it is not
 
-- Not an autorouter (Quilter/DeepPCB territory) — routing stays human or delegated
+- Not an autorouter (Quilter/DeepPCB territory) — routing stays human or delegated: copperhead never implements its own router; `create` and `auto_route` delegate to an external engine (Freerouting first) behind the routing engine's DSN/SES boundary (AC-24)
 - Not a new editor (Flux territory) — no walled garden; the user's KiCad install remains the editor
 - Not the engineer of record — human signs off; the agent must never claim a design is fab-ready beyond "ERC/DRC clean"
 
@@ -191,7 +191,7 @@ The agent produces an **initial placement and routing plan** — correct, not op
 
 - **Populate (deterministic, before the agent):** the schematic's KiCad netlist drives it. Every part's footprint resolves by its exact `Lib:Name` id through the project `fp-lib-table`, the user's global `fp-lib-table`, then the stock install, and never falls back to a similar package. The library `.kicad_mod` is copied onto the board by anchored text edits: refdes, value, uuid, position, schematic link, and pad nets change, and pad geometry stays byte-for-byte. A footprint's own zones (an ESP32 module's antenna keepout), which a board stores in board coordinates, move with it. Parts are packed on a grid inside the outline, which grows (roughly square) if they don't fit; an outline populate cannot resize (not a single rectangle) must hold every packed part inside its real shape, cutouts included, or the run stops. The board is written only after KiCad loads it, and must then pass DRC before the agent's first turn. The populated board is the stage's own mutation: the agent's run counts it as touched, so finishing needs a passing DRC on it, each retry starts from the last verified board (the board an attempt committed when it still matches the schematic, else the pre-stage board, re-populated), and a stage that does not complete puts back the last verified board (the pre-stage board, or the board an attempt committed). The scaffold project allows 0.2 mm holes, so stock QFN thermal vias pass DRC, while a custom rule holds the vias layout adds to a 0.3 mm drill. The agent then moves footprints; it never authors them.
 - **Placement:** rule-driven, from LAYOUT.md intent: connectors on edges, decoupling caps at their IC pins, ESD at connectors, antenna keepout honored, crystal next to MCU, user-facing parts (buttons, LEDs) where the brief puts them. Written as actual coordinates into the .kicad_pcb.
-- **Routing:** power nets and short critical nets routed by rule (USB differential pair length-matched via KiCad's tools where possible); remaining nets left as ratsnest or routed naively. Every routed net must pass DRC; nothing hand-wavy. A pour (zone) the agent adds is an outline only: `run_drc` fills every pour on a board the run changed with KiCad's own filler and the project's rules, and fill data is never hand-written (AC-22).
+- **Routing:** delegated, never hand-written by the model (AC-24). The agent places parts and turns width and clearance budgets recorded with `nets` into the project's net classes; once its placement passes, the pipeline routes the board with the configured autorouter (Freerouting: DSN export through KiCad's own pcbnew, a headless router run, the SES imported on a scratch copy) and splices only the new tracks and vias into the board, keeping every other byte. With a router available the stage completes on a route that adds no DRC finding, fully routed or partial, and a partial route's Draft quality states the unrouted count and names each connection left; a route that adds a finding, or connects nothing while connections are left unrouted, goes back to the next attempt naming what is left; with none (no Java, no router jar, no pcbnew) the board stays as ratsnest and Draft quality must say "router unavailable", why, and the unrouted count. Differential pairs are routed, not length-tuned, and Draft quality says so. Every routed net must pass DRC; nothing hand-wavy. A pour (zone) the agent adds is an outline only: `run_drc` fills every pour on a board the run changed with KiCad's own filler and the project's rules, and fill data is never hand-written (AC-22).
 - **Honesty gate:** LAYOUT.md gets a `## Draft quality` section auto-written by the agent, listing exactly what is fine (budgets, keepouts, DRC-clean) and what a human or a specialist tool (Quilter, autorouter) should redo before fab. Non-optimal is acceptable; unlabeled non-optimal is not.
 - **Positioning:** this makes layout tools *complements, not competitors* — copperhead produces the DRC-clean draft and constraints file they optimize from.
 
@@ -349,6 +349,8 @@ copperhead explain <refdes|net|pin>
     structured hit. Unknown queries exit 1 with nearby-name suggestions.
     The REPL exposes the same lookup as `/explain`.
 
+copperhead route [--write]               # route the board's unrouted connections with the configured autorouter (AC-24.28); no LLM, no network
+
 copperhead pcb diff <before> <after> [--blocks <dir>] [--project <id>] [--json]
     What <after> changes relative to <before> (RFC 11 Section 6.11). Each
     side is a layout input, a .kicad_pcb, or a board at a git revision
@@ -415,6 +417,8 @@ It's a loop, and it looks a lot like pair-programming, except the codebase is a 
 | `run_erc` | () → {violations: [...]} | `kicad-cli sch erc --format json --exit-code-violations` |
 | `run_drc` | () → {violations: [...]} | `kicad-cli pcb drc --format json --exit-code-violations`. On a board the run has edited (edits unlocked), it first refills every copper pour with KiCad's filler and writes only the new fill data (AC-22); otherwise it never writes the board and says when stale fills cause findings |
 | `fill_zones` | () → zones refilled \| already current | Spec-gated. Refills every copper pour on request and writes only fill data; a board edit like any other (AC-22.13) |
+| `auto_route` | () → routed, unrouted before → after \| why not | Spec-gated. Routes the board's unrouted connections with the configured autorouter and writes only new tracks and vias, only when it made progress and added no DRC finding (findings the board already had do not block it); a board edit like any other (AC-24.21 to AC-24.24) |
+| `record_constraint` | (key, min?, max?, forbidden?, value?, source, affects, kind?, nets?) → recorded | Spec-gated. `kind` (`track-width` \| `clearance`) with `nets` and `min` makes a layout budget the router step checks against net classes; every net must exist in the schematic netlist (AC-24.19, AC-24.20) |
 | `export_svg` | (sch\|pcb) → path | For viewer + before/after diffing |
 | `check_drift` | () → [{doc, claim, actual}] | Compares doc tables (BOM/pinout) against parsed schematic, and BOM.md against its manifest render |
 | `draft_bom` | (manifest_json?) → findings \| rendered BOM.md | Validates `docs/parts.intent.json` against the installed libraries (symbol, footprint, pins vs pads, groups, substitutions, off-board, no-part) and renders BOM.md when clean; spec-gated like `draft_schematic` |
@@ -479,11 +483,12 @@ interface Provider {
   "turnTimeoutMs": 600000,
   "turnMaxMs": 3600000,
   "heartbeatMs": 30000,
-  "budgets": { "sleep_current_uA": 25 }
+  "budgets": { "sleep_current_uA": 25 },
+  "router": { "engine": "freerouting", "freeroutingJar": "~/tools/freerouting-2.6.0.jar", "threads": 1, "maxPasses": 20, "timeoutSec": 1800 }
 }
 ```
 
-`budgets` is free-form; keys are surfaced verbatim into the system prompt so the agent treats them as hard constraints. `stageMaxTurns` is optional: per-stage turn budgets for the create pipeline, keyed by stage name; stages without an entry use `maxTurns`. `turnTimeoutMs`, `turnMaxMs` and `heartbeatMs` are optional, with the defaults shown: the per-turn inactivity deadline, the hard cap on a single turn, and the interval of the liveness line printed while a turn is in flight (see §4.5). A value `<= 0` disables each. When `turnTimeoutMs` is disabled and `turnMaxMs` is unset, `turnMaxMs` is disabled too.
+`budgets` is free-form; keys are surfaced verbatim into the system prompt so the agent treats them as hard constraints. `stageMaxTurns` is optional: per-stage turn budgets for the create pipeline, keyed by stage name; stages without an entry use `maxTurns`. `turnTimeoutMs`, `turnMaxMs` and `heartbeatMs` are optional, with the defaults shown: the per-turn inactivity deadline, the hard cap on a single turn, and the interval of the liveness line printed while a turn is in flight (see §4.5). A value `<= 0` disables each. When `turnTimeoutMs` is disabled and `turnMaxMs` is unset, `turnMaxMs` is disabled too. `router` is optional (AC-24): the adapter (`engine`, default `freerouting`), the router jar (`freeroutingJar`, or `COPPERHEAD_FREEROUTING_JAR`; copperhead never downloads it), and the run limits shown as defaults. KiCad's pcbnew is found next to the resolved kicad-cli, or through `COPPERHEAD_KICAD_PYTHON`.
 
 ---
 
@@ -813,6 +818,41 @@ Placement, routing, and legibility are computed from the netlist rather than sam
 - **AC-22.16 (`check`, stale)** `check` on a board with a pad moved into a GND pour without a refill exits non-zero on the DRC failure, prints that the pour fills are stale and how many findings they account for, and leaves the board's hash unchanged; `check --json` reports them under `drc.fills` (`stale`, `staleAccountsFor`, `staleZones`).
 - **AC-22.17 (`check`, unfilled)** `check` names each copper pour with an outline, no fill data and no fill flag (KiCad marks a pour it filled to nothing as filled), and lists it under `drc.fills.unfilled`, without changing the exit code DRC and the other checks give. A passing board, or a failing one without pours, costs no extra kicad-cli run.
 
+### AC-24 · Delegated board routing (change: add-autoroute-stage)
+
+AC-23 is held by the open placement change (#497).
+
+- **AC-24.1 (routing a placed board)** The router routes a placed, unrouted board on a scratch copy beside the project's rule files and returns its text, its unrouted count and DRC; new tracks on a net class's nets have that class's width; the design file is unchanged.
+- **AC-24.2 (no network)** Routing completes, or fails for a reason other than the network, with networking disabled.
+- **AC-24.3 (only new copper)** The routed text differs from the original only by inserted tracks, arcs and vias and refreshed pour fills; every footprint and every other line, the version header included, is byte-identical.
+- **AC-24.4 (existing copper kept)** On a board with hand-routed tracks, those tracks are byte-identical in the result and only the remaining connections are routed.
+- **AC-24.5 (bad splice refused)** When the spliced text read back through KiCad has more unrouted connections or findings than the routed copy, routing fails naming the difference and returns no text.
+- **AC-24.6 (no Java)** Without a Java runtime, routing reports "router unavailable", names Java and the version it needs, and exports nothing.
+- **AC-24.7 (no router configured)** Without a router jar, routing reports "router unavailable" and names `router.freeroutingJar` and `COPPERHEAD_FREEROUTING_JAR`.
+- **AC-24.8 (hung router stopped)** A router that exceeds `router.timeoutSec` is killed, routing fails naming the timeout, and the design file is unchanged.
+- **AC-24.9 (run identity)** A completed route carries the router version, threads, pass limit, and the DSN and SES hashes.
+- **AC-24.10 (placement then routing)** After the agent's placement passes DRC with a router available, the pipeline routes the board and DRC runs on the routed board.
+- **AC-24.11 (no routing on a failing placement)** An attempt that ends with DRC failing never reaches the router.
+- **AC-24.12 (routed completes)** With no unrouted connection and no DRC finding added by the route, the stage completes, and Draft quality names the router and its version.
+- **AC-24.13 (clean partial completes, labelled)** A route that leaves connections unrouted and adds no DRC finding is written and committed, Draft quality states the unrouted count and names each connection, and the stage completes. A route that adds a finding, or connects nothing while connections are left unrouted, writes nothing, and the next attempt's prompt names what is left; a board whose pours only connect it once refilled is written refilled, labelled and committed. A routing commit whose CHANGELOG entry cannot be written is not made, and the placed board is restored.
+- **AC-24.14 (exhaustion keeps the verified board)** When every attempt's route adds a finding or makes no progress, the stage ends on the last verified board.
+- **AC-24.15 (labelled ratsnest)** Without a router, the stage completes unrouted, with Draft quality naming the missing piece, the install hint and the unrouted count. A section that leaves any of these out, or states a count other than the board's, does not complete the stage.
+- **AC-24.16 (unlabelled draft)** Without a router, a Draft quality that does not say so does not complete the stage, and the gap says what to write.
+- **AC-24.17 (budget becomes a rule)** A track-width constraint with `nets` that their net class does not meet keeps the router from running and is named in the attempt's result.
+- **AC-24.18 (rule reaches the copper)** With those nets in a class of the required width, every new track on them is at least that wide.
+- **AC-24.19 (layout constraint names nets)** `record_constraint` with `kind`, `min` and `nets` stores them and opens the usual obligations.
+- **AC-24.20 (unknown net refused)** A constraint naming a net the schematic lacks is refused, naming it, and the registry is unchanged.
+- **AC-24.21 (`auto_route` gated)** `auto_route` is absent until a change is approved.
+- **AC-24.22 (re-route)** `auto_route` on a board with unrouted connections writes the routed board with every earlier byte kept, marks it touched, and `finish` waits for `run_drc`; with no progress, or a route that adds a DRC finding, it writes nothing and says why. On a board with nothing unrouted it does not run the router and writes nothing; a board whose pours only connect it once refilled is written refilled. Findings the board had before routing do not block it.
+- **AC-24.23 (no router, no write)** `auto_route` without a router leaves the board unchanged and names what to install.
+- **AC-24.24 (rollback)** A run that routed and then fails leaves the board byte-identical to its start.
+- **AC-24.25 (recorded)** Every router run records version, threads, passes, both hashes, unrouted counts and outcome in the run's transcript, and in its summary when the run writes one.
+- **AC-24.26 (`doctor`)** `doctor` reports pcbnew Specctra support, Java and the router jar, each with an install hint, as optional: a missing router never makes it exit non-zero.
+- **AC-24.27 (`check` never routes)** `check` starts no router or Java process, leaves the board unchanged, and reports the unrouted count.
+- **AC-24.28 (`copperhead route`)** `copperhead route` reports the route of the configured board without writing it; with `--write` it writes only a route that made progress and adds no DRC finding. `--json` carries the outcome, the unrouted counts and connections, the copper added, the findings added and the router identity. It exits 0 only for a full, clean route, and 2 when no router can run. "Clean" means the route adds no DRC finding, matched finding by finding against the board before routing; findings the board already had do not change the exit code, as they do not block `--write`. With `--write` it also runs ERC on the configured schematic and reports the result (`erc` in `--json` and the run's transcript); routing does not change the schematic, so ERC findings are reported and do not block the write.
+- **AC-24.29 (power widths)** A power net still in the Default class is routed at the widest of the board's predefined widths (twice the class's width without any) that fits its smallest pad, up to 1 mm. A net in a class of its own keeps that width, and the result names the nets widened and the power nets left at the minimum.
+- **AC-24.30 (ground vias)** Unless `router.groundVias` is false, a ground pour filling two or more layers is stitched with a grid of through vias where it covers them on two or more layers, and a piece of pour touching nothing of its net is joined to its net on another layer; the step adds no DRC finding, or is undone.
+
 ### AC-5 · Viewer (Phase 2 — only if built)
 
 - **AC-5.1** `copperhead watch` serves on localhost; page shows current schematic SVG within 2 s of load.
@@ -831,7 +871,7 @@ Placement, routing, and legibility are computed from the netlist rather than sam
 
 ## 10. Non-goals (hackathon day)
 
-- No autorouting, no placement optimization
+- No built-in autorouting (routing is delegated to an external router, AC-24), no placement optimization
 - No full s-expression round-trip library (parse for *reading* lists/nets only; *edits* are anchored text replaces)
 - No auth, no hosting, no billing
 - No Altium/Eagle formats

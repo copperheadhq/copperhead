@@ -536,7 +536,7 @@ export async function verifySplice(scratchPath: string, spliced: string, refille
  * file name beside copies of the project's rule files, so KiCad applies the
  * project's net classes and custom rules. The directory is removed after.
  */
-async function inScratchProject<T>(boardPath: string, text: string, fn: (scratch: string) => Promise<T>): Promise<T> {
+export async function inScratchProject<T>(boardPath: string, text: string, fn: (scratch: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-'));
   try {
     const stem = path.basename(boardPath).replace(/\.kicad_pcb$/i, '');

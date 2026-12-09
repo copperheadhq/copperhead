@@ -1,0 +1,54 @@
+# agent-core delta spec
+
+## ADDED Requirements
+
+### Requirement: `auto_route` tool
+
+The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlock, that routes the configured board. It SHALL write the routed board only when the route adds no DRC finding and connects something or leaves nothing unrouted, recording the board as touched so `finish` requires a passing `run_drc`. Otherwise it SHALL write nothing and return the reason.
+
+#### Scenario: Absent before unlock (AC-24.21)
+
+- **WHEN** a run has not had a change approved
+- **THEN** `auto_route` is not in the tool list
+
+#### Scenario: Re-route after a move (AC-24.22)
+
+- **WHEN** an unlocked run calls `auto_route` on a board with two unrouted connections (left by a part it moved, or never routed)
+- **THEN** the board is written with those connections routed and every earlier byte kept, the board is among the touched files, and `finish` refuses until `run_drc` passes
+
+#### Scenario: No progress writes nothing (AC-24.22a)
+
+- **WHEN** `auto_route` runs and the router routes none of the remaining connections
+- **THEN** the board's bytes are unchanged, and the result lists the connections still unrouted
+- **WHEN** `auto_route` runs on a board with no unrouted connection
+- **THEN** the router does not run, the board's bytes are unchanged, and the result says there is nothing to route
+
+#### Scenario: Findings the board already had do not block it (AC-24.22b)
+
+- **WHEN** `auto_route` runs on a board that already has DRC findings of its own, and the route adds none
+- **THEN** the routed board is written, and the result says the earlier findings remain
+- **WHEN** the route would add a finding of a type, beyond what the board had just before routing
+- **THEN** the board's bytes are unchanged, and the result names the added finding
+
+#### Scenario: Unavailable router writes nothing (AC-24.23)
+
+- **WHEN** `auto_route` is called and no Java runtime is installed
+- **THEN** the board's bytes are unchanged, and the result names the missing Java runtime and the install hint
+
+### Requirement: Routing rollback
+
+A run that wrote the board through `auto_route` or the layout-draft route step and then fails SHALL leave the board byte-identical to the board it started with, copper and fills included.
+
+#### Scenario: A failed run removes its routing (AC-24.24)
+
+- **WHEN** a run routes the board with `auto_route` and then exhausts its repair cycles
+- **THEN** the board is byte-identical to the board the run started with
+
+### Requirement: Router runs are recorded
+
+Every router run in an agent run, a pipeline stage or `copperhead route` SHALL be recorded in that run's transcript, and in its summary when the run writes one, with the router version, threads, pass limit, the DSN and SES hashes, the unrouted count before and after, and the outcome (routed, partial, failed, unavailable).
+
+#### Scenario: Metadata names the route (AC-24.25)
+
+- **WHEN** the layout-draft stage routes a board
+- **THEN** the stage run's metadata holds one router record with version, threads, passes, both hashes, the unrouted counts and the outcome

@@ -23,6 +23,12 @@ export interface CheckReport {
    */
   unrouted?: number;
   /**
+   * DRC only, present when `unrouted` is non-zero: each missing connection as
+   * `NET: A to B` (`SIG_IN: J1.3 to R1.1`), so a partial route can name what
+   * is left (add-autoroute-stage, AC-24.13).
+   */
+  unroutedConnections?: string[];
+  /**
    * DRC only: findings whose every item belongs to one footprint (a stock
    * USB-C footprint's pad 0.18 mm from its own peg hole). Placement cannot
    * move them and layout may not edit footprints, so they are reported
@@ -107,7 +113,27 @@ export function normalizeReport(
   }
   for (const v of r.schematic_parity ?? []) violations.push(normViolation(v));
   const unrouted = r.unconnected_items?.length ?? 0;
-  return { ok: violations.length === 0, source, violations, ...(source === 'drc' ? { unrouted, intrinsic } : {}) };
+  const connections = unrouted ? (r.unconnected_items ?? []).map(describeConnection) : [];
+  return {
+    ok: violations.length === 0,
+    source,
+    violations,
+    ...(source === 'drc' ? { unrouted, intrinsic, ...(connections.length ? { unroutedConnections: connections } : {}) } : {}),
+  };
+}
+
+/** One missing connection as `NET: A to B`; ends are `REF.PAD` for pads, else `a track at (x, y)`. */
+export function describeConnection(v: RawViolation): string {
+  const items = v.items ?? [];
+  const net = items.map((i) => /\[([^\]]*)\]/.exec(i.description ?? '')?.[1]).find((n) => n !== undefined) ?? 'unknown net';
+  const end = (i: RawItem | undefined): string => {
+    if (!i) return 'an unknown item';
+    const pad = /\bpad (\S+) \[[^\]]*\] of (\S+)/i.exec(i.description ?? '');
+    if (pad) return `${pad[2]}.${pad[1]}`;
+    const kind = /^(\w+)/.exec(i.description ?? '')?.[1]?.toLowerCase() ?? 'item';
+    return i.pos ? `a ${kind} at (${i.pos.x}, ${i.pos.y})` : `a ${kind}`;
+  };
+  return `${net}: ${end(items[0])} to ${end(items[1])}`;
 }
 
 /**

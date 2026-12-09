@@ -2,7 +2,7 @@ import path from 'node:path';
 import { writeFile, mkdir, appendFile, readFile } from 'node:fs/promises';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../agent/filetools.js';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
-import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount } from '../kicad/cli.js';
+import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount, exportNetlist } from '../kicad/cli.js';
 import { formatViolations, type CheckReport } from '../kicad/report.js';
 import { listSymbols, listNets } from '../kicad/sexp.js';
 import { checkLegibility, formatLegibility } from '../kicad/legibility.js';
@@ -13,10 +13,10 @@ import { checkPartsManifest, partsStageGap, partsManifestPath } from '../kicad/p
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
-import { moveFootprint } from '../kicad/populate.js';
+import { moveFootprint, parseNetlist } from '../kicad/populate.js';
 import { verifySchematicSymbols, searchInstalledSymbols, symbolSearchDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
 import { checkDrift } from '../memory/drift.js';
-import { saveConstraint, classifyAffectsTarget, affectsTargetExists, loadConstraints } from '../memory/constraints.js';
+import { saveConstraint, classifyAffectsTarget, affectsTargetExists, loadConstraints, layoutConstraintProblem, type LayoutConstraintKind } from '../memory/constraints.js';
 import { openspecValidate } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
 import { isEngineAuthoredSchematic } from '../kicad/fab.js';
@@ -25,6 +25,24 @@ import type { RefusalBlocker, RunContext } from '../agent/context.js';
 import { corruptionError, markTouched, str } from './helpers.js';
 import { boardTouched, exportFillGap, fillZones, refillEditedBoard, staleFillNote, startingUnrouted } from './fills.js';
 import { hasPours } from '../kicad/zones.js';
+import { autoRoute } from './route.js';
+
+/**
+ * The schematic netlist's net names, as the board and net-class patterns name
+ * them, or null when no schematic is configured or on disk, or KiCad cannot
+ * export its netlist (an empty or half-edited schematic, a timeout): the
+ * constraint's nets are then taken as given (AC-24.20).
+ */
+async function schematicNetNames(ctx: RunContext): Promise<Set<string> | null> {
+  if (!ctx.config.schematic) return null;
+  const sch = path.join(ctx.repoRoot, ctx.config.schematic);
+  if (!existsSync(sch)) return null;
+  try {
+    return new Set(parseNetlist(await exportNetlist(sch)).nets.keys());
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Findings that say nothing about whether a repair worked: silkscreen text (cosmetic,
@@ -418,6 +436,20 @@ export const HANDLERS: HandlerDef[] = [
       const rel = ctx.config.board;
       if (!rel) return 'no board configured; nothing to fill';
       return fillZones(ctx, rel, resolveInRepo(ctx.repoRoot, rel));
+    },
+  },
+  {
+    schema: {
+      name: 'auto_route',
+      description:
+        "Route the board's unrouted connections with the configured autorouter (add-autoroute-stage). It routes a scratch copy, keeps every existing track, honours the project's net classes (widths and clearances from .kicad_pro), and writes only new tracks and vias to the board, and only when DRC stays clean. Use it after moving parts on a routed board, instead of writing tracks by hand. It fails without writing when no router is installed, when a width or clearance constraint recorded with nets is not met by its net class, or when the route is not clean. The board then owes a passing run_drc like any edit. Requires a validated change proposal first, like edit_file.",
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    requiresUnlock: true,
+    handler: async (ctx) => {
+      const rel = ctx.config.board;
+      if (!rel) return 'no board configured; nothing to route';
+      return autoRoute(ctx, rel, resolveInRepo(ctx.repoRoot, rel));
     },
   },
   {
@@ -904,6 +936,17 @@ export const HANDLERS: HandlerDef[] = [
           value: { type: 'string' },
           source: { type: 'string', description: 'doc/spec location that states this' },
           affects: { type: 'array', items: { type: 'string' } },
+          kind: {
+            type: 'string',
+            enum: ['track-width', 'clearance'],
+            description:
+              'For a layout budget the router must honour: track-width or clearance, with min in mm and nets. Before routing, those nets must be in a net class (in the project .kicad_pro) whose track_width or clearance is at least min.',
+          },
+          nets: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'The schematic nets a track-width or clearance constraint binds, named exactly as the netlist names them (VCC, GND, /DIV).',
+          },
         },
         required: ['key', 'source', 'affects'],
       },
@@ -912,6 +955,15 @@ export const HANDLERS: HandlerDef[] = [
     handler: async (ctx, args) => {
       const key = str(args, 'key');
       const affects = (args.affects as string[]) ?? [];
+      const kind = args.kind as string | undefined;
+      const nets = args.nets as string[] | undefined;
+      if (kind !== undefined || nets !== undefined) {
+        const problem = layoutConstraintProblem(
+          { ...(kind !== undefined ? { kind } : {}), ...(nets !== undefined ? { nets } : {}), ...(args.min !== undefined ? { min: args.min as number } : {}) },
+          await schematicNetNames(ctx),
+        );
+        if (problem) return { ok: false, text: `constraint ${key} not recorded: ${problem}` };
+      }
       // An affects item whose target artifact is not built yet (no schematic or
       // board configured, no BOM.md) has nothing to revisit; opening an
       // obligation now only forces a ceremonial "not yet created" resolution.
@@ -932,6 +984,8 @@ export const HANDLERS: HandlerDef[] = [
         ...(args.value !== undefined ? { value: args.value as string } : {}),
         source: str(args, 'source'),
         affects,
+        ...(kind !== undefined ? { kind: kind as LayoutConstraintKind } : {}),
+        ...(nets !== undefined ? { nets } : {}),
         ...(deferred.length ? { deferred } : {}),
       });
       ctx.ledger.onConstraintChange(key, openNow);
