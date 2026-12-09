@@ -8,6 +8,7 @@ import { InteractiveRenderer, makeRenderer, plainRenderer } from '../src/agent/r
 import { isColorEnabled, setColorEnabled, stageLine, toolLine } from '../src/agent/theme.js';
 import { tempFixtureRepo } from './helpers.js';
 import { parseToolCalls } from '../src/agent/providers/tool-protocol.js';
+import { fromResponsesOutput } from '../src/agent/providers/openai.js';
 
 /** Replays a fixed script of turns; the last turn repeats forever. */
 class ScriptedProvider implements Provider {
@@ -117,6 +118,43 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       expect(summary).toContain('**Turns:** 2 / 2');
       // final outcome line is last
       expect(lines[lines.length - 1]).toContain('turn-budget-exhausted');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('run-end totals the cached share of input when the provider reports it (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // Turn 1 writes the prompt to the cache; turn 2 reads it back.
+      const cold: Turn = { ...spin('a'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0, cacheWriteTokens: 950 } };
+      const warm: Turn = { ...spin('b'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 800 } };
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([cold, warm]), [], { maxTurns: 2 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end.tokensIn).toBe(2000);
+      expect(end.cachedTokensIn).toBe(800);
+      expect(end.cacheWriteTokensIn).toBe(950);
+      expect(end.perTurn).toEqual([
+        { turn: 1, in: 1000, out: 200, cached: 0, written: 950 },
+        { turn: 2, in: 1000, out: 200, cached: 800 },
+      ]);
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      // The summary carries the same breakdown as run-end: totals and every turn.
+      expect(summary).toMatch(/in \(800 cached, 950 written\) \//);
+      expect(summary).toContain('1: 1000/200 (0 cached, 950 written)');
+      expect(summary).toContain('2: 1000/200 (800 cached)');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('run-end carries no cache figures when the provider never reports them (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([spin('a')]), [], { maxTurns: 1 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end).not.toHaveProperty('cachedTokensIn');
+      expect(end).not.toHaveProperty('cacheWriteTokensIn');
     } finally {
       await cleanup();
     }
@@ -343,6 +381,42 @@ describe('a turn that left tool calls undispatched (#306)', () => {
 });
 
 describe('a finish in a reply that left calls undispatched (#296)', () => {
+  it('is held back when an output-capped Responses reply dropped a call after it (AC-3.24)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const lines: string[] = [];
+      const cut = fromResponsesOutput({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [
+          { type: 'function_call', status: 'completed', call_id: 'early', name: 'finish', arguments: '{"outcome":"done","summary":"wrote the spec"}' },
+          { type: 'function_call', status: 'incomplete', call_id: 'w', name: 'write_file', arguments: '{"path":"docs/SPEC.md","content":"# Sp' },
+        ],
+      });
+      const turns: Turn[] = [cut, finishTurn('done', 'nothing to change after all')];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 3 }));
+      expect(res.outcome).toBe('success');
+      expect(seen).toHaveLength(2);
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.find((e) => e.type === 'tool-not-run')?.data.result).toMatch(
+        /^not run: finish was held back because "write_file" in this reply did not run/,
+      );
+      expect(events.find((e) => e.type === 'undispatched-calls')?.data).toMatchObject({ truncated: ['write_file'] });
+      const note = seen[1]!.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('cut off at the output token limit'));
+      expect(note?.content).toMatch(/"write_file": the reply was cut off at the output token limit before this call was complete/);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('is answered, not run, and the note names the calls; a later finish ends the run', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {

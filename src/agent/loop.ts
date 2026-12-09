@@ -39,6 +39,7 @@ import {
   CONFIG_DIR,
   DEFAULT_API_KEY_ENV,
   resolveCompatSettings,
+  unknownCompatApiError,
   isCompatModel,
   type CompatSettings,
   type CopperheadConfig,
@@ -126,6 +127,17 @@ export interface RunResult {
   blockers?: RefusalBlocker[];
 }
 
+/**
+ * The endpoint part of a run's response-cache key. Only a compat run varies
+ * with its base URL (D2/AC-3.16), and its Responses API is keyed apart from
+ * Chat Completions at the same base URL (AC-3.24): a different endpoint with a
+ * different reply shape. A Chat Completions key stays byte-identical.
+ */
+export function cacheEndpointKey(model: string, compat: CompatSettings): string | undefined {
+  if (!isCompatModel(model) || !compat.baseURL) return undefined;
+  return `${compat.baseURL}${compat.api === 'responses' ? ' (responses)' : ''}`;
+}
+
 export async function makeProvider(
   model: string,
   sessionResume = false,
@@ -158,9 +170,11 @@ export async function makeProvider(
         `compat:${compatModel} requires an endpoint; set baseURL (COPPERHEAD_BASE_URL or "baseURL" in .copperhead/config.json) — without one this would silently fall back to the real OpenAI API.`,
       );
     }
+    if (settings.unknownApi) throw new Error(unknownCompatApiError(settings.unknownApi));
     return new OpenAIProvider(compatModel, {
       baseURL: settings.baseURL,
       apiKeyEnv: settings.apiKeyEnv,
+      ...(settings.api ? { api: settings.api } : {}),
     });
   }
   if (model === 'codex' || model.startsWith('codex:')) {
@@ -369,7 +383,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       path.join(repoRoot, CONFIG_DIR, 'llm-cache'),
       log,
       opts.model,
-      isCompatModel(opts.model) ? compatSettings.baseURL : undefined,
+      cacheEndpointKey(opts.model, compatSettings),
     );
   }
   providers.add(provider);
@@ -425,8 +439,11 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
 
   let tokensIn = 0;
   let tokensOut = 0;
+  // Undefined until a provider reports its cache use; see RunStats.
+  let cachedTokensIn: number | undefined;
+  let cacheWriteTokensIn: number | undefined;
   let turnsUsed = 0;
-  const perTurn: { turn: number; in: number; out: number }[] = [];
+  const perTurn: RunStats['perTurn'] = [];
   let plan: string | null = null;
   let nudges = 0;
   let turnTimeouts = 0;
@@ -442,6 +459,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     maxRepairCycles: config.maxRepairCycles,
     tokensIn,
     tokensOut,
+    ...(cachedTokensIn !== undefined ? { cachedTokensIn } : {}),
+    ...(cacheWriteTokensIn !== undefined ? { cacheWriteTokensIn } : {}),
     perTurn,
     durationMs: Date.now() - startMs,
   });
@@ -600,7 +619,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
               }),
             { idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.() },
           ),
-        { onRetry: (attempt) => log(`rate limited; retry ${attempt}`) },
+        // A 429's retry-after is honoured here, between watched attempts, so
+        // the wait never counts against turnTimeoutMs (AC-3.25).
+        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
       );
     } catch (err) {
       if (err instanceof TurnTimeoutError && err.kind === 'max') {
@@ -674,7 +695,16 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     turnTimeouts = 0;
     tokensIn += res.usage.inputTokens;
     tokensOut += res.usage.outputTokens;
-    perTurn.push({ turn: turn + 1, in: res.usage.inputTokens, out: res.usage.outputTokens });
+    const { cachedInputTokens: cached, cacheWriteTokens: written } = res.usage;
+    if (cached !== undefined) cachedTokensIn = (cachedTokensIn ?? 0) + cached;
+    if (written !== undefined) cacheWriteTokensIn = (cacheWriteTokensIn ?? 0) + written;
+    perTurn.push({
+      turn: turn + 1,
+      in: res.usage.inputTokens,
+      out: res.usage.outputTokens,
+      ...(cached !== undefined ? { cached } : {}),
+      ...(written !== undefined ? { written } : {}),
+    });
     await transcript.event('assistant', { text: res.text, toolCalls: res.toolCalls });
     // #320: the provider cut a reply that invented its own tool results. Keep the cut
     // text: it is the evidence a reader needs to see what the model believed.
@@ -713,13 +743,15 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         continue;
       }
       // #296: a finish in a reply that left calls undispatched (a write_file still
-      // locked when the turn began, a call a brace short) would end the run on work
+      // locked when the turn began, a call a brace short, a call an output cap cut
+      // off) would end the run on work
       // that never happened: the gates pass vacuously over an unchanged tree and the
       // run commits "done", while the note naming those calls would only reach a
       // model that has already stopped. So that finish is answered, not run, and
       // the model reads the note first. Nothing new is dispatched; the lock stands.
       if (call.name === 'finish' && res.undispatched) {
-        const names = [...new Set([...res.undispatched.unavailable, ...res.undispatched.malformed])];
+        const u = res.undispatched;
+        const names = [...new Set([...u.unavailable, ...u.malformed, ...(u.truncated ?? [])])];
         if (names.length) {
           const result =
             `not run: finish was held back because ${names.map((n) => `"${n}"`).join(', ')} in this reply did not run, ` +

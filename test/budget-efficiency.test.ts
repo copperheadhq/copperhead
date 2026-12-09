@@ -410,13 +410,22 @@ describe('batching guidance in the system prompt (AC-15.5)', () => {
 
 describe('Anthropic prompt caching (AC-15.14, AC-15.15)', () => {
   it('marks three cache_control breakpoints and counts cached tokens', async () => {
-    const create = vi.fn().mockResolvedValue({
+    // The provider streams (AC-3.26): the request it sends and the final
+    // message it reads are the same contract as a plain create.
+    const finalMessage = {
       content: [{ type: 'text', text: 'ok' }],
+      stop_reason: 'end_turn',
       usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 90, cache_creation_input_tokens: 5 },
-    });
+    };
+    const create = vi.fn().mockImplementation(() => ({
+      on() {
+        return this;
+      },
+      finalMessage: () => Promise.resolve(finalMessage),
+    }));
     vi.doMock('@anthropic-ai/sdk', () => ({
       default: class {
-        messages = { create };
+        messages = { stream: create };
       },
     }));
     try {
@@ -448,6 +457,9 @@ describe('Anthropic prompt caching (AC-15.14, AC-15.15)', () => {
       const breakpoints = JSON.stringify(req).match(/"cache_control"/g) ?? [];
       expect(breakpoints).toHaveLength(3);
       expect(turn.usage.inputTokens).toBe(105);
+      // The cached shares stay visible, so a cost can price them separately.
+      expect(turn.usage.cachedInputTokens).toBe(90);
+      expect(turn.usage.cacheWriteTokens).toBe(5);
       expect(turn.usage.outputTokens).toBe(2);
     } finally {
       vi.doUnmock('@anthropic-ai/sdk');

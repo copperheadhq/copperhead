@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.mock('node:fs', async (orig) => {
+  const m = await orig<typeof import('node:fs')>();
+  return { ...m, existsSync: vi.fn(m.existsSync) };
+});
 import { mkdir, mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -320,6 +325,59 @@ describe('kicad-cli binary resolution', () => {
     try {
       expect(await kicadCliVersion()).toBe('9.0.1');
     } finally {
+      process.env.PATH = savedPath;
+    }
+  });
+
+  it('isolates Windows-root discovery from host macOS fallback candidates (Issue #428)', async () => {
+    delete process.env.COPPERHEAD_KICAD_CLI;
+    const winRoot = path.join(dir, 'KiCad-empty');
+    await mkdir(winRoot, { recursive: true });
+
+    // Direct candidate list assertion: passing macosBinaries=[] strips macOS fallbacks
+    expect(defaultFallbackBinaries([winRoot], []).some((c) => c.startsWith('/Applications/'))).toBe(false);
+    expect(defaultFallbackBinaries([winRoot]).some((c) => c.startsWith('/Applications/'))).toBe(true);
+
+    const fs = await import('node:fs');
+    const existsSyncMock = vi.mocked(fs.existsSync);
+    existsSyncMock.mockClear();
+
+    // When Windows roots are configured for testing, macOS fallbacks must not be probed
+    setKicadFallbackWinRoots([winRoot]);
+    const savedPath = process.env.PATH;
+    process.env.PATH = dir; // empty directory
+    try {
+      // Must reject with missing error rather than resolving host /Applications/KiCad/KiCad.app
+      await expect(kicadCliVersion()).rejects.toBeInstanceOf(KicadCliMissingError);
+
+      // Verify fallbackAfterMissing() passed macosBinaries=[] so no macOS candidate paths were probed
+      const probedPaths = existsSyncMock.mock.calls.map(([p]) => String(p));
+      // the spy saw the resolver's probes, so the absence check below is not vacuous
+      expect(probedPaths).toContain(winRoot);
+      expect(probedPaths.some((p) => p.startsWith('/Applications/'))).toBe(false);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
+
+  // The production arm of the same switch: with no override set, the macOS
+  // app bundles must still be probed (a KiCad.app install off PATH relies on it).
+  it('keeps the macOS app-bundle candidates in the production fallback (no override set)', async () => {
+    delete process.env.COPPERHEAD_KICAD_CLI;
+    const fs = await import('node:fs');
+    const { existsSync: realExistsSync } = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const existsSyncMock = vi.mocked(fs.existsSync);
+    existsSyncMock.mockClear();
+    // every probe misses, so a KiCad install on the host is never resolved or spawned
+    existsSyncMock.mockImplementation(() => false);
+    const savedPath = process.env.PATH;
+    process.env.PATH = dir; // empty directory: forces fallbackAfterMissing() with no override
+    try {
+      await expect(kicadCliVersion()).rejects.toBeInstanceOf(KicadCliMissingError);
+      const probedPaths = existsSyncMock.mock.calls.map(([p]) => String(p));
+      expect(probedPaths.some((p) => p.startsWith('/Applications/'))).toBe(true);
+    } finally {
+      existsSyncMock.mockImplementation(realExistsSync);
       process.env.PATH = savedPath;
     }
   });
