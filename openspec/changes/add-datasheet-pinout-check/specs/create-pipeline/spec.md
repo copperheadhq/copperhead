@@ -18,7 +18,7 @@ A parts manifest entry MAY carry a `pinout` record: a map from pad number to a r
 
 ### Requirement: Pinout citation is checked offline
 
-The validator SHALL check a `pinout` citation without the network: the cited file SHALL exist inside the repo, and the quote, compared case-insensitively with whitespace runs collapsed, SHALL occur in the file's text (the file itself when it is text, else the `.txt` file beside it). A missing file or an absent quote SHALL be a finding; a PDF with no text beside it SHALL be a warning, not a finding.
+The validator SHALL check a `pinout` citation without the network: the cited file SHALL exist inside the repo, and the quote, compared case-insensitively with whitespace runs collapsed, SHALL occur in the file's text (the file itself when it is text, else `<file>.txt`, e.g. `X.pdf.txt` beside `X.pdf`). A missing file or an absent quote SHALL be a finding; a PDF with no text beside it SHALL be a warning, not a finding.
 
 #### Scenario: Quote found in the extracted text
 
@@ -40,19 +40,14 @@ The validator SHALL check a `pinout` citation without the network: the cited fil
 - **WHEN** `source.file` resolves outside the repo root
 - **THEN** validation reports a finding naming `Y1` and the path
 
-### Requirement: Pinout agrees with symbol and footprint
+### Requirement: Pinout pads agree with the footprint and symbol
 
-For an entry with a `pinout`, the recorded pad numbers SHALL equal the footprint's pad numbers, and every pad not recorded `nc` SHALL have a symbol pin. Where the symbol states a pin's role (a ground name such as `G`, `GND` or `VSS`, a power pin type, a no-connect type, or another non-numeric name for `signal`), it SHALL match the recorded role. Each finding SHALL name the refdes and pads, and up to three symbols in the same library that fit the record.
+For an entry with a `pinout`, the recorded pad numbers SHALL include every electrical pad of the footprint and SHALL all be pads of the footprint; mechanical, heatsink and exposed pads are exempt as in the existing pin-pad check (the record MAY list them, and they never need a symbol pin). Every electrical pad not recorded `nc` SHALL have a symbol pin. Each finding SHALL name the refdes and pads, and up to three symbols in the same library that fit the record.
 
 #### Scenario: Two-pin crystal symbol on a four-pad crystal
 
 - **WHEN** `Y1` uses `Device:Crystal` and the 3225 four-pad footprint, with a pinout recording pads `1` and `3` as `signal` and pads `2` and `4` as `gnd`
-- **THEN** validation reports a finding naming `Y1` and pads `2` and `4` as having no symbol pin, and names `Device:Crystal_GND24` as a symbol that fits
-
-#### Scenario: Ground on the wrong pad
-
-- **WHEN** `Y1` uses `Device:Crystal_GND23` (ground on pins 2 and 3) with the same pinout
-- **THEN** validation reports a finding naming `Y1`, pad `3` recorded `signal` on a ground pin and pad `4` recorded `gnd` on a signal pin, and names `Device:Crystal_GND24`
+- **THEN** validation reports a finding naming `Y1`, pads `3` and `4` as having no symbol pin and pad `2` recorded `gnd` as carrying symbol pin `2`, and names `Device:Crystal_GND24` as a symbol that fits
 
 #### Scenario: Matching record passes
 
@@ -63,6 +58,20 @@ For an entry with a `pinout`, the recorded pad numbers SHALL equal the footprint
 
 - **WHEN** the pinout records pads `1` to `4` and the footprint has pads `1` and `2` only
 - **THEN** validation reports a finding naming `Y1`, the recorded pads and the footprint's pads
+
+#### Scenario: Exempt exposed pad
+
+- **WHEN** a part's footprint has an exposed pad `9` the existing pin-pad check exempts, the symbol has no pin `9`, and the pinout records pad `9` as `gnd`
+- **THEN** validation reports no pad-set finding for pad `9`
+
+### Requirement: Pinout roles agree with the symbol
+
+Where the symbol states a pin's role (a ground name such as `G`, `GND` or `VSS`, a `power_in`/`power_out` type, a `no_connect` type, or another non-numeric name other than `EP` for `signal`), it SHALL match the recorded role; a pin named only by its number states no role. Each finding SHALL name the refdes and pads, and up to three symbols in the same library that fit the record.
+
+#### Scenario: Ground on the wrong pad
+
+- **WHEN** `Y1` uses `Device:Crystal_GND23` (pins named `1`, `G`, `G`, `4`) with a pinout recording pads `1` and `3` as `signal` and pads `2` and `4` as `gnd`
+- **THEN** validation reports a finding naming `Y1` and pad `3` recorded `signal` on a ground pin, reports no role conflict for pad `4` (its pin is named by number), and names `Device:Crystal_GND24`
 
 #### Scenario: Numbered pins carry no role
 
