@@ -32,7 +32,7 @@ When the router is available, the layout-draft stage SHALL complete when every c
 
 #### Scenario: A route that adds a finding goes back to the agent (AC-24.13)
 
-- **WHEN** the route adds a DRC finding, or connects nothing
+- **WHEN** the route adds a DRC finding, or connects nothing while connections are left unrouted
 - **THEN** the board is byte-identical to the pre-route board, the stage is not complete, and the next attempt's prompt names the finding or the connections left
 
 #### Scenario: Exhausted attempts keep the verified board (AC-24.14)

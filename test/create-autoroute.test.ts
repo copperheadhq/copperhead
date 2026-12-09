@@ -41,7 +41,25 @@ const routing = vi.hoisted(() => ({
   stale: null as string | null,
   /** The engine counted nothing unrouted before routing, once it refilled the pours the placed board stores stale. */
   refilled: false,
+  /** The engine found nothing to route and left the board as it was. */
+  unchanged: false,
+  /** The next DRC fails (kicad-cli crashed), as the placed board's own check may. */
+  failNextDrc: false,
 }));
+
+vi.mock('../src/kicad/cli.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/kicad/cli.js')>();
+  return {
+    ...real,
+    runDrc: async (...a: Parameters<typeof real.runDrc>) => {
+      if (routing.failNextDrc) {
+        routing.failNextDrc = false;
+        throw new Error('kicad-cli crashed');
+      }
+      return real.runDrc(...a);
+    },
+  };
+});
 
 vi.mock('../src/agent/loop.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -93,6 +111,7 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     routeBoard: async (...args: Parameters<typeof real.routeBoard>) => {
       routing.routeCalls++;
       const r = await real.routeBoard(args[0], args[1], { ...args[2], adapter: fake, availability: available() });
+      if (routing.unchanged) return { ...r, text: args[1]!, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed' as const, added: { segments: 0, arcs: 0, vias: 0 }, introduced: [] };
       const counted = routing.refilled ? { ...r, unroutedBefore: 0 } : r;
       return routing.stale ? { ...counted, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : counted;
     },
@@ -173,6 +192,8 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     routing.routeCalls = 0;
     routing.stale = null;
     routing.refilled = false;
+    routing.unchanged = false;
+    routing.failNextDrc = false;
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -250,6 +271,31 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       expect(await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8')).toBe(md);
       expect(await readFile(path.join(repo, 'docs', 'CHANGELOG.md'), 'utf8')).toBe(changelog);
       expect(lines).toEqual(['routed: the placed board has no unrouted connection, so the router did not run']);
+      await rm(runDir, { recursive: true, force: true });
+    } finally {
+      await cleanup();
+    }
+  }, 600_000);
+
+  it('when the placed board cannot be checked and routing changes nothing, nothing is labelled or committed (/ship finding 6)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      layout.attempts = [place()];
+      expect((await run(repo, brief)).completed).toContain('layout-draft');
+      const commits = async (): Promise<string> => (await execa('git', ['rev-list', '--count', 'HEAD'], { cwd: repo })).stdout;
+      const [count, md, changelog, board] = [await commits(), await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8'), await readFile(path.join(repo, 'docs', 'CHANGELOG.md'), 'utf8'), await readFile(path.join(repo, PCB), 'utf8')];
+      routing.failNextDrc = true;
+      routing.unchanged = true;
+      const runDir = await mkdtemp(path.join(tmpdir(), 'copperhead-route-unchanged-'));
+      const lines: string[] = [];
+      const step = await routeAfterPlacement({ repoRoot: repo, config: await loadConfig(repo), runDir, log: (l) => lines.push(l) });
+      expect(step).toEqual({ status: 'routed' });
+      expect(await commits()).toBe(count);
+      expect(await readFile(path.join(repo, PCB), 'utf8')).toBe(board);
+      expect(await readFile(path.join(repo, 'docs', 'LAYOUT.md'), 'utf8')).toBe(md);
+      expect(await readFile(path.join(repo, 'docs', 'CHANGELOG.md'), 'utf8')).toBe(changelog);
+      expect(lines).toEqual(['routed: the board has no unrouted connection, and routing left it unchanged']);
       await rm(runDir, { recursive: true, force: true });
     } finally {
       await cleanup();

@@ -167,4 +167,6 @@ export interface RouteResult {
   powerAtMinimum?: string[];
   /** Power nets widening would have widened, when the route with them added a DRC finding and the route without them was kept. */
   widthsDropped?: string[];
+  /** Optional repairs after the route (tidy, stitch, second pass, ground vias) that failed and were dropped, each with why; the route before them was kept. */
+  repairsSkipped?: string[];
 }

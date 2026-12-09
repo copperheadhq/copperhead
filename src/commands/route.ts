@@ -22,6 +22,7 @@ import {
   formatNetClassGaps,
   layoutBudgets,
   routeBoard,
+  worthWriting,
   RouteError,
   type CopperAdded,
   type MissingPiece,
@@ -65,6 +66,8 @@ export interface RouteCommandResult {
   powerAtMinimum?: string[];
   /** Power nets left at their class's width because the route with them wider added DRC findings. */
   widthsDropped?: string[];
+  /** Optional repairs after the route that failed and were dropped, each with why. */
+  repairsSkipped?: string[];
   router: RouterIdentity | null;
   /** What is missing, when no router can run. */
   missing?: MissingPiece[];
@@ -137,6 +140,11 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
   return result;
 }
 
+/** The process exit code: 0 for a full route that adds no DRC finding, 2 when no router can run here, 1 for anything else. */
+export function exitCodeOf(r: RouteCommandResult): 0 | 1 | 2 {
+  return r.ok ? 0 : r.outcome === 'unavailable' ? 2 : 1;
+}
+
 /**
  * The run-end exit path (a scorer reads it, never stdout): `done` for a full,
  * clean route; `router-unavailable` when no router can run here;
@@ -144,11 +152,6 @@ export async function runRoute(repoRoot: string, opts: { write?: boolean } = {})
  * running; `router-error` when routing itself failed; `route-incomplete` for a
  * route left partial or adding a DRC finding.
  */
-/** The process exit code: 0 for a full route that adds no DRC finding, 2 when no router can run here, 1 for anything else. */
-export function exitCodeOf(r: RouteCommandResult): 0 | 1 | 2 {
-  return r.ok ? 0 : r.outcome === 'unavailable' ? 2 : 1;
-}
-
 export function exitPathOf(r: RouteCommandResult): string {
   if (r.ok) return 'done';
   if (r.outcome === 'unavailable') return 'router-unavailable';
@@ -192,9 +195,8 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     if (!(e instanceof RouteError)) throw e;
     return { ...empty(config.board, t0), ok: false, outcome: 'failed', error: e.message, engine, ...(erc !== undefined ? { erc } : {}) };
   }
-  const progress = r.unroutedAfter < r.unroutedBefore;
   const clean = r.introduced.length === 0;
-  let written = Boolean(opts.write) && progress && clean;
+  let written = Boolean(opts.write) && clean && worthWriting(r.unroutedBefore, r.unroutedAfter, before, r.text);
   let error: string | undefined;
   if (written && (await readFile(boardPath, 'utf8')) !== before) {
     // saved while the router ran (in KiCad, say): writing would discard that edit
@@ -227,6 +229,7 @@ async function route(repoRoot: string, opts: { write?: boolean }): Promise<Route
     widened: r.widened ?? {},
     powerAtMinimum: r.powerAtMinimum ?? [],
     widthsDropped: r.widthsDropped ?? [],
+    ...(r.repairsSkipped?.length ? { repairsSkipped: r.repairsSkipped } : {}),
     router: r.identity,
     routedText: r.text,
     wallClockMs: Date.now() - t0,
@@ -244,6 +247,18 @@ async function schematicErc(repoRoot: string, schematic: string | null): Promise
   }
 }
 
+/** Why a route was not written, for the human summary; empty when only --write was missing. */
+function notWrittenReason(r: RouteCommandResult): string {
+  if (r.introduced.length) return ' (the route adds findings)';
+  const before = r.unroutedBefore ?? 0;
+  const after = r.unroutedAfter ?? 0;
+  if (after > before) return ` (the route leaves more connections unrouted than before: ${before} -> ${after})`;
+  if (r.routedText !== undefined && r.beforeText !== undefined && !worthWriting(before, after, r.beforeText, r.routedText)) {
+    return after === 0 ? ' (nothing to route: the board is already routed)' : ' (no progress)';
+  }
+  return ' (pass --write to write it)';
+}
+
 /** The human summary `copperhead route` prints. */
 export function formatRoute(r: RouteCommandResult): string {
   if (r.outcome === 'unavailable' || r.outcome === 'blocked' || (r.outcome === 'failed' && !r.router)) {
@@ -258,7 +273,7 @@ export function formatRoute(r: RouteCommandResult): string {
       ? `wrote ${r.board}`
       : r.error
         ? `board not written: ${r.error}`
-        : 'board not written' + (r.introduced.length ? ' (the route adds findings)' : r.unroutedAfter === r.unroutedBefore ? ' (no progress)' : ' (pass --write to write it)'),
+        : 'board not written' + notWrittenReason(r),
   ];
   const fills = describeFills({ fillsRefreshed: r.fillsRefreshed !== false, fillsNotRefreshed: r.fillsNotRefreshed });
   if (fills) lines.push(`warning: ${fills}`);
@@ -266,6 +281,7 @@ export function formatRoute(r: RouteCommandResult): string {
   if (r.groundVias || r.islandVias) {
     lines.push(`ground pours stitched with ${r.groundVias ?? 0} via(s)${r.islandVias ? `; ${r.islandVias} via(s) join pieces of pour that touched nothing` : ''}`);
   }
+  for (const skipped of r.repairsSkipped ?? []) lines.push(`warning: a repair after the route failed and was dropped (${skipped})`);
   if (r.islandsLeft) lines.push(`warning: ${r.islandsLeft} piece(s) of pour still touch nothing of their net`);
   const widths = describePowerWidths(r);
   if (widths) lines.push(widths);

@@ -3,7 +3,7 @@ import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { routeBoard, dsnHash, describePowerWidths } from '../src/routing-engine/route.js';
+import { routeBoard, dsnHash, describePowerWidths, routerBudget, worthWriting } from '../src/routing-engine/route.js';
 import { findKicadPython } from '../src/routing-engine/discovery.js';
 import { exportDsn, importSes } from '../src/routing-engine/specctra.js';
 import { routerEnv, runProcess } from '../src/routing-engine/process.js';
@@ -334,6 +334,51 @@ describe('dropping routed points after the session import (design D2)', () => {
 });
 
 describe('the route time budget (review #545, finding 4)', () => {
+  it('charges only the router runs to router.timeoutSec (design D9)', async () => {
+    let clock = 1_000_000;
+    const budget = routerBudget(300, () => clock);
+    expect(budget.secondsLeft()).toBe(300);
+    // export, DRC and refills between runs are not charged
+    clock += 50_000;
+    expect(budget.secondsLeft()).toBe(300);
+    await budget.charge(async () => {
+      clock += 120_500;
+    });
+    expect(budget.secondsLeft()).toBe(179);
+    expect(budget.msLeft()).toBe(179_500);
+    // a run that throws is charged too
+    await expect(
+      budget.charge(async () => {
+        clock += 9_500;
+        throw new Error('router crashed');
+      }),
+    ).rejects.toThrow('router crashed');
+    expect(budget.msLeft()).toBe(170_000);
+  });
+
+  it('gives the first router run all of router.timeoutSec, however long the export took', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { pcb, cleanup } = await project();
+    try {
+      const given: number[] = [];
+      const router: RouterAdapter = {
+        name: 'fake',
+        discover: async () => ({ ok: true, version: 'fake-1' }),
+        route: async (_dsn, ses, opts) => {
+          given.push(opts.timeoutSec);
+          await copyFile(path.join(FIX, 'routed.ses'), ses);
+          return { version: 'fake-1', exitCode: 0, outputTail: '' };
+        },
+      };
+      await routeBoard(pcb, undefined, { adapter: router, availability: available(), config: { timeoutSec: 300 } });
+      // the scratch copy, refill, DRC and export ran first (seconds here), and are not charged
+      expect(given[0]).toBe(300);
+      for (const t of given) expect(t).toBeGreaterThan(0);
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
   it('gives each router run only what is left of router.timeoutSec', async (ctx) => {
     if (!python) return ctx.skip();
     const { pcb, cleanup } = await project();
@@ -350,13 +395,50 @@ describe('the route time budget (review #545, finding 4)', () => {
       };
       await routeBoard(pcb, undefined, { adapter: router, availability: available(), config: { timeoutSec: 300 } });
       expect(given.length).toBeGreaterThan(0);
-      // the scratch copy, refill, DRC and export ran first, out of the same budget
-      for (const t of given) expect(t).toBeLessThan(300);
+      // each later run gets no more than the one before it was given
+      for (let i = 1; i < given.length; i++) expect(given[i]).toBeLessThanOrEqual(given[i - 1]!);
       for (const t of given) expect(t).toBeGreaterThan(0);
     } finally {
       await cleanup();
     }
   }, 300_000);
+});
+
+describe('optional repairs after the route (review #545, /ship finding 3)', () => {
+  it('a repair that fails is dropped and the route before it is kept, named in repairsSkipped', async (ctx) => {
+    if (!python) return ctx.skip();
+    const { pcb, cleanup } = await project();
+    try {
+      const plain = await routeBoard(pcb, undefined, { adapter: fakeRouter('routed.ses'), availability: available() });
+      // the ground-via helper crashes; every other KiCad call runs as usual
+      const run: typeof runProcess = async (file, args, opts) =>
+        args[2] === 'ground' ? { exitCode: 1, stdout: '', stderr: 'Segmentation fault' } : runProcess(file, args, opts);
+      const r = await routeBoard(pcb, undefined, { adapter: fakeRouter('routed.ses'), availability: available(), env: { run } });
+      expect(r.repairsSkipped).toEqual([
+        'ground vias: the ground stitching failed: Segmentation fault',
+        'vias joining pieces of pour: the ground stitching failed: Segmentation fault',
+      ]);
+      expect(r.unroutedAfter).toBe(plain.unroutedAfter);
+      expect(r.introduced).toEqual(plain.introduced);
+      expect(r.added).toEqual({ ...plain.added, vias: plain.added.vias - (plain.groundVias ?? 0) - (plain.islandVias ?? 0) });
+      expect(plain.repairsSkipped).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+});
+
+describe('worthWriting (review #545, /ship finding 1)', () => {
+  it('writes a route that connects something, or leaves nothing unrouted and changes the board', () => {
+    expect(worthWriting(5, 2, 'a', 'b')).toBe(true);
+    expect(worthWriting(5, 0, 'a', 'b')).toBe(true);
+    // pours that only connect the board once refilled: 0 -> 0, refilled text
+    expect(worthWriting(0, 0, 'stale fills', 'refilled')).toBe(true);
+    // an already-routed board the route leaves as it was
+    expect(worthWriting(0, 0, 'same', 'same')).toBe(false);
+    expect(worthWriting(3, 3, 'a', 'b')).toBe(false);
+    expect(worthWriting(3, 4, 'a', 'b')).toBe(false);
+  });
 });
 
 describe('routeBoard without a router', () => {

@@ -18,7 +18,15 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null, stale: null as string | null }));
+const routing = vi.hoisted(() => ({
+  available: true,
+  session: 'routed.ses',
+  python: null as KicadPython | null,
+  during: null as (() => Promise<void>) | null,
+  stale: null as string | null,
+  /** Reshapes the engine's result, for counts KiCad gives only on boards the fixtures do not hold. */
+  alter: null as ((r: import('../src/routing-engine/types.js').RouteResult, before: string) => import('../src/routing-engine/types.js').RouteResult) | null,
+}));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
@@ -39,7 +47,8 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     discoverRouter: async () => available(),
     // routing.stale: the engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits
     routeBoard: async (...a: Parameters<typeof real.routeBoard>) => {
-      const r = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      const routed = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      const r = routing.alter ? routing.alter(routed, a[1]!) : routed;
       return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
     },
   };
@@ -69,6 +78,7 @@ beforeEach(() => {
   routing.session = 'routed.ses';
   routing.during = null;
   routing.stale = null;
+  routing.alter = null;
 });
 
 async function repo(): Promise<string> {
@@ -143,6 +153,48 @@ describe('copperhead route', { timeout: 300_000 }, () => {
     const r = await runRoute(dir, { write: true });
     expect(r).toMatchObject({ ok: false, outcome: 'partial', written: true, unroutedAfter: 2 });
     expect(r.unroutedConnections).toContain('SIG_IN: J1.3 to R1.1');
+  });
+
+  it('--write writes a board whose pours only connect it once refilled (/ship finding 1)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    // the engine, on refilled pours, counts nothing unrouted before or after; the refilled board differs from the file
+    routing.alter = (r) => ({ ...r, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed' });
+    const dir = await repo();
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ ok: true, outcome: 'routed', written: true, unroutedBefore: 0, unroutedAfter: 0 });
+    expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(r.routedText);
+    expect(formatRoute(r)).toContain(`wrote ${BOARD}`);
+  });
+
+  it('does not rewrite a board that is already routed, and says so (/ship finding 1)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    routing.alter = (r, before) => ({ ...r, text: before, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed', added: { segments: 0, arcs: 0, vias: 0 } });
+    const dir = await repo();
+    const start = await readFile(path.join(dir, BOARD), 'utf8');
+    const r = await runRoute(dir, { write: true });
+    expect(r).toMatchObject({ ok: true, outcome: 'routed', written: false });
+    expect(await readFile(path.join(dir, BOARD), 'utf8')).toBe(start);
+    expect(formatRoute(r)).toContain('board not written (nothing to route: the board is already routed)');
+  });
+
+  it('a route that leaves more unrouted than before is not offered for --write (/ship finding 9)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    routing.session = 'partial.ses';
+    routing.alter = (r) => ({ ...r, unroutedBefore: 1 });
+    const dir = await repo();
+    const r = await runRoute(dir, {});
+    expect(r).toMatchObject({ written: false, unroutedBefore: 1, unroutedAfter: 2 });
+    expect(formatRoute(r)).toContain('board not written (the route leaves more connections unrouted than before: 1 -> 2)');
+    expect(formatRoute(r)).not.toContain('pass --write');
+  });
+
+  it('names a repair that failed and was dropped (/ship finding 3)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    routing.alter = (r) => ({ ...r, repairsSkipped: ['ground vias: the ground stitching failed: Segmentation fault'] });
+    const dir = await repo();
+    const r = await runRoute(dir, {});
+    expect(r.repairsSkipped).toEqual(['ground vias: the ground stitching failed: Segmentation fault']);
+    expect(formatRoute(r)).toContain('warning: a repair after the route failed and was dropped (ground vias: the ground stitching failed: Segmentation fault)');
   });
 
   it('no router: outcome unavailable, nothing written, what to install named', async () => {

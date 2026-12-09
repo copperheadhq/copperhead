@@ -29,13 +29,19 @@ import { autoRoute } from './route.js';
 
 /**
  * The schematic netlist's net names, as the board and net-class patterns name
- * them, or null when no schematic is configured or on disk (AC-24.20).
+ * them, or null when no schematic is configured or on disk, or KiCad cannot
+ * export its netlist (an empty or half-edited schematic, a timeout): the
+ * constraint's nets are then taken as given (AC-24.20).
  */
 async function schematicNetNames(ctx: RunContext): Promise<Set<string> | null> {
   if (!ctx.config.schematic) return null;
   const sch = path.join(ctx.repoRoot, ctx.config.schematic);
   if (!existsSync(sch)) return null;
-  return new Set(parseNetlist(await exportNetlist(sch)).nets.keys());
+  try {
+    return new Set(parseNetlist(await exportNetlist(sch)).nets.keys());
+  } catch {
+    return null;
+  }
 }
 
 /**

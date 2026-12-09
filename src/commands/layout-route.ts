@@ -27,6 +27,7 @@ import {
   routeBoard,
   RouteError,
   RouterUnavailableError,
+  worthWriting,
   type RouterAdapter,
   type MissingPiece,
   type RouterAvailability,
@@ -219,7 +220,12 @@ export async function routeAfterPlacement(opts: {
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
-  if (result.unroutedAfter > 0 && result.unroutedAfter >= result.unroutedBefore) {
+  // nothing unrouted, and routing changed nothing (the placed board's DRC
+  // could not run above): already routed, so nothing to label or commit
+  if (result.unroutedAfter === 0 && !worthWriting(result.unroutedBefore, result.unroutedAfter, before, result.text)) {
+    return alreadyRouted('the board has no unrouted connection, and routing left it unchanged');
+  }
+  if (!worthWriting(result.unroutedBefore, result.unroutedAfter, before, result.text)) {
     const failure =
       `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
       `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;

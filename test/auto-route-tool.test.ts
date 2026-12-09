@@ -18,7 +18,16 @@ import { seededKicadConfig } from './helpers.js';
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
 const BOARD = 'demo-board.kicad_pcb';
 
-const routing = vi.hoisted(() => ({ available: true, session: 'routed.ses', python: null as KicadPython | null, during: null as (() => Promise<void>) | null, stale: null as string | null }));
+const routing = vi.hoisted(() => ({
+  available: true,
+  session: 'routed.ses',
+  python: null as KicadPython | null,
+  during: null as (() => Promise<void>) | null,
+  stale: null as string | null,
+  routeCalls: 0,
+  /** Reshapes the engine's result, for counts KiCad gives only on boards the fixtures do not hold. */
+  alter: null as ((r: import('../src/routing-engine/types.js').RouteResult, before: string) => import('../src/routing-engine/types.js').RouteResult) | null,
+}));
 vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/routing-engine/index.js')>();
   const fake: RouterAdapter = {
@@ -39,7 +48,9 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     discoverRouter: async () => available(),
     // routing.stale: the engine could not refill the pours (an older kicad-cli), which CI's KiCad never hits
     routeBoard: async (...a: Parameters<typeof real.routeBoard>) => {
-      const r = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      routing.routeCalls++;
+      const routed = await real.routeBoard(a[0], a[1], { ...a[2], adapter: fake, availability: available() });
+      const r = routing.alter ? routing.alter(routed, a[1]!) : routed;
       return routing.stale ? { ...r, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : r;
     },
   };
@@ -84,6 +95,8 @@ beforeEach(() => {
   routing.session = 'routed.ses';
   routing.during = null;
   routing.stale = null;
+  routing.routeCalls = 0;
+  routing.alter = null;
 });
 
 async function repoWith(board: string, git = false): Promise<string> {
@@ -224,6 +237,53 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     const repo = await repoWith(start);
     const ctx = await makeCtx(repo, true);
     expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/router made no progress \(2 unrouted before and after\)[\s\S]*- SIG_IN: J1\.3 to R1\.1/);
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+  });
+
+  it('on a board with nothing unrouted, the router does not run and nothing is written (/ship finding 1)', async (t) => {
+    if (!routing.python) return t.skip();
+    const repo = await repoWith(partlyRouted());
+    const first = await makeCtx(repo, true);
+    expect(await dispatchTool(first, 'auto_route', {})).toMatch(/unrouted 2 -> 0/);
+    const routed = await readFile(path.join(repo, BOARD), 'utf8');
+    const ctx = await makeCtx(repo, true);
+    const calls = routing.routeCalls;
+    expect(await dispatchTool(ctx, 'auto_route', {})).toBe(`nothing to route: ${BOARD} has no unrouted connection, so the router did not run and the board was not changed.`);
+    expect(routing.routeCalls).toBe(calls);
+    expect(await readFile(path.join(repo, BOARD), 'utf8')).toBe(routed);
+    expect(ctx.filesTouched.has(BOARD)).toBe(false);
+  });
+
+  it('writes a board whose pours only connect it once refilled, as an edit run_drc must check (/ship finding 1)', async (t) => {
+    if (!routing.python) return t.skip();
+    // in place two connections are open; the engine, on refilled pours, counts none before or after
+    routing.alter = (r) => ({ ...r, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed' });
+    const repo = await repoWith(partlyRouted());
+    const ctx = await makeCtx(repo, true);
+    expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/^routed with fake fake-1: .*unrouted 0 -> 0\./);
+    expect(await readFile(path.join(repo, BOARD), 'utf8')).not.toBe(partlyRouted());
+    expect(ctx.filesTouched.has(BOARD)).toBe(true);
+  });
+
+  it('a route that changes nothing on a board with nothing unrouted once refilled writes nothing, and is not a failure (/ship finding 1)', async (t) => {
+    if (!routing.python) return t.skip();
+    routing.alter = (r, before) => ({ ...r, text: before, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed', added: { segments: 0, arcs: 0, vias: 0 } });
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    expect(await dispatchTool(ctx, 'auto_route', {})).toBe(`nothing to route: ${BOARD} has no unrouted connection once its pours are refilled, and routing left it unchanged.`);
+    expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+    expect(ctx.filesTouched.has(BOARD)).toBe(false);
+  });
+
+  it('a route that leaves more unrouted than before writes nothing and says so', async (t) => {
+    if (!routing.python) return t.skip();
+    routing.session = 'partial.ses';
+    routing.alter = (r) => ({ ...r, unroutedBefore: 1 });
+    const start = partlyRouted();
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/the route leaves more connections unrouted \(1 before, 2 after\)/);
     expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
   });
 

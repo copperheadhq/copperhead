@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layoutConstraintProblem, loadConstraints } from '../src/memory/constraints.js';
@@ -102,6 +103,28 @@ describe('record_constraint with kind and nets (AC-24.19, AC-24.20)', () => {
       expect(res).toContain('constraint trace.min_width_vbus_mm not recorded: the schematic has no net named "VBUS_IN"');
       expect(await loadConstraints(repo)).toEqual(before);
       expect(ctx.ledger.openOfKind('affects-revisit')).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  }, 60_000);
+
+  it('takes the nets as given when KiCad cannot export the schematic\'s netlist (/ship finding 5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const ctx = await makeCtx(repo);
+      // a half-edited schematic: kicad-cli cannot load it, so there is no netlist to check against
+      await writeFile(path.join(repo, ctx.config.schematic!), '(kicad_sch (version 20231120) (generator eeschema)\n  (symbol (lib_id "Device:R"', 'utf8');
+      const res = await dispatchTool(ctx, 'record_constraint', {
+        key: 'trace.min_width_vbus_mm',
+        min: 2,
+        kind: 'track-width',
+        nets: ['VBUS_IN'],
+        source: 'docs/SPEC.md',
+        affects: ['layout'],
+      });
+      expect(res).toContain('constraint trace.min_width_vbus_mm recorded');
+      expect((await loadConstraints(repo))['trace.min_width_vbus_mm']).toMatchObject({ min: 2, kind: 'track-width', nets: ['VBUS_IN'] });
     } finally {
       await cleanup();
     }

@@ -4,7 +4,7 @@
 
 ### Requirement: `auto_route` tool
 
-The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlock, that routes the configured board. It SHALL write the routed board only when the route leaves fewer unrouted connections than before and adds no DRC finding, recording the board as touched so `finish` requires a passing `run_drc`. Otherwise it SHALL write nothing and return the reason.
+The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlock, that routes the configured board. It SHALL write the routed board only when the route adds no DRC finding and connects something or leaves nothing unrouted, recording the board as touched so `finish` requires a passing `run_drc`. Otherwise it SHALL write nothing and return the reason.
 
 #### Scenario: Absent before unlock (AC-24.21)
 
@@ -20,6 +20,8 @@ The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlo
 
 - **WHEN** `auto_route` runs and the router routes none of the remaining connections
 - **THEN** the board's bytes are unchanged, and the result lists the connections still unrouted
+- **WHEN** `auto_route` runs on a board with no unrouted connection
+- **THEN** the router does not run, the board's bytes are unchanged, and the result says there is nothing to route
 
 #### Scenario: Findings the board already had do not block it (AC-24.22b)
 

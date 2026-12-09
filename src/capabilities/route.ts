@@ -5,10 +5,11 @@
  * with the run). Never writes on a failed, blocked or unclean route.
  */
 import { readFile, writeFile } from 'node:fs/promises';
+import { runDrc } from '../kicad/cli.js';
 import { formatViolations } from '../kicad/report.js';
 import { recordRouterRun, type RouterRecord } from '../agent/runmeta.js';
 import type { RunContext } from '../agent/context.js';
-import { describeFills, describeMissing, describePowerWidths, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError } from '../routing-engine/index.js';
+import { describeFills, describeMissing, describePowerWidths, discoverRouter, formatNetClassGaps, layoutBudgets, routeBoard, RouteError, worthWriting } from '../routing-engine/index.js';
 import { markTouched } from './helpers.js';
 
 const blank = (engine: string): Omit<RouterRecord, 'outcome'> => ({
@@ -43,6 +44,12 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
     await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'blocked', detail: why });
     return { ok: false, text: `not routed; the board was not changed. Set these net classes in the project .kicad_pro first:\n${why}` };
   }
+  // nothing unrouted in place: no router run, and no edit for run_drc to owe
+  const placed = await runDrc(boardPath).catch(() => null);
+  if (placed && placed.unrouted === 0) {
+    await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'routed', unroutedBefore: 0, unroutedAfter: 0, detail: 'nothing unrouted; the router did not run' });
+    return { ok: true, text: `nothing to route: ${rel} has no unrouted connection, so the router did not run and the board was not changed.` };
+  }
   const before = await readFile(boardPath, 'utf8');
   let r;
   try {
@@ -71,9 +78,18 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
     await recordRouterRun(runDir, { ...record, outcome: 'failed', detail: `the route adds DRC findings: ${r.introduced.join(', ')}` });
     return { ok: false, text: `not routed; the board was not changed: the route would add DRC findings (${r.introduced.join(', ')}).\n${formatViolations(r.report)}` };
   }
-  if (r.unroutedAfter >= r.unroutedBefore) {
+  // a board whose pours only connect it once refilled is written refilled (design D6)
+  if (!worthWriting(r.unroutedBefore, r.unroutedAfter, before, r.text)) {
+    if (r.unroutedAfter === 0) {
+      await recordRouterRun(runDir, { ...record, detail: 'nothing to route; nothing written' });
+      return { ok: true, text: `nothing to route: ${rel} has no unrouted connection once its pours are refilled, and routing left it unchanged.` };
+    }
+    const what =
+      r.unroutedAfter > r.unroutedBefore
+        ? `the route leaves more connections unrouted (${r.unroutedBefore} before, ${r.unroutedAfter} after)`
+        : `the router made no progress (${r.unroutedBefore} unrouted before and after)`;
     await recordRouterRun(runDir, { ...record, detail: 'no progress; nothing written' });
-    return { ok: false, text: `not routed; the board was not changed: the router made no progress (${r.unroutedBefore} unrouted before and after).${leftText}` };
+    return { ok: false, text: `not routed; the board was not changed: ${what}.${leftText}` };
   }
   if ((await readFile(boardPath, 'utf8')) !== before) {
     const why = `${rel} changed on disk while it was being routed`;
