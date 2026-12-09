@@ -537,6 +537,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.3** With a BOM.md value edited to disagree with the schematic (e.g. wrong resistor value): drift check fails and names the doc, the claim, and the actual value.
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
+- **AC-2.7 (configured board absent)** When the configured PCB path is missing, `check` names the path and exits 1. The JSON result has `ok: false`, `drc: null`, and the path in `boardMissing`. With no board configured, DRC is skipped, `boardMissing` is null, and the other checks determine the exit code.
 
 ### AC-17 · `copperhead explain`
 

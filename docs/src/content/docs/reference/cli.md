@@ -118,16 +118,18 @@ copperhead check
 
 Runs ERC, DRC, doc-drift detection, constraint checks, and OpenSpec validation. Makes **no LLM calls and no network requests**, which is a contract, not a tendency: this is what makes it safe to run in CI and in a pre-commit hook.
 
-ERC and DRC are skipped when no schematic or board is configured, rather than failing.
+ERC and DRC are skipped when no schematic or board is configured. If the configured board file is missing, `check` names the path and exits 1.
 
 `check` also reports copper pour fills, without ever writing the board. It names each pour that has an outline but no fill data and is not marked filled (KiCad marks a pour it filled to nothing as filled). When DRC fails, it refills a scratch copy of the board with KiCad's own filler and, if that clears some of the findings, says the pour fills are stale and how many findings they cause. Refill them in KiCad (press B) and save. A board whose pours were filled by another KiCad version is not flagged unless a refill clears a finding. Neither finding changes the exit code, which DRC already decides.
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Everything agrees. |
-| `1` | At least one check failed, or `kicad-cli` is missing. |
+| `1` | At least one check failed, the configured board file is missing, or `kicad-cli` is missing. |
 
 With `--json`, prints a result object with `ok` plus per-check detail for `erc`, `drc`, `drift`, `openspec`, `constraints`, and `legibility` (findings, counts, skipped and disabled families, and the advisory `score`). Legibility findings never affect the exit code. The `drc` object carries a `fills` object: `stale`, `staleAccountsFor`, `staleZones`, `unfilled`, and `notChecked` when the fills could not be checked: a kicad-cli without zone refill, a board that stores teardrops as zones, a refresh that failed, or, with `unfilled` left empty, a board copperhead could not read.
+
+The `boardMissing` field holds the configured PCB path when the file is missing and is `null` otherwise. When DRC is skipped, `drc` is `null`.
 
 ## `copperhead explain`
 

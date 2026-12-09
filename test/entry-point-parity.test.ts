@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
 import { runCheck } from '../src/commands/check.js';
 import { syncVerify } from '../src/commands/sync.js';
+import { configPath } from '../src/config.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -30,6 +32,40 @@ describe('entry-point results are byte-identical to the CLI --json output', () =
       const direct = JSON.stringify(await runCheck(repo, () => {}), null, 2);
       const res = await cli(repo, ['check']);
       expect(res.stdout.trim()).toBe(direct.trim());
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
+  it('fails check after a configured PCB is renamed and passes verify when the board is unset', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const board = path.join('hardware', 'open-key.kicad_pcb');
+      await rename(path.join(repo, board), path.join(repo, 'hardware/open-key-renamed.kicad_pcb'));
+
+      const missing = await cli(repo, ['check']);
+      expect(missing.exitCode).toBe(1);
+      expect(JSON.parse(missing.stdout)).toMatchObject({
+        ok: false,
+        erc: { ok: true },
+        drc: null,
+        boardMissing: board,
+        drift: { ok: true },
+      });
+
+      const configFile = configPath(repo);
+      const config = JSON.parse(await readFile(configFile, 'utf8'));
+      await writeFile(configFile, JSON.stringify({ ...config, board: null }));
+
+      const schematicOnly = await cli(repo, ['verify']);
+      expect(schematicOnly.exitCode).toBe(0);
+      expect(JSON.parse(schematicOnly.stdout)).toMatchObject({
+        ok: true,
+        erc: { ok: true },
+        drc: null,
+        boardMissing: null,
+      });
     } finally {
       await cleanup();
     }
