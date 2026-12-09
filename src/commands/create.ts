@@ -361,7 +361,7 @@ export const STAGES: Stage[] = [
       return parts !== null && parts.length === 0;
     },
     prompt: () =>
-      'Stage 7: firmware scaffold. Generate firmware/ for the chosen MCU HAL: pins.h generated from PINOUT.md (single source of truth), driver stubs, and one working happy path. If the vendor toolchain is available, the build must pass; if not, note "not compiled here" explicitly in DEVPLAN.md. ' +
+      'Stage 7: firmware scaffold. Generate firmware/ for the chosen MCU HAL: pins.h generated from PINOUT.md (single source of truth), driver stubs, and one working happy path. If the vendor toolchain is available, the build must pass; if not, note "not compiled here" explicitly in DEVPLAN.md under a "## Firmware build status" heading, never under a heading that names bring-up (stage 8 writes the "## Bring-up" section, and a toolchain note there would make that stage look already done). ' +
       'Only if the board has nothing programmable on it (every schematic symbol comes from a stock non-programmable KiCad library: Device, Connector*, Diode*, Transistor_*, Regulator_*, Mechanical, power, Power_Protection, LED, Switch, Jumper, Graphic, Amplifier_Operational, Amplifier_Instrumentation, Comparator, Reference_Voltage, Relay, Timer) do not invent code: write firmware/README.md beginning with the heading "# No firmware" and, below it, why, citing the documents that record it (SPEC.md, SUBSYSTEMS.md). The stage gate reads the schematic: a part from any other library, a project library included, still needs source.',
   },
   {
@@ -577,26 +577,39 @@ async function layoutDraftGap(root: string, docs: string, opts: { drcFailed?: bo
 /** Heading text naming bring-up: "Bring-up", "Bring up", "Bringup", any hyphen (#378). */
 const BRING_UP = /\bbring[-\u2010-\u2014 \u00a0]?up\b/i;
 
+/** The stage-7 toolchain note ("not compiled here"): never a bring-up heading or step (#378). */
+const STAGE7_NOTE = /\bnot[-\u2010-\u2014 \u00a0]+compiled\b/i;
+
+/** A list marker or line holding only a placeholder (TBD, TODO, N/A, none, "-", "..."), not a bring-up step. */
+const PLACEHOLDER_LINE = /^\s*(?:[-*+]|\d+[.)])?\s*(?:tb[adc]|todo|n\/?a|none|-+|\.{3}|\u2026)?[.:]?\s*$/i;
+
+type MarkdownLine = { level: number; text: string; fence?: true };
+
 /**
  * The document's lines, each with its heading level (0 for a non-heading),
  * reading a line inside a fenced code block as content: a `# comment` in a
  * stage-7 shell snippet is not a heading. `unclosedFence` is the 1-based line
  * of a fence the document never closes, so everything after it is code.
+ * Fence opener and closer lines carry `fence`: a delimiter is not content.
  */
-function markdownLines(text: string): { lines: { level: number; text: string }[]; unclosedFence: number | null } {
+function markdownLines(text: string): { lines: MarkdownLine[]; unclosedFence: number | null } {
   let fence: { marker: string; line: number } | null = null;
-  const lines: { level: number; text: string }[] = [];
+  const lines: MarkdownLine[] = [];
   for (const [i, line] of text.split(/\r?\n/).entries()) {
     // a backtick run with another backtick later on the line is inline code, not a fence
     const marker = /^ {0,3}(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
     const h = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/.exec(line);
     if (fence) {
       // closed only by the same character, at least as long, with nothing after it
-      if (marker && marker[0] === fence.marker[0] && marker.length >= fence.marker.length && !line.trim().slice(marker.length).trim()) fence = null;
-      lines.push({ level: 0, text: line });
+      if (marker && marker[0] === fence.marker[0] && marker.length >= fence.marker.length && !line.trim().slice(marker.length).trim()) {
+        fence = null;
+        lines.push({ level: 0, text: line, fence: true });
+      } else {
+        lines.push({ level: 0, text: line });
+      }
     } else if (marker) {
       fence = { marker, line: i + 1 };
-      lines.push({ level: 0, text: line });
+      lines.push({ level: 0, text: line, fence: true });
     } else {
       lines.push(h ? { level: h[1]!.length, text: h[2] ?? '' } : { level: 0, text: line });
     }
@@ -614,8 +627,12 @@ export async function devplanGap(root: string, docs: string): Promise<string | n
   const devplanDoc = path.posix.join(docs, 'DEVPLAN.md');
   const p = path.join(root, devplanDoc);
   if (!existsSync(p)) return `${devplanDoc} does not exist`;
-  const { lines, unclosedFence } = markdownLines(await readFile(p, 'utf8'));
-  const starts = lines.flatMap((l, i) => (l.level && BRING_UP.test(l.text) ? [i] : []));
+  // HTML comments are blanked before headings are read (a commented-out heading is no heading),
+  // keeping their line breaks so line numbers stay right (as the Draft quality gate strips comments)
+  const text = (await readFile(p, 'utf8')).replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\r\n]/g, ''));
+  const { lines, unclosedFence } = markdownLines(text);
+  // a heading carrying the stage-7 "not compiled here" note is not the bring-up section
+  const starts = lines.flatMap((l, i) => (l.level && BRING_UP.test(l.text) && !STAGE7_NOTE.test(l.text) ? [i] : []));
   if (!starts.length) {
     // the model can see its heading in the file, so name the fence that hides it
     if (unclosedFence !== null) {
@@ -623,18 +640,16 @@ export async function devplanGap(root: string, docs: string): Promise<string | n
     }
     return `${devplanDoc} has no "## Bring-up" heading (a Markdown heading line; bold text or another section name does not count)`;
   }
-  // HTML comments and thematic breaks are not bring-up steps (as the Draft quality gate strips comments)
+  // thematic breaks, placeholders, fence delimiters and the stage-7 note are not bring-up steps
   const hasContent = (start: number): boolean => {
-    const body: string[] = [];
     for (const l of lines.slice(start + 1)) {
       if (l.level && l.level <= lines[start]!.level) break;
-      if (!l.level) body.push(l.text);
+      if (l.level || l.fence) continue;
+      const t = l.text;
+      if (!t.trim() || PLACEHOLDER_LINE.test(t) || STAGE7_NOTE.test(t)) continue;
+      if (!/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(t)) return true;
     }
-    return body
-      .join('\n')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .split('\n')
-      .some((t) => t.trim() && !/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(t));
+    return false;
   };
   return starts.some(hasContent) ? null : `${devplanDoc} has a "## Bring-up" heading with nothing under it`;
 }

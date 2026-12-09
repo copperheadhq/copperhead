@@ -796,6 +796,73 @@ describe('devplan bring-up heading and failure detail (#378)', () => {
   });
 });
 
+describe('devplan: the stage-7 note, placeholders and comments are not bring-up (#378)', () => {
+  const write = async (root: string, text: string) => {
+    await mkdir(path.join(root, DOCS), { recursive: true });
+    await writeFile(path.join(root, DOCS, 'DEVPLAN.md'), text, 'utf8');
+  };
+  const empty = 'docs/DEVPLAN.md has a "## Bring-up" heading with nothing under it';
+
+  it('returns false when the stage-7 note is the bring-up heading itself', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# DEVPLAN\n\n## Firmware bring-up: not compiled here\n\nThe vendor toolchain is not installed.\n');
+      expect(await stageNamed('devplan')(root, DOCS)).toBe(false);
+      expect(await devplanGap(root, DOCS)).toContain('docs/DEVPLAN.md has no "## Bring-up" heading');
+    });
+  });
+
+  it('returns false when the only line under a bring-up heading is the stage-7 note', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# DEVPLAN\n\n## Firmware bring-up\n\nNot compiled here: the vendor toolchain is not installed.\n');
+      expect(await stageNamed('devplan')(root, DOCS)).toBe(false);
+      expect(await devplanGap(root, DOCS)).toBe(empty);
+    });
+  });
+
+  it('returns true when a bring-up section holds a real step beside the stage-7 note', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# DEVPLAN\n\n## Firmware bring-up\n\n1. Measure the 3.3 V rail.\n\nFirmware not compiled here.\n');
+      expect(await stageNamed('devplan')(root, DOCS)).toBe(true);
+    });
+  });
+
+  it('the stage-7 prompt puts the note under "## Firmware build status", not a bring-up heading', () => {
+    const firmware = STAGES.find((s) => s.name === 'firmware')!;
+    const prompt = firmware.prompt('brief', 'docs');
+    expect(prompt).toContain('note "not compiled here" explicitly in DEVPLAN.md under a "## Firmware build status" heading');
+    expect(prompt).toContain('never under a heading that names bring-up');
+  });
+
+  it('returns the empty-section detail when the bring-up section holds only a placeholder or an empty fence', async () => {
+    await withTmpDir(async (root) => {
+      for (const doc of ['## Bring-up\n\nTBD\n', '## Bring-up\n\n-\n', '## Bring-up\n\n```\n```\n', '## Bring-up\n\n- TODO\n\n...\n']) {
+        await write(root, doc);
+        expect(await stageNamed('devplan')(root, DOCS), doc).toBe(false);
+        expect(await devplanGap(root, DOCS), doc).toBe(empty);
+      }
+    });
+  });
+
+  it('returns false when the bring-up heading sits inside an HTML comment', async () => {
+    await withTmpDir(async (root) => {
+      for (const doc of ['# DEVPLAN\n\n<!--\n## Bring-up\n-->\n', '# DEVPLAN\n\n<!--\n## Bring-up\n-->\n\nRisks: the LDO may run hot.\n']) {
+        await write(root, doc);
+        expect(await stageNamed('devplan')(root, DOCS), doc).toBe(false);
+        expect(await devplanGap(root, DOCS), doc).toContain('docs/DEVPLAN.md has no "## Bring-up" heading');
+      }
+    });
+  });
+
+  it('keeps the unclosed-fence line number right after a multi-line comment', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# DEVPLAN\n\n<!--\nnotes\n-->\n\n```sh\nidf.py build\n\n## Bring-up\n\n1. Measure the 3.3 V rail.\n');
+      expect(await devplanGap(root, DOCS)).toBe(
+        'docs/DEVPLAN.md has a code fence opened at line 7 that is never closed, so everything after it (including any "## Bring-up") reads as code',
+      );
+    });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Stage 4: schematic — legibility joins the contract (AC-16.22)
 // ---------------------------------------------------------------------------
