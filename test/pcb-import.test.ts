@@ -94,47 +94,6 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.outline[0]).toEqual({ x: 0, y: 0 });
   });
 
-  /** The board with its outline drawn as lines, each from one point to another, in place of its rectangle. */
-  const withOutline = (...edges: Array<[string, string]>) =>
-    board.replace(
-      board.slice(board.indexOf('\t(gr_rect'), board.indexOf('\t(segment')),
-      edges.map(([a, b]) => `\t(gr_line (start ${a}) (end ${b}) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))\n`).join(''),
-    );
-  const OPEN_EDGES = 'edge cuts that do not close into rings are not imported';
-
-  it('closes an outline whose edges miss each other by less than KiCad joins', () => {
-    // The right edge starts 33 nm short of the corner, as an edge does in KiCad's cm5_minima demo board.
-    const one = imported(withOutline(['0 0', '30 0'], ['29.999967 0', '30 20'], ['30 20', '0 20'], ['0 20', '0 0']));
-    const other = imported(withOutline(['0 20', '30 20'], ['30 20', '29.999967 0'], ['0 0', '0 20'], ['30 0', '0 0']));
-    // The two ends are one corner: the lesser of them by x and then y, whichever the file draws first.
-    expect(one.board.outline).toEqual([
-      { x: 0, y: 0 },
-      { x: 0, y: 20_000_000 },
-      { x: 30_000_000, y: 20_000_000 },
-      { x: 29_999_967, y: 0 },
-    ]);
-    expect(other.board.outline).toEqual(one.board.outline);
-    expect(one.board.lossy).not.toContain(OPEN_EDGES);
-  });
-
-  it('joins edge cut ends as far apart as KiCad does, 0.01 mm, and no farther', () => {
-    const startingAt = (corner: string) => withOutline(['0 0', '30 0'], [corner, '30 20'], ['30 20', '0 20'], ['0 20', '0 0']);
-    expect(imported(startingAt('29.99 0')).board.outline).toHaveLength(4);
-    expect(() => imported(startingAt('29.989999 0'))).toThrow('no closed board outline on Edge.Cuts');
-  });
-
-  it('leaves an outline that closes exactly as it is when a stray edge ends near it', () => {
-    const closed: Array<[string, string]> = [['0 0', '30 0'], ['30 0', '30 20'], ['30 20', '0 20'], ['0 20', '0 0']];
-    // Drawn first, and ending 33 nm from a corner of the outline.
-    const near = imported(withOutline(['40 0', '30.000033 0'], ...closed));
-    expect(near.board.outline).toEqual(li.board.outline);
-    expect(near.board.lossy).toContain(OPEN_EDGES);
-    // Shorter than the distance KiCad joins across: its own two ends do not make it a ring.
-    const short = imported(withOutline(['40 0', '40.005 0'], ...closed));
-    expect(short.board.outline).toEqual(li.board.outline);
-    expect(short.board.lossy).toContain(OPEN_EDGES);
-  });
-
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
@@ -182,6 +141,47 @@ describe('importing a KiCad board into a layout input', () => {
     const b = imported(anonymous.replace(anchor, anchor + fill));
     expect(Object.keys(b.routing.zones)).toEqual(Object.keys(a.routing.zones));
     expect(placementDiff(a, { input: b }).copper).toBeUndefined();
+  });
+
+  /** The board with its outline drawn as lines, each from one point to another, in place of its rectangle. */
+  const withOutline = (...edges: Array<[string, string]>) =>
+    board.replace(
+      board.slice(board.indexOf('\t(gr_rect'), board.indexOf('\t(segment')),
+      edges.map(([a, b]) => `\t(gr_line (start ${a}) (end ${b}) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))\n`).join(''),
+    );
+  const OPEN_EDGES = 'edge cuts that do not close into rings are not imported';
+
+  it('closes an outline whose edges miss each other by less than KiCad joins', () => {
+    // The right edge starts 33 nm short of the corner, as an edge does in KiCad's cm5_minima demo board.
+    const one = imported(withOutline(['0 0', '30 0'], ['29.999967 0', '30 20'], ['30 20', '0 20'], ['0 20', '0 0']));
+    const other = imported(withOutline(['0 20', '30 20'], ['30 20', '29.999967 0'], ['0 0', '0 20'], ['30 0', '0 0']));
+    // The two ends are one corner: the lesser of them by x and then y, whichever the file draws first.
+    expect(one.board.outline).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 20_000_000 },
+      { x: 30_000_000, y: 20_000_000 },
+      { x: 29_999_967, y: 0 },
+    ]);
+    expect(other.board.outline).toEqual(one.board.outline);
+    expect(one.board.lossy).not.toContain(OPEN_EDGES);
+  });
+
+  it('joins edge cut ends as far apart as KiCad does, 0.01 mm, and no farther', () => {
+    const startingAt = (corner: string) => withOutline(['0 0', '30 0'], [corner, '30 20'], ['30 20', '0 20'], ['0 20', '0 0']);
+    expect(imported(startingAt('29.99 0')).board.outline).toHaveLength(4);
+    expect(() => imported(startingAt('29.989999 0'))).toThrow('no closed board outline on Edge.Cuts');
+  });
+
+  it('leaves an outline that closes exactly as it is when a stray edge ends near it', () => {
+    const closed: Array<[string, string]> = [['0 0', '30 0'], ['30 0', '30 20'], ['30 20', '0 20'], ['0 20', '0 0']];
+    // Drawn first, and ending 33 nm from a corner of the outline.
+    const near = imported(withOutline(['40 0', '30.000033 0'], ...closed));
+    expect(near.board.outline).toEqual(li.board.outline);
+    expect(near.board.lossy).toContain(OPEN_EDGES);
+    // Shorter than the distance KiCad joins across: its own two ends do not make it a ring.
+    const short = imported(withOutline(['40 0', '40.005 0'], ...closed));
+    expect(short.board.outline).toEqual(li.board.outline);
+    expect(short.board.lossy).toContain(OPEN_EDGES);
   });
 
   it('says that it leaves out edge cuts it cannot sample', () => {
