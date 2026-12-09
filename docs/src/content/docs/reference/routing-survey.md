@@ -18,23 +18,23 @@ The renders show every copper layer, front silkscreen and the board edge, with p
 
 ## Results
 
-Routing the eleven boards from stripped took copperhead from 1816 connections to route down to 115 (1701 routed, 94%), with no DRC finding added on nine of them. "Clean" means the route added no DRC finding the stripped board did not already have: findings are matched one by one, and an island of pour by its zone, so a route may not leave any zone with more islands than it had. `copperhead route --write` and the agent's `auto_route` write any clean route that connects something; the layout step of `copperhead create` writes a clean route too, and when it is partial, Draft quality names the connections left.
+Routing the eleven boards from stripped took copperhead from 1816 connections to route down to 119 (1697 routed, 93%), with no DRC finding added on ten of them. "Clean" means the route added no DRC finding the stripped board did not already have: findings are matched one by one, and an island of pour by its zone, so a route may not leave any zone with more islands than it had. `copperhead route --write` and the agent's `auto_route` write any clean route that connects something; the layout step of `copperhead create` writes a clean route too, and when it is partial, Draft quality names the connections left.
 
 | Board | Layers | Parts | Connections routed | Result | Track length (routed / published) | Vias (routed / published) | Time |
 |---|---|---|---|---|---|---|---|
-| [5 V variable-frequency 555 oscillator](#555) | 2 | 30 | 34 / 34 (100%) | complete, clean | 181 mm / 185 mm | 108 / 18 | 50 s |
-| [Quiet Orbit QO-R1 ambient lamp](#quiet-orbit) | 2 | 27 | 31 / 31 (100%) | complete, clean | 359 mm / 384 mm | 107 / 24 | 47 s |
-| [TPS5430 12 V to 5 V buck converter](#tps5430) | 2 | 37 | 35 / 35 (100%) | complete, clean | 242 mm / 262 mm | 94 / 178 | 71 s |
-| [HassRoomSensor](#hass-room-sensor) | 2 | 31 | 67 / 67 (100%) | complete, clean | 509 mm / 604 mm | 36 / 67 | 47 s |
-| [ESP32-C3-DevKit-Lipo Rev D](#esp32-c3) | 2 | 61 | 72 / 84 (85%) | partial, clean | 701 mm / 1096 mm | 79 / 88 | 404 s |
-| [STM32 portable data logger](#stm32-logger) | 4 | 90 | 123 / 164 (75%) | partial, clean | 1556 mm / 1985 mm | 175 / 213 | 440 s |
-| [OpenEVSE Plus v6.5.1](#openevse) | 6 | 111 | 161 / 161 (100%) | complete, clean | 1222 mm / 1146 mm | 62 / 161 | 93 s |
-| [BMS C1](#bms-c1) | 4 | 210 | 274 / 290 (94%) | adds findings | 3016 mm / 2950 mm | 235 / 805 | 951 s |
-| [HealthyPi Move](#healthypi) | 6 | 88 | 166 / 188 (88%) | partial, clean | 1759 mm / 2354 mm | 215 / 186 | 1295 s |
-| [moteus x1](#moteus-x1) | 6 | 187 | 240 / 263 (91%) | adds findings | 1926 mm / 2295 mm | 200 / 1087 | 2630 s |
-| [HackRF One](#hackrf-one) | 4 | 437 | 498 / 499 (99%) | partial, clean | 8226 mm / 9047 mm | 466 / 498 | 1620 s |
+| [5 V variable-frequency 555 oscillator](#555) | 2 | 30 | 34 / 34 (100%) | complete, clean | 181 mm / 185 mm | 108 / 18 | 23 s |
+| [Quiet Orbit QO-R1 ambient lamp](#quiet-orbit) | 2 | 27 | 31 / 31 (100%) | complete, clean | 359 mm / 384 mm | 107 / 24 | 25 s |
+| [TPS5430 12 V to 5 V buck converter](#tps5430) | 2 | 37 | 35 / 35 (100%) | complete, clean | 242 mm / 262 mm | 94 / 178 | 28 s |
+| [HassRoomSensor](#hass-room-sensor) | 2 | 31 | 67 / 67 (100%) | complete, clean | 509 mm / 604 mm | 36 / 67 | 25 s |
+| [ESP32-C3-DevKit-Lipo Rev D](#esp32-c3) | 2 | 61 | 72 / 84 (85%) | partial, clean | 701 mm / 1096 mm | 79 / 88 | 123 s |
+| [STM32 portable data logger](#stm32-logger) | 4 | 90 | 123 / 164 (75%) | partial, clean | 1556 mm / 1985 mm | 175 / 213 | 365 s |
+| [OpenEVSE Plus v6.5.1](#openevse) | 6 | 111 | 161 / 161 (100%) | complete, clean | 1222 mm / 1146 mm | 62 / 161 | 81 s |
+| [BMS C1](#bms-c1) | 4 | 210 | 270 / 290 (93%) | partial, clean | 3029 mm / 2950 mm | 255 / 805 | 412 s |
+| [HealthyPi Move](#healthypi) | 6 | 88 | 166 / 188 (88%) | partial, clean | 1759 mm / 2354 mm | 215 / 186 | 1247 s |
+| [moteus x1](#moteus-x1) | 6 | 187 | 240 / 263 (91%) | adds findings | 1926 mm / 2295 mm | 204 / 1087 | 2280 s |
+| [HackRF One](#hackrf-one) | 4 | 437 | 498 / 499 (99%) | partial, clean | 8226 mm / 9047 mm | 466 / 498 | 752 s |
 
-Times are wall clock with up to six routes running on the machine at once, so most are slow; HealthyPi Move's (1295 s) ran nearly alone. The router's input and session were the same on two runs of every board.
+Times are wall clock on a 10-core Mac with three routes running at once. Routed beside moteus x1, HackRF One and HealthyPi Move each passed the router's 30-minute limit, so their times are from a second run, the two of them at once. The router's input and session were the same on two runs of every board.
 
 ### Since the first survey
 
@@ -49,13 +49,13 @@ The first version of this page routed the same stripped boards with copperhead b
 | OpenEVSE Plus | 161 / 161 | 161 / 161 | complete, clean | complete, clean |
 | ESP32-C3-DevKit-Lipo | 75 / 84 | 72 / 84 | partial, clean | partial, clean |
 | STM32 data logger | 124 / 164 | 123 / 164 | partial, clean | partial, clean |
-| BMS C1 | 273 / 290 | 274 / 290 | partial, clean | partial, adds findings |
+| BMS C1 | 273 / 290 | 270 / 290 | partial, clean | partial, clean |
 | HealthyPi Move | 163 / 188 | 166 / 188 | partial, clean | partial, clean |
 | moteus x1 | 231 / 263 | 240 / 263 | partial, adds findings | partial, adds findings |
 | HackRF One | 492 / 499 | 498 / 499 | partial, adds findings | **partial, clean** |
 
 - **HackRF One** is clean now: its plane layers no longer carry two-thirds of the route, its pads' own clearance reaches the router, and a zero-length segment DRC read as crossing tracks is dropped.
-- **BMS C1**'s route is no worse (32 isolated pieces of pour on the stripped board, 10 after), but at least one zone ends with an island it did not have, which the stricter judgement now counts.
+- **BMS C1** keeps its wider power tracks (VIN and SW at 0.5 mm) and stays clean: vias joined 10 pieces of pour that would otherwise be isolated, so no zone ends with an island it did not have. It routes 270 connections, three fewer than at first.
 - **ESP32-C3** loses three connections to its wider power tracks.
 - Outside this survey, copperbench's DMX baseboard went from a complete route refused for three starved pads to complete and clean (78 / 78).
 
@@ -72,20 +72,20 @@ The first version of this page routed the same stripped boards with copperhead b
 | ESP32-C3-DevKit-Lipo | 0.127 / 0.254 / 1.016 | 0.127 / 0.127 / 0.508 | 41% / 15% | 34 of 34 | 2-layer | 79 / 88 |
 | STM32 data logger | 0.2 / 0.2 / 0.8 | 0.2 / 0.2 / 0.8 | 20% / 24% | 1 of 60 | 0% / 0% | 175 / 213 |
 | OpenEVSE Plus | 0.2 / 0.3 / 1.27 | 0.2 / 0.2 / 0.5 | 41% / 11% | 68 of 71 | 47% / 43% | 62 / 161 |
-| BMS C1 | 0.2 / 0.25 / 0.5 | 0.25 / 0.25 / 0.4 | 25% / 8% | 41 of 113 | 4% / 0% | 235 / 805 |
+| BMS C1 | 0.2 / 0.25 / 0.5 | 0.25 / 0.25 / 0.5 | 25% / 9% | 40 of 112 | 4% / 0% | 255 / 805 |
 | HealthyPi Move | 0.152 / 0.2 / 0.3 | 0.2 / 0.2 / 0.3 | 0% / 0% | 32 of 74 | 54% / 25% | 215 / 186 |
-| moteus x1 | 0.152 / 0.254 / 0.4 | 0.152 / 0.152 / 0.384 | 4% / 0% | 83 of 89 | 14% / 28% | 200 / 1087 |
+| moteus x1 | 0.152 / 0.254 / 0.4 | 0.152 / 0.152 / 0.384 | 4% / 0% | 83 of 89 | 14% / 28% | 204 / 1087 |
 | HackRF One | 0.152 / 0.203 / 1.27 | 0.127 / 0.127 / 0.293 | 10% / 0% | 318 of 318 | 2% / 1% | 466 / 498 |
 
 - **Power nets are routed wider, not as wide as their makers'.**
   - A power net still in the Default class gets the widest of the board's predefined track widths that fits its smallest pad, up to 1 mm, or twice the class width on a board with none: TPS5430's supplies at 0.5 mm (its maker: 1.0 to 2.5 mm), the 555's and OpenEVSE's at 0.4 to 0.5 mm.
-  - When the widened route adds a DRC finding, the board is routed again at class widths and the better route kept (BMS C1 and the DMX baseboard), and the output names the nets left narrow.
+  - When the widened route adds a DRC finding, the board is routed again at class widths and the better route kept (the DMX baseboard), and the output names the nets left narrow.
   - Makers also widen signal tracks; copperhead does not, so "nets routed narrower" stays high on boards with one minimum-width class (HackRF One, ESP32-C3).
   - A net in a class the designer chose keeps that width (the STM32 logger's Power and Rail classes). To be sure of a width, put the net in a class of it, or record a track-width constraint, which blocks the route until the class meets it.
 - **Plane layers are kept for planes.** An inner layer at least 80% poured costs three times as much to route on: HackRF One's inner layers carry 1% of the route (2% for its maker, 64% before), moteus x1's 28% (14%, 68% before). HealthyPi Move, whose maker routes half its length inside poured inner layers, now routes a quarter there.
 - **Ground pours are stitched.** Ground pours on two or more layers get a grid of vias (2 to 5 mm, from the board's size): 84 to 97 on the small boards, whose makers placed 18 to 178 vias in all. A grid via is never placed in another net's pour, so a board whose other layers are poured with other nets (HackRF One) gets almost none.
 
-Scored by copperbench's router-track rules, where a strict pass means fully routed and no DRC finding added, the published boards pass on 8 of 11 boards and copperhead's routes on 5. Completion is 99.4% for the published boards and 93.7% for copperhead.
+Scored by copperbench's router-track rules, where a strict pass means fully routed and no DRC finding added, the published boards pass on 8 of 11 boards and copperhead's routes on 5. Completion is 99.4% for the published boards and 93.4% for copperhead.
 
 ## What these boards changed in the router
 
@@ -112,10 +112,10 @@ Each fix below came from one of these boards failing, and each is now part of ev
 
 ## Known limits
 
-- **Pour pieces connected to nothing** remain where no via fits: moteus x1, whose inner layers are all split pours, ends with 34 isolated pieces against its stripped board's 28, so its route is not written. KiCad's island removal on those zones is the designer's call.
+- **Pour pieces connected to nothing** remain where no via fits: moteus x1, whose inner layers are all split pours, ends with 32 isolated pieces against its stripped board's 28, so its route is not written. KiCad's island removal on those zones is the designer's call.
 - **Power widths are a heuristic.** They come from net names and pin types, not from the current a net carries; on dense boards they cost connections (ESP32-C3: 72 of 84, 75 at class widths).
 - **Not every connection routes.** Five boards routed completely; the other six were left with between 0.2% (HackRF One) and 25% (STM32 logger) of their connections open. Raising the router's pass limit from 20 to 40 or 80 helped only ESP32-C3 (77 of 84); the STM32 logger and moteus x1 routed no more, and HealthyPi Move did not finish within an hour. A partial route reports the connections still open; `create` writes a clean one and names them in Draft quality.
-- **Large boards take time.** HealthyPi Move, HackRF One and moteus x1 took 22 to 44 minutes here, with other routes running alongside. `router.timeoutSec` (30 minutes by default) is shared by the router's runs in one route, while exporting, DRC and refills come on top. A router stopped at the limit leaves nothing of that run.
+- **Large boards take time.** HackRF One, HealthyPi Move and moteus x1 took 13 to 38 minutes here, with another route running alongside. `router.timeoutSec` (30 minutes by default) is shared by the router's runs in one route, while exporting, DRC and refills come on top: moteus x1 took 2280 s without reaching it. A router stopped at the limit leaves nothing of that run, and with the three routed at once, HackRF One and HealthyPi Move each reached it. On a busy machine, raise it for boards this size.
 - **Routing quality beyond DRC** is not judged: the router does not know about impedance, matched lengths, return paths or current beyond what the board's net classes and rules say. Mains (OpenEVSE) and RF (HackRF One) layouts in particular need a human's review, whatever DRC says.
 
 <a id="how-routing-works"></a>
@@ -277,7 +277,7 @@ By OpenEVSE, [CC-BY-SA-3.0](https://github.com/copperheadhq/example-boards/tree/
 
 ### BMS C1
 
-By Libre Solar, [CERN-OHL-W-2.0](https://github.com/copperheadhq/example-boards/tree/main/bms-c1). Routed DRC: isolated_copper 10, silk_edge_clearance 4; as published: silk_edge_clearance 4. Stitching vias added: 3. Dangling routed copper dropped: 8.
+By Libre Solar, [CERN-OHL-W-2.0](https://github.com/copperheadhq/example-boards/tree/main/bms-c1). Routed DRC: silk_edge_clearance 4; as published: silk_edge_clearance 4. Stitching vias added: 7. Dangling routed copper dropped: 8.
 
 **Stripped**
 
@@ -313,7 +313,7 @@ By Protocentral, [CERN-OHL-P-2.0](https://github.com/copperheadhq/example-boards
 
 ### moteus x1
 
-By mjbots, [Apache-2.0](https://github.com/copperheadhq/example-boards/tree/main/moteus-x1). Routed DRC: clearance 1, courtyards_overlap 1, isolated_copper 34, shorting_items 1; as published: clearance 2, courtyards_overlap 1, hole_clearance 4, shorting_items 1. Dangling routed copper dropped: 6.
+By mjbots, [Apache-2.0](https://github.com/copperheadhq/example-boards/tree/main/moteus-x1). Routed DRC: clearance 1, courtyards_overlap 1, isolated_copper 32, shorting_items 1; as published: clearance 2, courtyards_overlap 1, hole_clearance 4, shorting_items 1. Dangling routed copper dropped: 6.
 
 **Stripped**
 
