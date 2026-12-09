@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, readdir, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { listSymbols, pinNets, type SchematicSymbol, type PinNet } from '../kicad/sexp.js';
+import { listSymbols, pinNets, referencedSheetFiles, type SchematicSymbol, type PinNet } from '../kicad/sexp.js';
 import { configPath, loadConfig, type CopperheadConfig } from '../config.js';
 import { resolveInRepo } from '../util/paths.js';
 import { ROUTER_DEFAULTS } from '../routing-engine/index.js';
@@ -17,20 +17,78 @@ export interface InitResult {
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
-async function findKicadFiles(searchRoot: string): Promise<{ sch: string | null; pcb: string | null }> {
-  let sch: string | null = null;
-  let pcb: string | null = null;
+interface KicadFiles {
+  sch: string[];
+  pcb: string[];
+  pro: string[];
+}
+
+/** Every project, schematic, and board file under searchRoot, shallowest first, then by path. */
+async function listKicadFiles(searchRoot: string): Promise<KicadFiles> {
+  const found: KicadFiles = { sch: [], pcb: [], pro: [] };
   async function walk(dir: string): Promise<void> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(abs);
-      else if (entry.name.endsWith('.kicad_sch') && !sch) sch = abs;
-      else if (entry.name.endsWith('.kicad_pcb') && !pcb) pcb = abs;
+      // KiCad's autosave copies are scratch files, never the design
+      else if (entry.name.startsWith('_autosave-')) continue;
+      else if (entry.name.endsWith('.kicad_sch')) found.sch.push(abs);
+      else if (entry.name.endsWith('.kicad_pcb')) found.pcb.push(abs);
+      else if (entry.name.endsWith('.kicad_pro')) found.pro.push(abs);
     }
   }
   await walk(searchRoot);
-  return { sch, pcb };
+  const depth = (p: string): number => p.split(path.sep).length;
+  for (const list of Object.values(found) as string[][]) {
+    list.sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1));
+  }
+  return found;
+}
+
+/** The file next to `file` with the same name and another extension (how KiCad ties a project together). */
+const sibling = (file: string, ext: string): string => file.slice(0, -path.extname(file).length) + ext;
+
+/** Schematics no other schematic under the search root includes as a sheet. */
+async function rootSheets(schematics: string[]): Promise<string[]> {
+  const children = new Set<string>();
+  for (const s of schematics) for (const c of await referencedSheetFiles(s)) children.add(c);
+  return schematics.filter((s) => !children.has(path.resolve(s)));
+}
+
+/**
+ * The root schematic: the one named like a `.kicad_pro`, else one with a board
+ * of the same name, else one that is not a sheet of another.
+ */
+async function pickSchematic(files: KicadFiles): Promise<string | null> {
+  const project = files.pro.map((p) => sibling(p, '.kicad_sch')).find((s) => files.sch.includes(s));
+  const paired = files.sch.find((s) => files.pcb.includes(sibling(s, '.kicad_pcb')));
+  return project ?? paired ?? (await rootSheets(files.sch))[0] ?? files.sch[0] ?? null;
+}
+
+/**
+ * The board for a schematic: the one with the same name. Failing that, only an
+ * unambiguous one: a single root schematic and a single board that no other
+ * project or schematic is named after.
+ */
+async function pickBoard(sch: string, files: KicadFiles): Promise<string | null> {
+  const named = sibling(sch, '.kicad_pcb');
+  if (files.pcb.includes(named)) return named;
+  const [only, ...others] = files.pcb;
+  if (!only || others.length) return null;
+  const claimed = [...files.sch, ...files.pro].some((f) => sibling(f, '.kicad_pcb') === only);
+  return !claimed && (await rootSheets(files.sch)).length === 1 ? only : null;
+}
+
+/** A configured KiCad path that still points at a file inside the repo, as an absolute path. */
+function configuredFile(repoRoot: string, rel: string | null): string | null {
+  if (!rel) return null;
+  try {
+    const abs = resolveInRepo(repoRoot, rel);
+    return existsSync(abs) ? abs : null;
+  } catch {
+    return null; // outside the repo: detect again
+  }
 }
 
 function bomTable(symbols: SchematicSymbol[]): string {
@@ -204,14 +262,21 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   // that every later check/do would then operate on. Contain it like every
   // other file path in the codebase.
   const searchRoot = resolveInRepo(repoRoot, opts.searchPath ?? '.');
-  const { sch, pcb } = await findKicadFiles(searchRoot);
+  const config = await loadConfig(repoRoot);
+  const files = await listKicadFiles(searchRoot);
+  // a configured schematic that still exists wins over detection, so a hand
+  // correction survives a re-run; an explicit search path asks to detect again
+  const kept = opts.searchPath === undefined ? configuredFile(repoRoot, config.schematic) : null;
+  const sch = kept ?? (await pickSchematic(files));
   if (!sch) {
     throw new InitError(
       `no .kicad_sch found under ${path.relative(repoRoot, searchRoot) || '.'} — point copperhead at a KiCad project (copperhead init --path <dir>)`,
     );
   }
 
-  const config = await loadConfig(repoRoot);
+  // beside a kept schematic, `board: null` is a choice too, not a gap to fill
+  const excluded = kept !== null && config.board === null;
+  const pcb = excluded ? null : ((kept ? configuredFile(repoRoot, config.board) : null) ?? (await pickBoard(sch, files)));
   config.schematic = path.relative(repoRoot, sch);
   config.board = pcb ? path.relative(repoRoot, pcb) : null;
 
