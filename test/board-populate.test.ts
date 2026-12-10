@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -25,13 +26,30 @@ import {
   populateBoard,
 } from '../src/kicad/populate.js';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
-import { isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
+import { contractGapDetail, isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
 import { bomFootprintRows } from '../src/memory/bom-table.js';
 import { normalizeReport } from '../src/kicad/report.js';
 import { catalog } from '../src/capabilities/index.js';
 import { dispatchTool, type RunContext } from '../src/agent/tools.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
+
+/**
+ * Router discovery is stubbed so completion does not depend on whether this
+ * machine has Java and Freerouting (add-autoroute-stage): unavailable by
+ * default, as on a stock machine; a test flips it to available.
+ */
+const router = vi.hoisted(() => ({ available: false }));
+vi.mock('../src/routing-engine/index.js', async (orig) => {
+  const real = await orig<typeof import('../src/routing-engine/index.js')>();
+  return {
+    ...real,
+    discoverRouter: async () =>
+      router.available
+        ? { ok: true, engine: 'freerouting', version: '2.1.0', python: { path: 'python3', version: '10.0.8' } }
+        : { ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install a Java runtime' }] },
+  };
+});
 
 /**
  * #314: the schematic's parts reach the board with their exact footprints, or
@@ -611,8 +629,64 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   afterEach(() => {
     vi.unstubAllEnvs();
   });
-  const withLayoutDoc = async (repo: string): Promise<void> =>
-    writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+  afterEach(() => {
+    router.available = false;
+  });
+  /** The unavailable label with the board's own unrouted count (AC-24.15), as an agent writes it at finish. */
+  const withLayoutDoc = async (repo: string): Promise<void> => {
+    const unrouted = existsSync(path.join(repo, PCB)) ? ((await runDrc(path.join(repo, PCB))).unrouted ?? 0) : 0;
+    await writeFile(
+      path.join(repo, 'docs', 'LAYOUT.md'),
+      `# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable: no Java runtime (install Java 21+); ${unrouted} connections unrouted.\n`,
+      'utf8',
+    );
+  };
+
+  it('without a router, Draft quality must say so (AC-24.15, AC-24.16)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /no router can run on this machine, and the "## Draft quality" section in docs\/LAYOUT\.md does not say so: write "router unavailable", the reason and how to install it \(router unavailable: java: no Java runtime was found\. install a Java runtime\), and the unrouted count \(\d+\)/,
+      );
+      // the label alone, with no reason or count, is not enough (review #545, finding 8)
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable.\n', 'utf8');
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(/It is missing what is missing \(java\), how to install it, the unrouted count \(\d+\)$/);
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('with a router available, an unrouted board completes only on the route step\'s own partial label (AC-24.12, AC-24.13)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      router.available = true;
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; the router ran.\n', 'utf8');
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /a router is available and the board still has \d+ unrouted connection\(s\): the stage completes on a partial route only once the route step has labelled it \("Autorouted, partially", \d+ still unrouted\)/,
+      );
+      // a label from a draft made with no router states the count, but nothing was routed (Codex, #545)
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      // the route step's own partial label completes it
+      const unrouted = (await runDrc(path.join(repo, PCB))).unrouted ?? 0;
+      await writeFile(
+        path.join(repo, 'docs', 'LAYOUT.md'),
+        `# Layout\n\n## Draft quality\n\nGrid placement.\n\n- **Autorouted, partially** by freerouting 2.6.0 (copperhead routing engine): 3 track segment(s) and 0 via(s) added; ${unrouted} connection(s) still unrouted (GND: R1.1 to C1.2); DRC clean. Route those by hand, or move parts and route again.\n`,
+        'utf8',
+      );
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
 
   it("the scaffolded Draft quality placeholder never completes it, on a populated, DRC-clean board", async () => {
     const { repo, cleanup } = await draftedProject();
@@ -648,8 +722,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('the populated board completes it; a renamed or swapped footprint does not', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -669,8 +743,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('a board that fails DRC does not complete it, even with every part and the LAYOUT.md section', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -687,8 +761,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('a pad moved to another net does not complete it, and populate will not keep stale nets', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
       const netlist = parseNetlist(await exportNetlist(path.join(repo, SCH)));

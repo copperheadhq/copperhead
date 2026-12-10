@@ -15,6 +15,13 @@ export interface Constraint {
   source: string;
   affects: string[];
   /**
+   * A layout budget's kind (add-autoroute-stage D8): `track-width` or
+   * `clearance`, checked against the net classes of `nets` before routing.
+   */
+  kind?: LayoutConstraintKind;
+  /** The schematic nets a layout budget binds (exact netlist names, e.g. `VCC`, `/DIV`). */
+  nets?: string[];
+  /**
    * Subset of `affects` whose target artifact (schematic/board/BOM) did not
    * exist when the constraint was recorded. No revisit obligation is open for
    * these; they re-open at the start of the first run where the artifact
@@ -24,6 +31,38 @@ export interface Constraint {
 }
 
 export type ConstraintRegistry = Record<string, Constraint>;
+
+export const LAYOUT_CONSTRAINT_KINDS = ['track-width', 'clearance'] as const;
+export type LayoutConstraintKind = (typeof LAYOUT_CONSTRAINT_KINDS)[number];
+
+/**
+ * Why a layout constraint's `kind`/`nets`/`min` are not usable, or null when
+ * they are (AC-24.19, AC-24.20). `netlistNets` is the schematic netlist's net
+ * names, or null when there is no schematic yet (names are then taken as given).
+ */
+export function layoutConstraintProblem(
+  c: { kind?: string; nets?: string[]; min?: number },
+  netlistNets: ReadonlySet<string> | null,
+): string | null {
+  if (c.kind === undefined && c.nets === undefined) return null;
+  if (c.kind === undefined) return 'nets is given without kind: a layout constraint needs kind "track-width" or "clearance"';
+  if (!(LAYOUT_CONSTRAINT_KINDS as readonly string[]).includes(c.kind)) {
+    return `kind "${c.kind}" is not one of ${LAYOUT_CONSTRAINT_KINDS.map((k) => `"${k}"`).join(', ')}`;
+  }
+  if (!c.nets?.length) return `a ${c.kind} constraint needs nets: the schematic nets it binds`;
+  if (c.min === undefined) return `a ${c.kind} constraint needs min, in mm`;
+  if (netlistNets) {
+    const unknown = c.nets.filter((n) => !netlistNets.has(n));
+    if (unknown.length) {
+      const near = (n: string): string => {
+        const hit = [...netlistNets].find((m) => m === `/${n}` || m.endsWith(`/${n}`) || m.toLowerCase() === n.toLowerCase());
+        return hit ? ` (did you mean "${hit}"?)` : '';
+      };
+      return `the schematic has no net named ${unknown.map((n) => `"${n}"${near(n)}`).join(', ')}; name nets exactly as the netlist does`;
+    }
+  }
+  return null;
+}
 
 export function constraintsPath(repoRoot: string): string {
   return path.join(repoRoot, '.copperhead', 'constraints.json');

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { uuidv5 } from '../util/uuid.js';
 
 /**
  * Deterministic KiCad schematic emitter (design D3/D4). A string-template
@@ -14,18 +14,9 @@ export const EMIT_VERSION = '20231120';
 export const EMIT_GENERATOR = 'copperhead-draft';
 export const EMIT_GENERATOR_VERSION = '8.0';
 
-/** Fixed namespace for copperhead-derived UUIDs (an arbitrary but constant v4). */
-const COPPERHEAD_NAMESPACE = 'a1b2c3d4-0000-4000-8000-c0bbe4ead001';
-
-/** RFC-4122 UUIDv5 (SHA-1, name-based). Same inputs, same UUID, any machine. */
-export function uuidv5(name: string, namespace: string = COPPERHEAD_NAMESPACE): string {
-  const ns = Buffer.from(namespace.replace(/-/g, ''), 'hex');
-  const hash = createHash('sha1').update(Buffer.concat([ns, Buffer.from(name, 'utf8')])).digest();
-  hash[6] = (hash[6]! & 0x0f) | 0x50;
-  hash[8] = (hash[8]! & 0x3f) | 0x80;
-  const hex = hash.subarray(0, 16).toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
+// uuidv5 lives in src/util/uuid.ts (shared with board populate and the routing engine);
+// re-exported here so existing importers keep working.
+export { uuidv5 } from '../util/uuid.js';
 
 /** KiCad number formatting: up to 4 decimals, trailing zeros (and dot) trimmed. */
 export const knum = (n: number): string => {
