@@ -15,7 +15,7 @@ import {
   type CopperheadConfig,
 } from '../config.js';
 import { discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
-import { kicadCliVersion, MIN_KICAD_MAJOR } from '../kicad/cli.js';
+import { kicadCliVersion, KicadCliBadOverrideError, MIN_KICAD_MAJOR } from '../kicad/cli.js';
 import { redactSecrets } from '../util/redact.js';
 import { isNotFoundError } from '../util/preflight.js';
 
@@ -122,7 +122,7 @@ function nodeCheck(version: string): DoctorCheck {
 // it previously succeeded. The gate mirrors the README's stated requirement and
 // follows the same pattern as MIN_NODE_MAJOR above.
 
-async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+async function kicadCheck(probe: () => Promise<string>, env: NodeJS.ProcessEnv): Promise<DoctorCheck> {
   try {
     const raw = await probe();
     // Anchored match: require a version-shaped token at the start of a line so
@@ -148,7 +148,41 @@ async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
       };
     }
     return { name: 'kicad-cli', status: 'ok', detail: raw };
-  } catch {
+  } catch (err) {
+    // An override that names nothing, and a binary that runs but fails, are
+    // not a missing install: "install KiCad" sends the user the wrong way.
+    if (err instanceof KicadCliBadOverrideError) {
+      return {
+        name: 'kicad-cli',
+        status: 'fail',
+        detail: err.reason,
+        hint: 'fix the path, or unset COPPERHEAD_KICAD_CLI to use kicad-cli from PATH.',
+      };
+    }
+    // a crash (SIGSEGV, SIGABRT) has a signal and no exit code
+    const exitCode = (err as { exitCode?: unknown }).exitCode;
+    const signal = (err as { signal?: unknown }).signal;
+    if (typeof exitCode === 'number' || typeof signal === 'string') {
+      const how = typeof exitCode === 'number' ? `exit ${exitCode}` : String(signal);
+      const why = String((err as Error).message ?? '').trim().split('\n')[0] || how;
+      return {
+        name: 'kicad-cli',
+        status: 'fail',
+        detail: `found, but "kicad-cli version" failed (${how}): ${redactSecrets(why)}`,
+        hint: 'run "kicad-cli version" yourself to see why; reinstall KiCad >= 8 if it cannot start.',
+      };
+    }
+    // the override exists (or it would have thrown above) but could not be run,
+    // e.g. it names KiCad's bin directory instead of the binary in it
+    const override = env.COPPERHEAD_KICAD_CLI?.trim();
+    if (override) {
+      return {
+        name: 'kicad-cli',
+        status: 'fail',
+        detail: `COPPERHEAD_KICAD_CLI is set to ${override}, but it could not be run`,
+        hint: 'point it at the kicad-cli binary itself, or unset COPPERHEAD_KICAD_CLI to use kicad-cli from PATH.',
+      };
+    }
     return {
       name: 'kicad-cli',
       status: 'fail',
@@ -495,7 +529,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
   }
   const checks: DoctorCheck[] = [
     nodeCheck(deps.nodeVersion),
-    await kicadCheck(deps.kicadVersion),
+    await kicadCheck(deps.kicadVersion, deps.env),
     await gitCheck(deps.gitVersion),
     await openspecCheck(deps.openspecVersion),
     providerCheck(opts.model, config, deps.env),
