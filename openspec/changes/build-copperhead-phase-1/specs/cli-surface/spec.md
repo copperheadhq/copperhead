@@ -33,6 +33,10 @@ The `copperhead` CLI SHALL provide the commands `create --brief <file>`, `init [
 - **THEN** it skips DRC, names the path, and exits 1 even if the other checks pass
 - **AND** `check --json` returns `ok: false`, `drc: null`, and the path in `boardMissing`. When no board is configured, `boardMissing` is null and the other checks determine the exit code.
 
+#### Scenario: Repo path absent (AC-2.8)
+- **WHEN** `check --repo <path>` runs and `<path>` does not exist or is not a directory
+- **THEN** it exits non-zero with `repo not found`, rather than skipping every gate and exiting 0
+
 ### Requirement: JSON output mode
 With `--json`, commands SHALL emit machine-readable results with stable keys.
 
