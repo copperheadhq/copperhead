@@ -39,6 +39,10 @@ Re-running `init` SHALL exit 0 and change no hand-edited file; with modified doc
 - **WHEN** a BOM.md value is edited to disagree with the schematic (e.g. wrong resistor value) and the drift check runs
 - **THEN** it fails and names the doc, the claimed value, and the actual value
 
+#### Scenario: Doc table missing (AC-2.6)
+- **WHEN** the schematic has symbols and `BOM.md` or `PINOUT.md` is not in the configured docs directory
+- **THEN** the drift check fails and names the missing path
+
 #### Scenario: Clean state
 - **WHEN** docs and schematic agree
 - **THEN** `check_drift` returns an empty list

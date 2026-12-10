@@ -64,6 +64,14 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
   if (!symbols.length) return mismatches;
   const byRef = new Map<string, SchematicSymbol>(symbols.map((s) => [s.ref, s]));
 
+  // A table that is not there was compared with nothing: say so, or a deleted
+  // doc or a mistyped `docs` setting reads as verified.
+  const missing = (doc: string): DriftMismatch => ({
+    doc,
+    claim: 'documents the schematic',
+    actual: `${path.posix.join(docsDir, doc)} not found`,
+  });
+
   const bomPath = path.join(repoRoot, docsDir, 'BOM.md');
   if (existsSync(bomPath)) {
     // Resolve BOM columns by header name via the shared parseBomTable (F5), so
@@ -103,6 +111,8 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
         mismatches.push({ doc: 'BOM.md', claim: `${sym.ref} absent`, actual: `${sym.ref} (${sym.value}) in schematic` });
       }
     }
+  } else if (!mismatches.some((m) => m.doc === 'BOM.md')) {
+    mismatches.push(missing('BOM.md')); // unless the manifest check already did
   }
 
   const pinoutPath = path.join(repoRoot, docsDir, 'PINOUT.md');
@@ -140,6 +150,8 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
         mismatches.push({ doc: 'PINOUT.md', claim: `${k} net ${claimed}`, actual: `${k} net ${actual}` });
       }
     }
+  } else {
+    mismatches.push(missing('PINOUT.md'));
   }
 
   return mismatches;

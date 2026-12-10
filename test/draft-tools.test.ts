@@ -26,6 +26,7 @@ async function draftedRepo(): Promise<{ repo: string; cleanup: () => Promise<voi
   const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-drafttools-'));
   await cp(path.join(DRAFT_FIXTURE, 'schematic.intent.json'), path.join(repo, 'schematic.intent.json'));
   await cp(path.join(DRAFT_FIXTURE, 'docs'), path.join(repo, 'docs'), { recursive: true });
+  await writeFile(path.join(repo, 'docs', 'PINOUT.md'), '# Pinout\n', 'utf8'); // the stage 4 contract needs the table doc
   await mkdir(path.join(repo, '.copperhead'), { recursive: true });
   await writeFile(
     path.join(repo, '.copperhead', 'config.json'),
