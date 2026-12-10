@@ -1024,7 +1024,7 @@ export function draftSchematicPlacement(validated: ValidatedIntent, projectName:
   // full once.
   const labelled = new Set<string>();
   const once = (f: ReadonlyMap<string, Orient>, lab: ReadonlySet<string> = labelled): { model: PlacementModel; report: SchematicDraftReport } =>
-    draftOnce(validated, projectName, today, new Map(), 0, undefined, 0, undefined, f, lab);
+    draftOnce(validated, projectName, today, new Map(), undefined, undefined, 0, undefined, f, lab);
   let kept = once(flips);
   let best = score(kept.model, kept.report);
   const notes: string[] = [];
@@ -1278,7 +1278,8 @@ function wireCrossings(model: PlacementModel): { x: number; y: number }[] {
 
 function draftFitted(validated: ValidatedIntent, projectName: string, today: string, flips: ReadonlyMap<string, Orient>, labelled: ReadonlySet<string> = new Set()): { model: PlacementModel; report: SchematicDraftReport } {
   const reserves = new Map<string, { left: number; right: number }>();
-  let frameSlack = 0;
+  const pinnedPaper = PAPERS.some((paper) => paper.name === validated.intent.hints?.paper);
+  let frameSlack = { width: 0, height: 0 };
   let wrapGap = 0;
   // The squeeze. The first draft sizes every cell by rule (a margin a side, a
   // power symbol's worth under every hung part, a label beside every pin) and
@@ -1317,12 +1318,17 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
     // shrinks the usable frame by the overflow and the sheet is drafted again.
     const paper = PAPERS.find((p) => p.name === report.sheetFit.paper);
     if (paper) {
-      const over = Math.max(0, ...rects.flatMap((r) => [FRAME - r.x1, r.x2 - (paper.w - FRAME), FRAME - r.y1, r.y2 - (paper.h - FRAME)]));
+      const overW = Math.max(0, ...rects.flatMap((r) => [FRAME - r.x1, r.x2 - (paper.w - FRAME)]));
+      const overH = Math.max(0, ...rects.flatMap((r) => [FRAME - r.y1, r.y2 - (paper.h - FRAME)]));
+      const over = Math.max(overW, overH);
       if (over > 0.01) {
-        frameSlack += over + U;
+        const reserveW = pinnedPaper ? overW : over;
+        const reserveH = pinnedPaper ? overH : over;
+        if (reserveW > 0.01) frameSlack.width += reserveW + U;
+        if (reserveH > 0.01) frameSlack.height += reserveH + U;
         widened = true;
         stillWrong.push(`a box crosses the frame by ${over.toFixed(1)} mm`);
-        trace(`a group box crosses the frame by ${over.toFixed(2)} mm; the usable frame shrinks by ${frameSlack.toFixed(2)} mm and the sheet is drafted again`);
+        trace(`a group box crosses the frame by ${over.toFixed(2)} mm; reserving ${frameSlack.width.toFixed(2)} mm of width and ${frameSlack.height.toFixed(2)} mm of height`);
       }
       // A sheet fitted into the title strip was judged on its group rects
       // before the boxes grew to their text; a box that grew into the title
@@ -1332,10 +1338,11 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
       const cornerY = paper.h - FRAME - TITLE_STRIP;
       const into = Math.max(0, ...rects.map((r) => (r.x2 > cornerX + 0.01 && r.y2 > cornerY + 0.01 ? r.y2 - cornerY : 0)));
       if (over <= 0.01 && into > 0.01) {
-        frameSlack += into + U;
+        if (!pinnedPaper) frameSlack.width += into + U;
+        frameSlack.height += into + U;
         widened = true;
         stillWrong.push(`a box enters the title block's corner by ${into.toFixed(1)} mm`);
-        trace(`a group box enters the title block's corner by ${into.toFixed(2)} mm; the usable frame shrinks by ${frameSlack.toFixed(2)} mm and the sheet is drafted again`);
+        trace(`a group box enters the title block's corner by ${into.toFixed(2)} mm; reserving ${frameSlack.height.toFixed(2)} mm of height`);
       }
     }
     for (let i = 0; i < rects.length; i++) {
@@ -1379,7 +1386,7 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
       trace(`group boxes still cross the frame or title block on ${report.paper} after ${retries} re-tilings; drafting on ${PAPERS[paperFloor]!.name}`);
       retries = 0;
       reserves.clear();
-      frameSlack = 0;
+      frameSlack = { width: 0, height: 0 };
       wrapGap = 0;
       continue;
     }
@@ -1390,7 +1397,7 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
     if (widened) report.notes.push(`group boxes still wrong after ${retries} re-tilings (${stillWrong.join('; ')}); the sheet is drawn as it stands`);
     retries = 0;
     reserves.clear();
-    frameSlack = 0;
+    frameSlack = { width: 0, height: 0 };
     wrapGap = 0;
     if (!best) {
       areaBefore = area;
@@ -1443,7 +1450,7 @@ function draftOnce(
   projectName: string,
   today: string,
   reserves: Map<string, { left: number; right: number }>,
-  frameSlack = 0,
+  frameSlack = { width: 0, height: 0 },
   measured?: Map<string, Overhang>,
   wrapGap = 0,
   reachMeasured?: Map<string, Reach>,
@@ -3811,8 +3818,8 @@ function draftOnce(
   // A hint pins the width budget; otherwise try every sheet, smallest first.
   const candidates = hinted ? [hinted] : PAPERS.slice(Math.min(paperFloor, PAPERS.length - 1));
   const gap = GROUP_GAP * U + wrapGap;
-  const usableW = (p: { w: number }): number => p.w - 2 * FRAME - frameSlack;
-  const usableH = (p: { h: number }): number => p.h - 2 * FRAME - TITLE_STRIP - frameSlack;
+  const usableW = (p: { w: number }): number => p.w - 2 * FRAME - frameSlack.width;
+  const usableH = (p: { h: number }): number => p.h - 2 * FRAME - TITLE_STRIP - frameSlack.height;
 
   /**
    * Shelf-wrap the group rects to a width budget; returns per-group offsets.
@@ -6493,6 +6500,23 @@ function draftOnce(
   // content that fills the sheet's height exactly would otherwise carry the
   // centering pass's 4-unit downward offset into the reserved corner
   dy = clampShift(dy, fullMinY, fullMaxY, FRAME, fit.intoStrip ? paper.h - FRAME : paper.h - FRAME - TITLE_STRIP);
+  // When paper is pinned, use spare space above or to the left if the drawn
+  // boxes have grown into the title block since the fit pass.
+  const cornerX = paper.w - FRAME - TITLE_BLOCK_W;
+  const cornerY = paper.h - FRAME - TITLE_STRIP;
+  const clearsTitle = (x: number, y: number): boolean =>
+    groupRects.every((r) => r.x2 + x <= cornerX + 0.01 || r.y2 + y <= cornerY + 0.01) &&
+    textBoxes.every((b) => b.maxX + x <= cornerX + 0.01 || b.maxY + y <= cornerY + 0.01);
+  if (hinted && !clearsTitle(dx, dy)) {
+    const left = grid(Math.ceil((FRAME - fullMinX) / U - 1e-9));
+    const top = grid(Math.ceil((FRAME - fullMinY) / U - 1e-9));
+    const candidates = [[left, dy], [dx, top], [left, top]] as const;
+    const clear = candidates.find(([x, y]) =>
+      fullMinX + x >= FRAME - 0.01 && fullMaxX + x <= paper.w - FRAME + 0.01 &&
+      fullMinY + y >= FRAME - 0.01 && fullMaxY + y <= paper.h - FRAME + 0.01 && clearsTitle(x, y),
+    );
+    if (clear) [dx, dy] = clear;
+  }
   const shift = <T extends { x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }>(o: T): T => {
     if (o.x !== undefined) o.x += dx;
     if (o.y !== undefined) o.y += dy;
