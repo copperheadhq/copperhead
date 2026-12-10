@@ -692,6 +692,31 @@ describe('review: the run and its record', () => {
 });
 
 describe('review: the copperhead-tools client', () => {
+  it('keeps multi-byte characters intact when a result spans pipe chunks', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'review-test-'));
+    try {
+      const script = path.join(dir, 'big-tools.js');
+      // The first write ends one byte into the first 'µ' and the rest follows later, so
+      // the split never depends on the OS's pipe chunk sizes. The ~540 KB payload still
+      // spans many chunks.
+      const body = `process.stdin.resume();
+process.stdin.on('end', () => {
+  const text = 'x' + '\u00b5\u03a9\u00b1\u20ac'.repeat(60000);
+  const buf = Buffer.from(JSON.stringify({ status: 'ok', tool: { id: 'review-query', version: '0' }, data: { text } }));
+  const cut = buf.indexOf(Buffer.from('\u00b5')) + 1;
+  process.stdout.write(buf.subarray(0, cut), () => setTimeout(() => process.stdout.write(buf.subarray(cut)), 50));
+});
+`;
+      await writeFile(script, body);
+      const client = await resolveTools(script, {});
+      const result = await client.run('review-query', {});
+      const text = (result.data as { text: string }).text;
+      expect(text).not.toContain('\uFFFD');
+      expect(text).toBe('x' + 'µΩ±€'.repeat(60000));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it('stops the tool process when cancelled', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'review-test-'));
     const pidFile = path.join(dir, 'pid');
