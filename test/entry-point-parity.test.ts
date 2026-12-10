@@ -41,7 +41,7 @@ describe('entry-point results are byte-identical to the CLI --json output', () =
     const { repo, cleanup } = await tempFixtureRepo();
     try {
       await runInit({ repoRoot: repo, installHooks: false });
-      const board = path.join('hardware', 'open-key.kicad_pcb');
+      const board = 'hardware/open-key.kicad_pcb';
       await rename(path.join(repo, board), path.join(repo, 'hardware/open-key-renamed.kicad_pcb'));
 
       const missing = await cli(repo, ['check']);

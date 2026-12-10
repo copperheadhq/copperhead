@@ -27,9 +27,11 @@ export async function tempFixtureRepo(): Promise<{ repo: string; cleanup: () => 
  * resolves stock footprints whatever this machine's own config holds.
  */
 export async function seededKicadConfig(stockFootprints: string): Promise<{ dir: string; cleanup: () => Promise<void> }> {
-  const { resolveKicadCli } = await import('../src/kicad/cli.js');
+  // kicadCliVersion runs kicad-cli the way copperhead does, falling back to the
+  // standard install paths (KiCad.app on macOS) when it is not on PATH
+  const { kicadCliVersion } = await import('../src/kicad/cli.js');
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-kicadcfg-'));
-  const version = /(\d+\.\d+)/.exec((await execa(resolveKicadCli(), ['--version'])).stdout)![1]!;
+  const version = /(\d+\.\d+)/.exec(await kicadCliVersion())![1]!;
   const libs = (await readdir(stockFootprints)).filter((e) => e.endsWith('.pretty'));
   await mkdir(path.join(dir, version), { recursive: true });
   await writeFile(

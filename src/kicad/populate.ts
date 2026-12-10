@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
 import { childSpans, listEnd, type Span } from './spans.js';
 import { exportNetlist, kicadLoadError } from './cli.js';
-import { uuidv5 } from './emit.js';
+import { uuidv5 } from '../util/uuid.js';
 import {
   FootprintResolver,
   formatPadMismatch,
