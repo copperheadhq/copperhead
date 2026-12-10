@@ -8,7 +8,7 @@
  * The STAGES array is imported directly so we always test the live contracts,
  * not a copy.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import path from 'node:path';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -60,6 +60,7 @@ describe('spec-seed isComplete', () => {
       await mkdir(path.join(root, DOCS), { recursive: true });
       await writeFile(path.join(root, DOCS, 'SPEC.md'), '# Spec\n\nNo budgets section.\n', 'utf8');
       expect(await stageNamed('spec-seed')(root, DOCS)).toBe(false);
+      expect(await contractGapDetail('spec-seed', root, await loadConfig(root))).toContain('needs a nonempty Markdown section headed "## Budgets"');
     });
   });
 
@@ -487,6 +488,19 @@ describe('firmware isComplete: no programmable part', () => {
     expect(firmwarePrompt()).toContain('# No firmware');
   });
 
+  it('recognizes the TPS2592 hardware eFuse and keeps other power-management symbols gated', async () => {
+    await withTmpDir(async (root) => {
+      await project(root, [...PASSIVE, 'Power_Management:TPS2592xx']);
+      await readme(root, NO_FW);
+      const isComplete = stageNamed('firmware');
+      expect(await isComplete(root, DOCS)).toBe(true);
+      const schematic = path.join(root, 'board.kicad_sch');
+      await writeFile(schematic, (await readFile(schematic, 'utf8')).replace('TPS2592xx', 'Unclassified'), 'utf8');
+      expect(await isComplete(root, DOCS)).toBe(false);
+    });
+    expect(firmwarePrompt()).toContain('Power_Management:TPS2592xx');
+  });
+
   it('returns false for a real-time clock, which Timer does not cover', async () => {
     await withTmpDir(async (root) => {
       await project(root, [...PASSIVE, 'Timer_RTC:DS3231M']);
@@ -636,10 +650,24 @@ describe('schematic isComplete: legibility gate', () => {
       const isComplete = stageNamed('schematic');
       expect(await isComplete(repo, DOCS)).toBe(true);
 
-      // strip the group box: every symbol becomes ungrouped (error severity),
-      // while symbols, drift, and ERC stay green — only legibility blocks now
       const schPath = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const sch = await readFile(schPath, 'utf8');
+      const draft = await import('../src/kicad/draft/draft.js');
+      const intentPath = path.join(repo, draft.defaultIntentPath('hardware/open-key.kicad_sch'));
+      await wf(intentPath, '{}', 'utf8');
+      const redraft = vi.spyOn(draft, 'draftSchematicToText');
+      try {
+        type DraftOutput = Extract<Awaited<ReturnType<typeof draft.draftSchematicToText>>, { ok: true }>;
+        const result = { ok: true, text: sch.replace(/\r?\n/g, '\r\n') } as DraftOutput;
+        redraft.mockResolvedValue(result);
+        expect(await isComplete(repo, DOCS)).toBe(true);
+        redraft.mockResolvedValue({ ...result, text: result.text + ' ' });
+        expect(await isComplete(repo, DOCS)).toBe(false);
+      } finally {
+        redraft.mockRestore();
+        await rm(intentPath);
+      }
+      // Removing the group box leaves the symbols, drift, and ERC checks green.
       const stripped = sch.replace(/  \(rectangle \(start 76 84\)[\s\S]*?\n  \)\n/, '');
       expect(stripped).not.toBe(sch);
       await wf(schPath, stripped, 'utf8');

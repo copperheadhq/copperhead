@@ -13,6 +13,15 @@
 - **WHEN** the brief omits a needed decision (e.g. battery chemistry)
 - **THEN** SPEC.md proposes a default flagged `ASSUMED` for review
 
+#### Scenario: Shared budget with adjustable allocations
+- **WHEN** `spec-seed` allocates a limit from the brief across multiple subsystems
+- **THEN** SPEC.md includes the shared limit in a populated Budgets section and identifies the allocations as adjustable planning targets
+- **AND** the registry records the shared limit without imposing independent hard limits for those targets
+
+#### Scenario: Schematic redraft differs only in line endings
+- **WHEN** a fresh draft and the saved schematic have the same content after newline normalization, and the other stage checks pass
+- **THEN** the schematic stage accepts the saved draft
+
 ### Requirement: Run-to-completion guarantee
 Once started, `create` SHALL always finish with the complete output package: gates are quality checks the agent must satisfy, never stops that wait for a human, unless `--interactive` re-enables the spec-approval and pre-export gates.
 
@@ -46,9 +55,9 @@ The firmware scaffold SHALL compile clean against the vendor toolchain when one 
 - **THEN** the scaffold and pins.h are still produced and DEVPLAN.md carries an explicit "not compiled here" flag
 
 #### Scenario: No programmable part
-- **WHEN** every schematic symbol comes from a stock non-programmable KiCad library (`Device`, `Connector*`, `Diode*`, `Transistor_*`, `Regulator_*`, `Mechanical`, `power`, `Power_Protection`, `LED`, `Switch`, `Jumper`, `Graphic`, `Amplifier_Operational`, `Amplifier_Instrumentation`, `Comparator`, `Reference_Voltage`, `Relay`, `Timer`) and `firmware/README.md` begins `# No firmware` with a reason below it (an HTML comment is not one)
+- **WHEN** every schematic part comes from a stock non-programmable KiCad library (`Device`, `Connector*`, `Diode*`, `Transistor_*`, `Regulator_*`, `Mechanical`, `power`, `Power_Protection`, `LED`, `Switch`, `Jumper`, `Graphic`, `Amplifier_Operational`, `Amplifier_Instrumentation`, `Comparator`, `Reference_Voltage`, `Relay`, `Timer`) or is the hardware-only `Power_Management:TPS2592xx` symbol, and `firmware/README.md` begins `# No firmware` with a reason below it (an HTML comment is not one)
 - **THEN** the firmware stage completes with no source under `firmware/`
 
 #### Scenario: Unknown part never waives firmware
-- **WHEN** `firmware/README.md` begins `# No firmware` but the schematic has a part from any other library (a stock MCU library or a project library such as `fixture:ESP32-S3-MINI`), or no readable schematic with parts
+- **WHEN** `firmware/README.md` begins `# No firmware` but the schematic contains an unclassified part, including a stock MCU or a project-library part such as `fixture:ESP32-S3-MINI`, or has no readable schematic with parts
 - **THEN** the firmware stage stays incomplete until source exists under `firmware/`, and the stage's failure detail names the parts that need it

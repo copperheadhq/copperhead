@@ -155,6 +155,7 @@ const FIRMWARE_SOURCE_EXTS = ['.c', '.h', '.cpp', '.hpp', '.py', '.rs', '.ino', 
  */
 const NON_PROGRAMMABLE_LIB =
   /^(Device|Connector(_\w+)?|Diode(_\w+)?|Transistor_\w+|Regulator_\w+|Mechanical|power|Power_Protection|LED|Switch|Jumper|Graphic|Amplifier_Operational|Amplifier_Instrumentation|Comparator|Reference_Voltage|Relay|Timer)$/;
+const NON_PROGRAMMABLE_SYMBOLS = new Set(['Power_Management:TPS2592xx']);
 
 /**
  * The schematic's parts that could hold firmware, by the library their symbol
@@ -168,7 +169,9 @@ async function programmableParts(root: string): Promise<string[] | null> {
     if (!existsSync(p)) return null;
     const symbols = await listSymbols(p);
     if (!symbols.length) return null;
-    return symbols.filter((s) => !NON_PROGRAMMABLE_LIB.test(s.libId.split(':')[0] ?? '')).map((s) => `${s.ref} (${s.libId})`);
+    return symbols
+      .filter(({ libId }) => !NON_PROGRAMMABLE_LIB.test(libId.split(':')[0] ?? '') && !NON_PROGRAMMABLE_SYMBOLS.has(libId))
+      .map(({ ref, libId }) => `${ref} (${libId})`);
   } catch {
     return null;
   }
@@ -219,7 +222,7 @@ export const STAGES: Stage[] = [
       return realLines.length > 0;
     },
     prompt: (brief) =>
-      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
+      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Include a nonempty Markdown section headed "## Budgets". Record every hard budget with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. Subsystem allocations derived from a shared budget are adjustable planning targets: document them as such and record the shared limit, without imposing independent hard limits on each allocation. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
   },
   {
     name: 'architecture',
@@ -320,7 +323,8 @@ export const STAGES: Stage[] = [
         });
         if (!dry.ok) return false;
         const existing = await readFile(p, 'utf8');
-        if (existing.replace(/\r\n?/g, '\n') !== dry.text) return false;
+        // Vendored symbol definitions can carry the installed library's CRLF.
+        if (existing.replace(/\r\n?/g, '\n') !== dry.text.replace(/\r\n?/g, '\n')) return false;
       }
       return true;
     },
@@ -367,7 +371,8 @@ export const STAGES: Stage[] = [
     },
     prompt: () =>
       'Stage 7: firmware scaffold. Generate firmware/ for the chosen MCU HAL: pins.h generated from PINOUT.md (single source of truth), driver stubs, and one working happy path. If the vendor toolchain is available, the build must pass; if not, note "not compiled here" explicitly in DEVPLAN.md. ' +
-      'Only if the board has nothing programmable on it (every schematic symbol comes from a stock non-programmable KiCad library: Device, Connector*, Diode*, Transistor_*, Regulator_*, Mechanical, power, Power_Protection, LED, Switch, Jumper, Graphic, Amplifier_Operational, Amplifier_Instrumentation, Comparator, Reference_Voltage, Relay, Timer) do not invent code: write firmware/README.md beginning with the heading "# No firmware" and, below it, why, citing the documents that record it (SPEC.md, SUBSYSTEMS.md). The stage gate reads the schematic: a part from any other library, a project library included, still needs source.',
+      'Only if the board has nothing programmable on it, write firmware/README.md beginning with "# No firmware" and explain why using SPEC.md and SUBSYSTEMS.md. The gate ignores power markers and accepts parts from these stock non-programmable KiCad libraries: Device, Connector*, Diode*, Transistor_*, Regulator_*, Mechanical, power, Power_Protection, LED, Switch, Jumper, Graphic, Amplifier_Operational, Amplifier_Instrumentation, Comparator, Reference_Voltage, Relay, Timer. ' +
+      `It also accepts these known hardware-only symbols: ${[...NON_PROGRAMMABLE_SYMBOLS].join(', ')}. Any other part, including one from a project library, requires a programmable target before you can produce firmware.`,
   },
   {
     name: 'devplan',
@@ -608,6 +613,9 @@ async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pen
 
 export async function contractGapDetail(stageName: string, root: string, config: CopperheadConfig): Promise<string> {
   const generic = 'the run finished but the stage completion contract is not met — no usable artifact was produced';
+  if (stageName === 'spec-seed') {
+    return `the spec-seed contract is not met: ${path.posix.join(config.docs, 'SPEC.md')} needs a nonempty Markdown section headed "## Budgets"`;
+  }
   if (stageName === 'part-selection') {
     const check = await checkPartsManifest(root, config);
     const gap = partsStageGap(check);

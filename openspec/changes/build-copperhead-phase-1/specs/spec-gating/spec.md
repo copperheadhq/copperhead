@@ -9,6 +9,15 @@ The agent SHALL NOT have `edit_file` or `write_file` in its tool list until an O
 - **WHEN** a `do` run is in its plan step, before validation passes
 - **THEN** the tool list sent to the provider contains no `edit_file` or `write_file`
 
+#### Scenario: Write proposal deltas before validation
+- **WHEN** `propose_change` is called with capability deltas in an OpenSpec workspace
+- **THEN** the deltas are written inside the proposed change for OpenSpec to validate, while general edit tools remain locked
+
+#### Scenario: Replace an invalid proposal
+- **WHEN** the current run retries an unvalidated proposal with a new delta list or a different change ID
+- **THEN** it removes omitted delta files it created or moves the superseded change it created to the run transcript directory
+- **AND** an existing change from before the run remains available for validation
+
 #### Scenario: Unlock after validation
 - **WHEN** `openspec validate --change <id>` exits 0
 - **THEN** subsequent turns include the edit tools, and the transcript records the unlock event
@@ -25,7 +34,7 @@ Each `do` run SHALL create `openspec/changes/<id>/` (proposal, spec deltas, task
 - **THEN** the run pauses for y/n approval before any edit tool becomes available
 
 ### Requirement: OpenSpec as subprocess
-copperhead SHALL drive the OpenSpec CLI as a subprocess (never user-triggered): `openspec init` once at `init`/`create` start if `openspec/` is absent, and `openspec validate` as part of every `check` run.
+copperhead SHALL drive the OpenSpec CLI as a subprocess (never user-triggered): `openspec init` once at `init`/`create` start if `openspec/` is absent, and `openspec validate --all` to validate the workspace during `check`.
 
 #### Scenario: First-run scaffold
 - **WHEN** `copperhead init` runs in a repo without `openspec/`

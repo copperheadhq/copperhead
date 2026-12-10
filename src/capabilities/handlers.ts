@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { writeFile, mkdir, appendFile, readFile } from 'node:fs/promises';
+import { writeFile, mkdir, appendFile, readFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../agent/filetools.js';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
 import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount, exportNetlist } from '../kicad/cli.js';
@@ -251,7 +251,7 @@ export const HANDLERS: HandlerDef[] = [
     schema: {
       name: 'propose_change',
       description:
-        'Write the OpenSpec change proposal for this run (the plan step). Must be called and validated before edit tools unlock.',
+        'Write the OpenSpec proposal, tasks, and capability deltas. In an OpenSpec workspace, include at least one real delta in specs, with an ADDED, MODIFIED, or REMOVED Requirements section and Given/When/Then scenarios for new or changed requirements. Validate the proposal before edit tools unlock.',
       parameters: {
         type: 'object',
         properties: {
@@ -259,6 +259,18 @@ export const HANDLERS: HandlerDef[] = [
           why: { type: 'string' },
           what_changes: { type: 'string', description: 'markdown bullet list of changes' },
           tasks: { type: 'string', description: 'markdown checklist of implementation steps' },
+          specs: {
+            type: 'array',
+            description: 'Capability deltas written under this change’s specs directory before validation.',
+            items: {
+              type: 'object',
+              properties: {
+                capability: { type: 'string', description: 'kebab-case capability id' },
+                content: { type: 'string', description: 'Complete OpenSpec delta markdown for this capability' },
+              },
+              required: ['capability', 'content'],
+            },
+          },
         },
         required: ['id', 'why', 'what_changes', 'tasks'],
       },
@@ -266,8 +278,22 @@ export const HANDLERS: HandlerDef[] = [
     requiresUnlock: false,
     handler: async (ctx, args) => {
       const id = str(args, 'id');
+      const validId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+      if (!validId.test(id)) return 'invalid change id: use kebab-case';
+      const specs = new Map<string, string>();
+      if (Array.isArray(args.specs)) {
+        for (const spec of args.specs) {
+          if (typeof spec?.capability !== 'string' || !validId.test(spec.capability) ||
+              typeof spec.content !== 'string' || !spec.content.trim() || specs.has(spec.capability)) {
+            return 'invalid capability delta: provide a unique kebab-case capability id and nonempty markdown';
+          }
+          specs.set(spec.capability, spec.content);
+        }
+      }
       const dir = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id));
-      await mkdir(dir, { recursive: true });
+      const currentDraft = ctx.changeId === id ? ctx.proposalDraft : undefined;
+      const createdDirectory = (await mkdir(dir, { recursive: true })) !== undefined;
+      const draft = currentDraft ?? { createdDirectory, createdSpecs: new Set<string>() };
       const auto = ctx.interactive ? '' : '\n> Marker: AUTO (autonomous mode; auto-approved, reviewable after the fact)\n';
       await writeFile(
         path.join(dir, 'proposal.md'),
@@ -275,7 +301,32 @@ export const HANDLERS: HandlerDef[] = [
         'utf8',
       );
       await writeFile(path.join(dir, 'tasks.md'), `# Tasks\n\n${str(args, 'tasks')}\n`, 'utf8');
+      for (const [capability, content] of specs) {
+        const specDir = path.join(dir, 'specs', capability);
+        await mkdir(specDir, { recursive: true });
+        const specPath = path.join(specDir, 'spec.md');
+        const existed = existsSync(specPath);
+        await writeFile(specPath, `${content.trimEnd()}\n`, 'utf8');
+        if (!existed) draft.createdSpecs.add(capability);
+      }
+      if (Array.isArray(args.specs)) {
+        for (const capability of draft.createdSpecs) {
+          if (specs.has(capability)) continue;
+          await rm(path.join(dir, 'specs', capability, 'spec.md'), { force: true });
+          draft.createdSpecs.delete(capability);
+        }
+      }
+      if (ctx.changeId && ctx.changeId !== id && ctx.proposalDraft?.createdDirectory && !ctx.proposalValidated) {
+        const previous = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', ctx.changeId));
+        if (existsSync(previous)) {
+          const retained = await mkdtemp(path.join(ctx.transcript.dir, 'superseded-'));
+          await rename(previous, path.join(retained, ctx.changeId));
+        }
+      }
       ctx.changeId = id;
+      ctx.proposalDraft = draft;
+      ctx.proposalValidated = false;
+      ctx.editsUnlocked = false;
       return `proposal written to openspec/changes/${id}/ — now call validate_change`;
     },
   },
