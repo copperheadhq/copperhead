@@ -16,6 +16,7 @@ import { tempFixtureRepo } from './helpers.js';
 function deps(over: Partial<DoctorDeps> = {}): Partial<DoctorDeps> {
   return {
     nodeVersion: 'v20.0.0',
+    platform: 'linux',
     kicadVersion: async () => 'kicad-cli 9.0.0',
     gitVersion: async () => 'git version 2.43.0',
     openspecVersion: async () => 'openspec 1.8.0',
@@ -68,6 +69,71 @@ describe('copperhead doctor', () => {
       const kicad = r.checks.find((c) => c.name === 'kicad-cli')!;
       expect(kicad.status).toBe('fail');
       expect(kicad.hint).toMatch(/install KiCad/i);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('emits platform-specific kicad-cli install hints for darwin, linux, win32, and fallback platforms', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const missingKicad = async (): Promise<string> => {
+      throw new Error('ENOENT');
+    };
+    const cases: { platform: NodeJS.Platform; expected: string }[] = [
+      {
+        platform: 'darwin',
+        expected:
+          'install KiCad >= 8 (e.g. brew install --cask kicad) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.',
+      },
+      {
+        platform: 'linux',
+        expected:
+          'install KiCad >= 8 (e.g. sudo apt install kicad on Ubuntu/Debian) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.',
+      },
+      {
+        platform: 'win32',
+        expected: 'install KiCad >= 8 (e.g. winget install KiCad.KiCad) and add KiCad to PATH; ERC/DRC gates need it.',
+      },
+      {
+        platform: 'freebsd',
+        expected: 'install KiCad >= 8 (bundles kicad-cli); ERC/DRC gates need it.',
+      },
+    ];
+    try {
+      for (const { platform, expected } of cases) {
+        const r = await runDoctor({
+          repoRoot: repo,
+          model: 'claude-code',
+          deps: deps({ platform, kicadVersion: missingKicad }),
+        });
+        expect(r.ok).toBe(false);
+        const kicad = r.checks.find((c) => c.name === 'kicad-cli')!;
+        expect(kicad.status).toBe('fail');
+        expect(kicad.detail).toBe('not found on PATH');
+        expect(kicad.hint).toBe(expected);
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('defaults platform to process.platform when omitted from deps', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const { platform: _omitted, ...withoutPlatform } = deps({
+        kicadVersion: async () => {
+          throw new Error('ENOENT');
+        },
+      });
+      const rFromHost = await runDoctor({ repoRoot: repo, model: 'claude-code', deps: withoutPlatform });
+      const rExplicit = await runDoctor({
+        repoRoot: repo,
+        model: 'claude-code',
+        deps: { ...withoutPlatform, platform: process.platform },
+      });
+      expect(rFromHost.checks.find((c) => c.name === 'kicad-cli')?.hint).toBe(
+        rExplicit.checks.find((c) => c.name === 'kicad-cli')?.hint,
+      );
     } finally {
       await cleanup();
     }
