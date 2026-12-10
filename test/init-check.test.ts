@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
-import { runInit, InitError } from '../src/memory/scaffold.js';
+import { runInit, InitError, toConfigRel } from '../src/memory/scaffold.js';
 import { runCheck } from '../src/commands/check.js';
 import { checkDrift } from '../src/memory/drift.js';
 import { listSymbols } from '../src/kicad/sexp.js';
@@ -278,5 +278,16 @@ describe('config loading', () => {
     } finally {
       await cleanup();
     }
+  });
+
+  // CI runs on Linux, where path.relative already yields forward slashes, so
+  // the init test above cannot catch a regression of the writer-side fix.
+  // Applying Windows path rules directly does, on every host.
+  it('writes config paths with forward slashes under Windows path rules', () => {
+    expect(toConfigRel('C:\\repo', 'C:\\repo\\hardware\\open-key.kicad_sch', path.win32)).toBe(
+      'hardware/open-key.kicad_sch',
+    );
+    expect(toConfigRel('C:\\repo', 'C:\\repo\\open-key.kicad_pcb', path.win32)).toBe('open-key.kicad_pcb');
+    expect(toConfigRel('/repo', '/repo/hardware/open-key.kicad_sch', path.posix)).toBe('hardware/open-key.kicad_sch');
   });
 });
