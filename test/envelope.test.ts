@@ -65,6 +65,31 @@ describe('ToolResult envelope', () => {
     expect(r.error?.kind).toBe('refusal');
   });
 
+  it('lists why finish cannot finish under its line, and leaves the model text as it was', () => {
+    const text = 'cannot finish yet:\n- ERC has not passed (run run_erc)\n- open sync obligations:\n  - [drift-check] run check_drift';
+    const r = textResult(text, 'diagnostic');
+    expect(r.summary).toBe(
+      'cannot finish yet:\n    - ERC has not passed (run run_erc)\n    - open sync obligations:\n      - [drift-check] run check_drift',
+    );
+    expect(flatten(r)).toBe(text);
+  });
+
+  it('redacts a secret in a listed reason', () => {
+    const r = textResult('cannot finish yet:\n- stage contract: sk-abcdefghijklmnopqrstuvwxyz123456', 'diagnostic');
+    expect(r.summary).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+  });
+
+  it('marks validate_change before any proposal as refused', () => {
+    const r = textResult('no proposal yet: call propose_change first', 'diagnostic');
+    expect(r.ok).toBe(false);
+    expect(r.error?.kind).toBe('refusal');
+    expect(flatten(r)).toBe('no proposal yet: call propose_change first');
+  });
+
+  it('keeps every other failure to one line', () => {
+    expect(textResult('validation FAILED:\nline one\nline two', 'diagnostic').summary).toBe('validation FAILED:');
+  });
+
   it('redacts key-shaped tokens at construction', () => {
     const r = okResult('token sk-abcdefghijklmnopqrstuvwxyz123456 in body', 'query', {
       raw: 'sk-abcdefghijklmnopqrstuvwxyz123456',
