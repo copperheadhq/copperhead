@@ -50,8 +50,10 @@ import { plainRenderer, fmtDuration, fmtTokens, type ProgressRenderer } from './
 import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
 import { markTouched } from '../capabilities/helpers.js';
-import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
+import { gitPreflight, isDirty, snapshot, restore, commitAll, commitAllThroughInterrupt, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { abortable } from '../util/interrupt.js';
 import { openspecArchive } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
 import { OpenAIProvider } from './providers/openai.js';
@@ -80,12 +82,13 @@ export interface RunOptions {
   allowDirty?: boolean;
   dryRun?: boolean;
   interactive?: boolean;
-  confirm?: (q: string) => Promise<boolean>;
+  /** `signal` aborts when the run is interrupted: close the question then. */
+  confirm?: (q: string, signal?: AbortSignal) => Promise<boolean>;
   /**
    * Called when the turn budget runs out. Returns the number of extra turns to
    * grant (0 fails the run as before). Absent means non-interactive: fail.
    */
-  onBudgetExhausted?: (stats: BudgetExhaustedStats) => Promise<number>;
+  onBudgetExhausted?: (stats: BudgetExhaustedStats, signal?: AbortSignal) => Promise<number>;
   /** Extra prompt appended for pipeline stages (Mode A). */
   stagePrompt?: string;
   /** Test seam: bypass makeProvider. */
@@ -108,6 +111,12 @@ export interface RunOptions {
    * met, else what is missing.
    */
   stageGate?: () => Promise<string | null>;
+  /**
+   * Aborting it interrupts the run: the provider turn is cancelled, no further tool
+   * runs, and the run fails with exit path `interrupted`, rolled back like any
+   * other failure. Once `finish` has been accepted the run completes instead.
+   */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -278,6 +287,13 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // schematic configured but absent (pre-scaffold): keep the gate
     }
   }
+  // A question left open by an interrupt reads as "no"; the loop then rolls back.
+  const ask: NonNullable<RunOptions['confirm']> = opts.confirm ?? (async () => true);
+  const confirm = (question: string): Promise<boolean> =>
+    abortable(ask(question, opts.signal), opts.signal).catch((e: unknown) => {
+      if (opts.signal?.aborted) return false;
+      throw e;
+    });
   const ctx: RunContext = {
     repoRoot,
     config,
@@ -285,7 +301,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     ledger: new ObligationsLedger(gateLegibility),
     runId: path.basename(transcript.dir),
     interactive: opts.interactive ?? false,
-    confirm: opts.confirm ?? (async () => true),
+    confirm,
     editsUnlocked: false,
     changeId: null,
     proposalValidated: false,
@@ -500,7 +516,10 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     };
   };
 
+  const interrupted = (): Promise<RunResult> => fail('interrupted by user', 'interrupted');
+
   for (let turn = 0; ; turn++) {
+    if (opts.signal?.aborted) return interrupted();
     if (turn >= budget) {
       // Budget exhausted. In an attended run this is a user decision made with
       // the cost visible, not an unconditional rollback (issue #15).
@@ -515,7 +534,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       let extra = 0;
       if (opts.onBudgetExhausted) {
         try {
-          extra = Math.floor(await opts.onBudgetExhausted(exhaustStats));
+          extra = Math.floor(await abortable(opts.onBudgetExhausted(exhaustStats, opts.signal), opts.signal));
         } catch {
           // A broken prompt (stdin closed mid-question, dying terminal) must
           // read as "declined" and take the preserve-and-restore path below,
@@ -565,11 +584,12 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // restarts the idle deadline, so a turn that legitimately runs past
       // turnTimeoutMs survives while it keeps producing output. A provider that
       // never streams gets turnTimeoutMs as a whole-turn deadline, as before.
-      res = await withRetry(
+      const reply = withRetry(
         () =>
           withWatchdog(
             (activity) =>
               provider.chat(messages, tools, {
+                ...(opts.signal ? { signal: opts.signal } : {}),
                 onStream: (chars) => {
                   streamedChars = chars;
                   activity();
@@ -579,9 +599,19 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           ),
         // A 429's retry-after is honoured here, between watched attempts, so
         // the wait never counts against turnTimeoutMs (AC-3.25).
-        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
+        {
+          onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`),
+          // An interrupt ends the wait, and with it any further attempt.
+          sleep: (ms) => delay(ms, undefined, opts.signal ? { signal: opts.signal } : {}),
+        },
       );
+      res = await abortable(reply, opts.signal);
     } catch (err) {
+      if (opts.signal?.aborted) {
+        // Stop a subprocess provider before the rollback touches the tree.
+        await provider.close?.().catch(() => {});
+        return interrupted();
+      }
       if (err instanceof TurnTimeoutError && err.kind === 'max') {
         // Still producing output at the hard cap: the turn is too large, not
         // hung. Resending the identical request would stream just as long and
@@ -691,6 +721,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     nudges = 0;
 
     for (const call of res.toolCalls) {
+      if (opts.signal?.aborted && !ctx.finishRequest) break;
       // An accepted finish ends the run on the checks it just passed: a call
       // after it in the same reply would change the board or sheet those checks
       // saw, and nothing re-checks before the commit, so it is answered, not run.
@@ -727,6 +758,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       r.toolResult(call.name, envelope.summary, envelope.ok, envelope.viewHint);
       messages.push({ role: 'tool', toolCallId: call.id, content: result });
     }
+    // An accepted finish has passed its checks, so that run completes instead.
+    if (opts.signal?.aborted && !ctx.finishRequest) return interrupted();
     // After the real results, so the model reads them first and then learns which
     // of its own "results" to disregard (a tool-less turn got this as its nudge).
     if (res.notice) messages.push({ role: 'user', content: res.notice });
@@ -892,7 +925,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // (AC-8.6): roll back per the snapshot contract and report commit-failed.
       let commit: string;
       try {
-        commit = await commitAll(repoRoot, commitMsg);
+        commit = await commitAllThroughInterrupt(repoRoot, commitMsg, snap.head);
+        if (opts.signal?.aborted) log('the interrupt arrived after finish was accepted; the verified run was committed');
       } catch (err) {
         return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');
       }
@@ -900,10 +934,15 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         // The verified commit already exists; discarding it because archive
         // housekeeping failed would be the worse trade, so this is a warning.
         try {
-          const arch = await openspecArchive(repoRoot, ctx.changeId);
+          let arch = await openspecArchive(repoRoot, ctx.changeId);
+          // A terminal sends Ctrl+C to openspec too, so an archive it cut short is run again.
+          if (!arch.ok && (arch.signal === 'SIGINT' || arch.signal === 'SIGTERM' || opts.signal?.aborted)) {
+            arch = await openspecArchive(repoRoot, ctx.changeId);
+            if (!arch.ok) throw new Error(arch.output);
+          }
           await transcript.event('openspec-archive', { changeId: ctx.changeId, ok: arch.ok });
           if (arch.ok && (await isDirty(repoRoot))) {
-            await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`);
+            await commitAllThroughInterrupt(repoRoot, `copperhead: archive change ${ctx.changeId}`, commit);
           }
         } catch (err) {
           const message = (err as Error).message;
@@ -946,6 +985,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     }
   }
 
+  if (opts.signal?.aborted) return interrupted();
   const filesAfter = await changedFiles(repoRoot, snap.head);
   return fail(
     `turn budget exhausted (${budget} turns, ${filesAfter.length} files touched but unverified)`,

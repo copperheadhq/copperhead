@@ -21,6 +21,7 @@ import { KeyReader, PASTE_OFF, PASTE_ON, promptWithSlashHints } from '../util/li
 import { TerminalDock } from '../util/dock.js';
 import { DockRenderer } from '../agent/dock-renderer.js';
 import { callout } from '../agent/box.js';
+import { interruptExitCode, interruptOwned, interruptScope, type InterruptSignal } from '../util/interrupt.js';
 import { runCheck } from './check.js';
 import { demoTourText } from './demo.js';
 import {
@@ -57,8 +58,8 @@ export interface ReplOptions {
   seed?: string;
   renderer: ProgressRenderer;
   log?: (line: string) => void;
-  confirm?: (q: string) => Promise<boolean>;
-  onBudgetExhausted?: (stats: BudgetExhaustedStats) => Promise<number>;
+  confirm?: (q: string, signal?: AbortSignal) => Promise<boolean>;
+  onBudgetExhausted?: (stats: BudgetExhaustedStats, signal?: AbortSignal) => Promise<number>;
   /** Override streams (tests). Defaults to stdin/stdout. */
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
@@ -69,6 +70,7 @@ export interface ReplOptions {
     request: string,
     log?: (line: string) => void,
     renderer?: ProgressRenderer,
+    signal?: AbortSignal,
   ) => Promise<Pick<RunResult, 'outcome'>>;
   /** Injected /check (tests). */
   runCheckCmd?: (log?: (line: string) => void) => Promise<void>;
@@ -284,8 +286,9 @@ async function statusText(opts: ReplOptions): Promise<string> {
 }
 
 function defaultRunner(opts: ReplOptions, log: (l: string) => void) {
-  return (request: string) =>
+  return (request: string, _log?: (line: string) => void, _renderer?: ProgressRenderer, signal?: AbortSignal) =>
     runAgentLoop({
+      ...(signal ? { signal } : {}),
       repoRoot: opts.repoRoot,
       request,
       model: opts.model,
@@ -309,7 +312,7 @@ function defaultRunner(opts: ReplOptions, log: (l: string) => void) {
  * Run the interactive shell. Resolves when the user quits.
  * Returns ok:false when the shell could not start (non-TTY without a usable seed).
  */
-export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: number }> {
+export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: number; exitCode?: number }> {
   const baseLog = opts.log ?? ((l: string) => console.log(l));
   // Every durable content line lands in the session history so PgUp/PgDn can
   // scroll back through it (the alt screen has no native scrollback), and is
@@ -356,6 +359,20 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       log(res.ok ? ok('check: all green') : warn('check: failures reported above'));
     });
 
+  /** One run that SIGINT or SIGTERM rolls back; says which signal arrived, if any. */
+  const runInterruptible = async (request: string) => {
+    const interrupt = interruptScope({ notify: (line) => log(warn(line)) });
+    try {
+      const res = await runOne(request, log, opts.renderer, interrupt.signal);
+      return { res, signal: interrupt.received() };
+    } catch (e) {
+      return { error: e as Error, signal: interrupt.received() };
+    } finally {
+      interrupt.dispose();
+    }
+  };
+  const exitCodeFor = (signal: InterruptSignal | null) => (signal ? { exitCode: interruptExitCode(signal) } : {});
+
   if (!tty) {
     if (!seed) {
       log(
@@ -365,13 +382,14 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       );
       return { ok: false, turns: 0 };
     }
-    try {
-      const res = await runOne(seed, log, opts.renderer);
-      return { ok: res.outcome !== 'failure', turns: 1 };
-    } catch (e) {
-      log(err((e as Error).message));
-      return { ok: false, turns: 0 };
+    const { res, error, signal } = await runInterruptible(seed);
+    if (!res) {
+      log(err(error!.message));
+      return { ok: false, turns: 0, ...exitCodeFor(signal) };
     }
+    const ok = res.outcome !== 'failure';
+    // A run that completed despite the signal (finish already accepted) exits as usual.
+    return { ok, turns: 1, ...(ok ? {} : exitCodeFor(signal)) };
   }
 
   // Own the full window (htop-style): switch to the alternate screen buffer,
@@ -385,9 +403,10 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     // terminals and would leave the user's shell fenced to a partial window.
     (output as NodeJS.WritableStream).write(`${PASTE_OFF}\x1b[r\x1b[?1049l\x1b[?25h`);
   };
-  // Ctrl+C during an agent turn terminates the process (PR semantics); make
-  // sure the terminal is never left stranded in the alternate buffer.
+  // A run takes Ctrl+C itself (interruptScope). Outside one, it terminates the
+  // process; make sure the terminal is never left stranded in the alternate buffer.
   const onSigint = (): void => {
+    if (interruptOwned()) return;
     restoreScreen();
     process.exit(130);
   };
@@ -401,16 +420,19 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   for (const line of banner(opts)) log(line);
 
   let turns = 0;
+  /** SIGTERM ends the session once the run it interrupted has rolled back. */
+  let terminated = false;
   const handleRequest = async (request: string): Promise<void> => {
-    try {
-      const res = await runOne(request, log, opts.renderer);
-      turns++;
-      if (res.outcome === 'failure') {
-        log(dim('(session continues — fix the issue or try another request)'));
-      }
-    } catch (e) {
-      log(err((e as Error).message));
+    const { res, error, signal } = await runInterruptible(request);
+    terminated = signal === 'SIGTERM';
+    if (!res) {
+      log(err(error!.message));
       log(dim('(session continues)'));
+      return;
+    }
+    turns++;
+    if (res.outcome === 'failure') {
+      log(dim('(session continues — fix the issue or try another request)'));
     }
   };
 
@@ -646,7 +668,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   let markAnimated = false;
 
   try {
-    for (;;) {
+    while (!terminated) {
       const pending = ask();
       if (!markAnimated) {
         markAnimated = true;
@@ -697,5 +719,5 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   // Cast: TS narrows the closure-assigned handle to its initializer here.
   (logFile as { end(): void } | null)?.end();
 
-  return { ok: true, turns };
+  return { ok: true, turns, ...exitCodeFor(terminated ? 'SIGTERM' : null) };
 }

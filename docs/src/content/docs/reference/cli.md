@@ -41,7 +41,7 @@ Global options go before the subcommand: `copperhead --json check`.
 
 ## `copperhead` / `copperhead repl`
 
-Interactive agent shell (default when no command is given). On a TTY it takes over the full window (alternate screen, restored on exit): banner on top, input pinned at the bottom, each line runs the same gated loop as `copperhead do`, then returns to the prompt. Ctrl+C twice exits; PgUp/PgDn scroll the session history; Esc dismisses the slash menu; a pasted multi-line request arrives as one request instead of submitting at its first newline. Every session mirrors its log to `.copperhead/runs/repl-<timestamp>.log` (ANSI stripped, secrets redacted with the same write-time redactor as the run transcripts).
+Interactive agent shell (default when no command is given). On a TTY it takes over the full window (alternate screen, restored on exit): banner on top, input pinned at the bottom, each line runs the same gated loop as `copperhead do`, then returns to the prompt. Ctrl+C during a run interrupts it and rolls it back (the work is kept in a stash entry) and the session goes on; at the prompt, Ctrl+C twice exits; PgUp/PgDn scroll the session history; Esc dismisses the slash menu; a pasted multi-line request arrives as one request instead of submitting at its first newline. Every session mirrors its log to `.copperhead/runs/repl-<timestamp>.log` (ANSI stripped, secrets redacted with the same write-time redactor as the run transcripts).
 
 ```bash
 copperhead
@@ -107,7 +107,9 @@ copperhead do "<change request>" [options]
 | `--dry-run` | Propose the diff and write nothing. |
 | `--interactive` | Pause for approval once the proposal validates. |
 
-Exits 1 if the run ends in failure, 0 otherwise.
+Ctrl+C (or SIGTERM) interrupts the run: no further tool runs, the work is kept in a stash entry, and the tree is restored to the pre-run snapshot. Press it again to force quit, which can leave the tree partly edited.
+
+Exits 1 if the run ends in failure, 0 otherwise, and 130 or 143 when interrupted by SIGINT or SIGTERM.
 
 ## `copperhead check`
 
