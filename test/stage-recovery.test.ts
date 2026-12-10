@@ -757,10 +757,11 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
           ['Audio', 'mem://Audio'],
           ['CopperMCU', 'mem://CopperMCU'],
           ['CopperAmp', 'mem://CopperAmp'],
+          ['Device', 'mem://Device'],
           ['Regulator_Linear', 'mem://Regulator_Linear'],
         ]),
       resolveSymbol: async (id) =>
-        ['Audio:TLV320AIC23BPW', 'CopperMCU:MCU8', 'CopperAmp:OpAmp', 'Regulator_Linear:AP2112K-3.3'].includes(id)
+        ['Audio:TLV320AIC23BPW', 'CopperMCU:MCU8', 'CopperAmp:OpAmp', 'Device:R', 'Regulator_Linear:AP2112K-3.3'].includes(id)
           ? { status: 'ok', pins: [{ number: '1', name: 'VDD', type: 'power_in' }], units: 1 }
           : { status: 'no-library' },
       librarySymbols: async (lib) =>
@@ -770,10 +771,17 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
             ? { lib: 'CopperMCU', symbols: ['MCU8'] }
             : lib === 'CopperAmp'
               ? { lib: 'CopperAmp', symbols: ['OpAmp'] }
-              : lib === 'Regulator_Linear'
-                ? { lib: 'Regulator_Linear', symbols: ['AP2112K-3.3'] }
-                : null,
-      searchSymbols: async () => ['Audio:TLV320AIC23BPW'],
+              : lib === 'Device'
+                ? { lib: 'Device', symbols: ['R', 'R_Small_Derived'] }
+                : lib === 'Regulator_Linear'
+                  ? { lib: 'Regulator_Linear', symbols: ['AP2112K-3.3'] }
+                  : null,
+      searchSymbols: async (q) =>
+        q === 'R_Small_Derived'
+          ? ['Device:R_Small_Derived']
+          : q === 'TLV320AIC23BPW'
+            ? ['Audio:TLV320AIC23BPW']
+            : [],
     };
     const symbolBlocker: RefusalBlocker = {
       kind: 'constraint-conflict',
@@ -817,6 +825,18 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
         constraint: 'power.sleep',
         required: '<= 10 uA',
         found: 'there is no CopperMCU:MCU8 variant under 10 uA',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'passive.tolerance',
+        required: '<= 0.1%',
+        found: 'Device:R does not exist in a 0.1% tolerance variant',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'opto.replacement',
+        required: 'TLP9999QQ',
+        found: 'There is no symbol for TLP9999QQ to replace R_Small_Derived',
       },
     ];
     const checked = await verifyRefusalSymbolClaims({

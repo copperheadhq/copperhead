@@ -381,15 +381,27 @@ const CLAUSE_SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
   'i',
 );
 
+const SYMBOL_LOCATIVE_PHRASE =
+  '(?:here|(?:in|from|on|inside|within)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+|either\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:(?:symbol\\s+)?librar(?:y|ies)|symbol\\s+set|machine|host|system|install(?:ation)?|[A-Za-z0-9_.-]+\\s+(?:symbol\\s+)?librar(?:y|ies))\\b)';
+
+const LIBRARY_LOCATIVE_PHRASE =
+  '(?:here|(?:in|from|on|inside|within)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+|either\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:symbol\\s+set|machine|host|system|install(?:ation)?)\\b)';
+
+const CLAIM_END_RE_SRC = '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))';
+
+const SYMBOL_SUFFIX_ALLOWED_TAIL = `(?:\\s+anywhere)?(?:\\s+${SYMBOL_LOCATIVE_PHRASE})?(?:\\s+either)?${CLAIM_END_RE_SRC}`;
+
+const LIBRARY_SUFFIX_ALLOWED_TAIL = `(?:\\s+anywhere)?(?:\\s+${LIBRARY_LOCATIVE_PHRASE})?(?:\\s+either)?${CLAIM_END_RE_SRC}`;
+
 const CLAUSE_PREFIX_ALLOWED_TAIL_RE = new RegExp(
   '^(?:' +
     '(?:\\s+(?:symbols?|lib_ids?))?' +
     '(?:\\s+(?:installed|present|available|found))?' +
     '(?:\\s+anywhere)?' +
-    '(?:\\s+(?:here|(?:in|from|on)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b))?' +
+    `(?:\\s+${SYMBOL_LOCATIVE_PHRASE})?` +
     '(?:\\s+either)?' +
     ')' +
-    '(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
+    '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
   'i',
 );
 
@@ -397,42 +409,46 @@ const LIBRARY_PREFIX_ALLOWED_TAIL_RE = new RegExp(
   '^(?:' +
     '(?:\\s+(?:installed|present|available|found))?' +
     '(?:\\s+anywhere)?' +
-    '(?:\\s+(?:here|(?:in|from|on)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b))?' +
+    `(?:\\s+${LIBRARY_LOCATIVE_PHRASE})?` +
     '(?:\\s+either)?' +
     ')' +
-    '(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
+    '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
   'i',
 );
 
 // Subject-anchored predicate immediately following a Lib:Name (or coordinated Lib:Name list).
-// Transitive feature predicates ("is missing two UARTs", "lacks 24 GPIO", "without 24 channels",
-// "unavailable in a 36 V rating", "is not supported by the budget") are deliberately excluded.
+// Every branch enforces `SYMBOL_SUFFIX_ALLOWED_TAIL` so electrical, rating, variant, and feature
+// predicates ("does not exist in a 0.1% tolerance variant", "is missing two UARTs", "lacks 24 GPIO",
+// "without 24 channels", "unavailable in a 36 V rating", "is not supported by the budget") are excluded.
+const SYMBOL_ABSENCE_CORE = [
+  "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+(?:exist|resolve)\\b",
+  "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located|resolved)\\b",
+  "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed|found|present|resolvable|available)\\b",
+  "(?:isn't|aren't|wasn't|weren't)(?:\\s+(?:still|both|all|entirely|completely))?(?=\\s+" + SYMBOL_LOCATIVE_PHRASE + ')',
+  '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|resolvable|available)\\b|not(?=\\s+' +
+    SYMBOL_LOCATIVE_PHRASE +
+    ')|unresolvable\\b|unresolved\\b|uninstalled\\b|non-?existent\\b|absent\\b|missing\\b|unavailable\\b)',
+].join('|');
+
 const SYMBOL_ABSENCE_SUFFIX_RE = new RegExp(
-  '^\\s*(?:(?::|-)\\s+)?(?:' +
-    [
-      "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+(?:exist|resolve)\\b",
-      "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located|resolved)\\b",
-      "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed\\b|found\\b|present\\b|resolvable\\b|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b|available(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b)))",
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|resolvable|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b)|unresolvable\\b|unresolved\\b|uninstalled\\b|non-?existent\\b)',
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?absent(?:\\s+(?:from|in|on)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
-    ].join('|') +
-    ')',
+  `^\\s*(?:(?::|-)\\s+)?(?:${SYMBOL_ABSENCE_CORE})${SYMBOL_SUFFIX_ALLOWED_TAIL}`,
   'i',
 );
 
 // Intransitive library-absence predicate immediately following `<Lib> library/libraries` or `<Lib>.kicad_sym`.
 // Excludes "CopperAmp library is missing a rail-to-rail part" and "Audio library lacks X".
+const LIBRARY_ABSENCE_CORE = [
+  "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+exist\\b",
+  "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located)\\b",
+  "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed|found|present|available)\\b",
+  "(?:isn't|aren't|wasn't|weren't)(?:\\s+(?:still|both|all|entirely|completely))?(?=\\s+" + LIBRARY_LOCATIVE_PHRASE + ')',
+  '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|available)\\b|not(?=\\s+' +
+    LIBRARY_LOCATIVE_PHRASE +
+    ')|uninstalled\\b|non-?existent\\b|absent\\b|missing\\b|unavailable\\b)',
+].join('|');
+
 const LIBRARY_ABSENCE_SUFFIX_RE = new RegExp(
-  '^\\s*(?:(?::|-)\\s+)?(?:' +
-    [
-      "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+exist\\b",
-      "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located)\\b",
-      "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed\\b|found\\b|present\\b|on\\s+this\\s+(?:machine|host|system)\\b|available(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b)))",
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|on\\s+this\\s+(?:machine|host|system)\\b)|uninstalled\\b|non-?existent\\b)',
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|absent|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
-    ].join('|') +
-    ')',
+  `^\\s*(?:(?::|-)\\s+)?(?:${LIBRARY_ABSENCE_CORE})${LIBRARY_SUFFIX_ALLOWED_TAIL}`,
   'i',
 );
 
@@ -448,10 +464,10 @@ const LIBRARY_NOUN_PREFIX_RE =
 
 // List header ending in `:` that explicitly introduces missing symbols or libraries on following bullet items.
 const LIST_HEADER_SYMBOL_ABSENCE_RE =
-  /\b(?:(?:symbols?|lib_ids?|librar(?:y|ies))\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|unresolvable|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled|unresolvable)\s+(?:kicad\s+)?(?:symbols?|lib_ids?|librar(?:y|ies)))\s*:\s*$/i;
+  /\b(?:(?:symbols?|lib_ids?|librar(?:y|ies))\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|unresolvable|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled|unresolvable)\s+(?:(?:installed|stock|kicad|symbol)\s+){0,3}(?:symbols?|lib_ids?|librar(?:y|ies)))\s*:\s*$/i;
 
 const LIST_HEADER_LIBRARY_ABSENCE_RE =
-  /\b(?:librar(?:y|ies)\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled)\s+(?:kicad\s+)?(?:symbol\s+)?librar(?:y|ies))\s*:\s*$/i;
+  /\b(?:librar(?:y|ies)\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled)\s+(?:(?:installed|stock|kicad|symbol)\s+){0,3}librar(?:y|ies))\s*:\s*$/i;
 
 const POSITIVE_RESOLUTION_RE =
   /\b(?:resolves?|is\s+installed|are\s+installed|is\s+available|are\s+available|is\s+present|are\s+present)\b/i;
@@ -460,14 +476,17 @@ const LIBRARY_STOP_WORDS = new Set([
   'a', 'all', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'been', 'both', 'by',
   'called', 'can', 'cannot', 'completely', 'could', 'did', 'do', 'does', 'either',
   'entire', 'entirely', 'environmental', 'exist', 'exists', 'for', 'found', 'from',
-  'full', 'gap', 'global', 'has', 'have', 'here', 'host', 'in', 'including',
-  'install', 'installed', 'into', 'is', 'kicad', 'lack', 'lacks', 'libraries',
-  'library', 'local', 'machine', 'missing', 'named', 'neither', 'no', 'none',
-  'nor', 'not', 'of', 'on', 'only', 'or', 'our', 'package', 'packages', 'present',
-  'project', 'reduced', 'required', 'set', 'some', 'standard', 'stock', 'such',
-  'symbol', 'symbols', 'system', 'that', 'the', 'their', 'these', 'this', 'those',
-  'there', 'to', 'totally', 'unavailable', 'uninstalled', 'verified', 'was', 'were',
-  'whole', 'with', 'without',
+  'full', 'gap', 'global', 'grade', 'grades', 'has', 'have', 'here', 'host',
+  'however', 'in', 'including', 'install', 'installed', 'instead', 'into', 'is',
+  'kicad', 'lack', 'lacks', 'libraries', 'library', 'local', 'machine', 'missing',
+  'named', 'neither', 'no', 'none', 'nor', 'not', 'of', 'on', 'only', 'option',
+  'options', 'or', 'our', 'package', 'packages', 'present', 'project', 'rather',
+  'rating', 'ratings', 'reduced', 'replace', 'replacement', 'replacing',
+  'required', 'set', 'some', 'standard', 'stock', 'such', 'symbol', 'symbols',
+  'system', 'that', 'the', 'their', 'these', 'this', 'those', 'there', 'to',
+  'tolerance', 'totally', 'unavailable', 'uninstalled', 'unknown', 'unlike',
+  'variant', 'variants', 'verified', 'version', 'versions', 'versus', 'vs', 'was',
+  'were', 'whole', 'with', 'without', 'yet',
 ]);
 
 interface ClauseEntry {
@@ -576,7 +595,7 @@ const LIB_PRE_ADJECTIVES = new Set(['the', 'any', 'either', 'both', 'installed',
 /** Walk backward at the end of `before` to collect `<Lib1>, <Lib2> and <Lib3>` in O(k) time. */
 function collectTrailingLibList(before: string): { libs: string[]; listStart: number } {
   // Tokenize the bounded `before` window (<= 160 chars) on whitespace and list punctuation.
-  const parts = [...before.matchAll(/,|\/|&|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
+  const parts = [...before.matchAll(/[(),[\]\/&]|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
   const libs: string[] = [];
   let listStart = before.length;
   let expectLib = true;
@@ -606,7 +625,7 @@ function collectTrailingLibList(before: string): { libs: string[]; listStart: nu
 /** Walk forward at the start of `after` to collect `<Lib1>, <Lib2> and <Lib3>` in O(k) time. */
 function collectLeadingLibList(after: string): string[] {
   const trimmed = after.replace(/^\s*(?::|\bnamed\b|\bcalled\b|\bsuch\s+as\b|\bincluding\b)\s*/i, '');
-  const parts = [...trimmed.matchAll(/,|\/|&|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
+  const parts = [...trimmed.matchAll(/[(),[\]\/&]|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
   const libs: string[] = [];
   let expectLib = true;
   for (const p of parts) {
@@ -625,6 +644,39 @@ function collectLeadingLibList(after: string): string[] {
     expectLib = false;
   }
   return libs;
+}
+
+/** Parse a plain bullet item under an `inheritedLibraryAbsence` header (`- Audio`, `* Audio, Isolator`) in O(k) time. */
+function parseBareLibraryBullet(clause: string): string[] {
+  const withoutMarker = clause.replace(/^(?:[-*•]|\d+[.)])\s+/, '').trim();
+  if (!withoutMarker) return [];
+  const core = withoutMarker
+    .replace(/\s*\([^()\n]{0,120}\)\s*[.,;]?$/, '')
+    .replace(
+      /(?:\s*(?::|-)\s*(?:(?:is\s+|are\s+)?not\s+(?:installed|found|present|available)|(?:isn't|aren't)\s+(?:installed|found|present|available)|missing|absent|unavailable|uninstalled))?\s*[.,;]?$/i,
+      '',
+    )
+    .trim();
+  if (!core) return [];
+  if (/[`"']?\b[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9]/.test(core)) return [];
+  const parts = [...core.matchAll(/,|\/|&|\S+/g)];
+  const libs: string[] = [];
+  let expectLib = true;
+  for (const p of parts) {
+    const word = p[0];
+    const lower = word.replace(/^[`"']+|[`"']+$/g, '').toLowerCase();
+    if (word === ',' || LIB_CONJ_WORDS.has(lower)) {
+      if (libs.length === 0) return [];
+      expectLib = true;
+      continue;
+    }
+    if (!expectLib) return [];
+    const cleaned = cleanLibToken(word);
+    if (!cleaned) return [];
+    if (!libs.includes(cleaned)) libs.push(cleaned);
+    expectLib = false;
+  }
+  return expectLib ? [] : libs;
 }
 
 /** Extract library nicknames that a clause explicitly claims are themselves missing/uninstalled. */
@@ -702,46 +754,176 @@ function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence 
     }
   }
 
+  // 3. Plain library-name bullet items under an explicit missing-library list header (`Missing libraries:\n- Audio`).
+  if (inheritedLibraryAbsence && libs.length === 0) {
+    for (const tok of parseBareLibraryBullet(normalized)) add(tok);
+  }
+
   return libs;
 }
 
-const BARE_SYMBOL_CLAUSE_RE = new RegExp(
+const BARE_SYMBOL_PREFIX_RE = new RegExp(
   [
-    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:(?:is|are|was|were)\\s+not|isn't|aren't|wasn't|weren't)\\s+(?:installed|found|present))\\b",
-    '\\b(?:there\\s+(?:is|are)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)',
+    '\\b(?:there\\s+(?:is|are|was|were)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:(?:installed|matching|stock|kicad)\\s+){0,3}symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)(?:\\s*(?:for|named|called|matching|:))?\\s*',
+    '\\b(?:missing|absent|uninstalled|unavailable|unresolvable)\\s+(?:(?:installed|stock|kicad)\\s+){0,2}symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)(?:\\s*(?:for|named|called|matching|:))?\\s*',
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\s+(?:(?:any|the|installed|matching|stock|kicad)\\s+){0,3}symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)(?:\\s*(?:for|named|called|matching|:))?\\s*",
   ].join('|'),
-  'i',
+  'gi',
 );
 
-const AFFIRMATIVE_BARE_BEFORE_RE =
-  /\b(?:is|are|was|were)\s+(?:installed|present|available|found)\s+(?:for|as|in)?\s*[([]?\s*$/i;
-const AFFIRMATIVE_BARE_AFTER_RE =
-  /^[)\]]?\s*(?:symbols?\s+)?(?:resolves?\b|(?:is|are|was|were)\s+(?:installed|present|available|found)\b)/i;
+const BARE_SYMBOL_SUFFIX_SCAN_RE = new RegExp(
+  [
+    "\\b(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+(?:exist|resolve)\\b",
+    "\\b(?:(?:is|are|was|were)\\s+not|isn't|aren't|wasn't|weren't)\\s+(?:installed|found|present|resolvable|available)\\b",
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located|resolved)\\b",
+  ].join('|'),
+  'gi',
+);
 
-/** Extract bare symbol identifiers in clauses that explicitly state symbols do not exist / are not installed. */
+const BARE_SYMBOL_DISQUALIFYING_TAIL_RE =
+  /^\s*(?:variants?\b|grades?\b|versions?\b|options?\b|ratings?\b|packages?\b|footprints?\b|with\b|under\b|over\b|above\b|below\b|at\b|rated\b|meeting\b|meets\b|that\s+(?:meets?|supports?|handles?)\b)/i;
+
+const BARE_SYMBOL_LOCATIVE_ANCHOR_RE = new RegExp(`^\\s*${SYMBOL_LOCATIVE_PHRASE}`, 'i');
+const BARE_SYMBOL_SUFFIX_TAIL_RE = new RegExp(
+  `^(?:${SYMBOL_SUFFIX_ALLOWED_TAIL}|\\s+(?:to\\s+replace|instead\\s+of|rather\\s+than)\\b)`,
+  'i',
+);
+const BARE_SYMBOL_INTRO_RE =
+  /\bsymbols?(?:\s+(?:suggestions?|candidates?|names?|ids?|probed|checked|queried|for|named|called)){0,4}\s*$/i;
+
+function cleanBareSymToken(raw: string, alreadyNames: ReadonlySet<string>): string | null {
+  const trimmedRight = raw.replace(/[.,;:!?)\]}]+$/, '');
+  const wasQuoted = /^[`"']/.test(raw) && /[`"']$/.test(trimmedRight);
+  const cleaned = raw.replace(/^[`"'([{\s]+|[`"')\]}.,:;!?\s]+$/g, '').replace(/\.+$/, '');
+  if (cleaned.length < 4 || cleaned.length > 64) return null;
+  if (cleaned === '__LIB_ID__' || cleaned === '__KICAD_SYM__') return null;
+  if (!/^[A-Za-z][A-Za-z0-9_.+-]{3,63}$/.test(cleaned)) return null;
+  if (!wasQuoted && !/[0-9_]/.test(cleaned)) return null;
+  if (/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(cleaned)) return null;
+  if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(cleaned) && cleaned.length <= 4) return null;
+  if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(cleaned)) return null;
+  const lower = cleaned.toLowerCase();
+  if (LIBRARY_STOP_WORDS.has(lower) || alreadyNames.has(lower)) return null;
+  return cleaned;
+}
+
+const BARE_PRE_ARTICLES = new Set(['the', 'any', 'either', 'both']);
+
+function collectLeadingBareSymList(
+  after: string,
+  alreadyNames: ReadonlySet<string>,
+): { syms: string[]; endIndex: number } {
+  const openMatch = /^\s*[([]\s*/.exec(after);
+  const offset = openMatch ? openMatch[0].length : 0;
+  const slice = after.slice(offset);
+  const parts = [...slice.matchAll(/[(),[\]\/&]|[`"']?[A-Za-z0-9_.+-]+[`"']?|\S+/g)];
+  const syms: string[] = [];
+  let hasItem = false;
+  let expectSym = true;
+  let endIndex = offset;
+  for (const p of parts) {
+    const word = p[0];
+    const bare = word.replace(/^[`"'([{]+|[`"')\]}.,:;!?]+$/g, '');
+    const lower = bare.toLowerCase();
+    if (word === ',' || LIB_CONJ_WORDS.has(lower)) {
+      if (!hasItem) break;
+      expectSym = true;
+      continue;
+    }
+    if (!expectSym) break;
+    if (BARE_PRE_ARTICLES.has(lower)) continue;
+    if (bare === '__LIB_ID__') {
+      hasItem = true;
+      expectSym = false;
+      endIndex = offset + (p.index ?? 0) + word.length;
+      continue;
+    }
+    const cleaned = cleanBareSymToken(word, alreadyNames);
+    if (!cleaned) break;
+    if (!syms.includes(cleaned)) syms.push(cleaned);
+    hasItem = true;
+    expectSym = false;
+    endIndex = offset + (p.index ?? 0) + word.length;
+  }
+  return { syms, endIndex };
+}
+
+function collectTrailingBareSymList(
+  before: string,
+  alreadyNames: ReadonlySet<string>,
+): { syms: string[]; listStart: number } {
+  const parts = [...before.matchAll(/[(),[\]\/&]|[`"']?[A-Za-z0-9_.+-]+[`"']?|\S+/g)];
+  const syms: string[] = [];
+  let hasItem = false;
+  let listStart = before.length;
+  let expectSym = true;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]!;
+    const word = p[0];
+    const bare = word.replace(/^[`"'([{]+|[`"')\]}.,:;!?]+$/g, '');
+    const lower = bare.toLowerCase();
+    if (word === ',' || LIB_CONJ_WORDS.has(lower)) {
+      if (!hasItem) break;
+      expectSym = true;
+      continue;
+    }
+    if (!expectSym) break;
+    if (BARE_PRE_ARTICLES.has(lower)) break;
+    if (bare === '__LIB_ID__') {
+      hasItem = true;
+      listStart = p.index ?? 0;
+      expectSym = false;
+      continue;
+    }
+    const cleaned = cleanBareSymToken(word, alreadyNames);
+    if (!cleaned) break;
+    syms.unshift(cleaned);
+    hasItem = true;
+    listStart = p.index ?? 0;
+    expectSym = false;
+  }
+  return { syms, listStart };
+}
+
+/** Extract bare symbol identifiers bound directly to a symbol-absence subject or object span. */
 function extractBareSymbolClaims(clause: string, claimedLibIds: ReadonlySet<string>): string[] {
-  if (!BARE_SYMBOL_CLAUSE_RE.test(clause)) return [];
+  if (!/\bsymbols?\b/i.test(clause)) return [];
   const stripped = clause
-    .replace(BOUNDED_LIB_ID_SPAN_RE, ' ')
-    .replace(/\b[A-Za-z0-9_.-]{1,64}\.kicad_sym\b/gi, ' ');
+    .replace(BOUNDED_LIB_ID_SPAN_RE, ' __LIB_ID__ ')
+    .replace(/\b[A-Za-z0-9_.-]{1,64}\.kicad_sym\b/gi, ' __KICAD_SYM__ ');
   const alreadyNames = new Set([...claimedLibIds].map((id) => id.slice(id.indexOf(':') + 1).toLowerCase()));
   const out: string[] = [];
-  for (const m of stripped.matchAll(/[`"']([A-Za-z][A-Za-z0-9_.+-]{3,63})[`"']|\b([A-Za-z][A-Za-z0-9_.+-]{3,63})\b/g)) {
-    const raw = (m[1] ?? m[2] ?? '').replace(/\.+$/, '');
-    if (raw.length < 4) continue;
-    const wasQuoted = m[1] !== undefined;
-    if (!wasQuoted && !/[0-9_]/.test(raw)) continue;
-    if (/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(raw)) continue;
-    if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(raw) && raw.length <= 4) continue;
-    if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(raw)) continue;
-    if (LIBRARY_STOP_WORDS.has(raw.toLowerCase()) || alreadyNames.has(raw.toLowerCase())) continue;
-    const start = m.index ?? 0;
-    const end = start + m[0].length;
-    const before = stripped.slice(Math.max(0, start - 48), start);
-    const after = stripped.slice(end, Math.min(stripped.length, end + 48));
-    if (AFFIRMATIVE_BARE_BEFORE_RE.test(before) || AFFIRMATIVE_BARE_AFTER_RE.test(after)) continue;
-    if (!out.includes(raw)) out.push(raw);
+  const add = (sym: string): void => {
+    if (!out.includes(sym)) out.push(sym);
+  };
+
+  for (const m of stripped.matchAll(BARE_SYMBOL_PREFIX_RE)) {
+    const prefixEnd = (m.index ?? 0) + m[0].length;
+    const window = stripped.slice(prefixEnd, Math.min(stripped.length, prefixEnd + 160));
+    const { syms, endIndex } = collectLeadingBareSymList(window, alreadyNames);
+    if (!syms.length) continue;
+    const tail = window.slice(endIndex).replace(/^[)\]]+/, '');
+    if (BARE_SYMBOL_DISQUALIFYING_TAIL_RE.test(tail)) continue;
+    if (/^\s*(?:in|from|on|inside|within)\b/i.test(tail) && !BARE_SYMBOL_LOCATIVE_ANCHOR_RE.test(tail)) continue;
+    for (const sym of syms) add(sym);
   }
+
+  for (const m of stripped.matchAll(BARE_SYMBOL_SUFFIX_SCAN_RE)) {
+    const predStart = m.index ?? 0;
+    const predEnd = predStart + m[0].length;
+    const afterPred = stripped.slice(predEnd, Math.min(stripped.length, predEnd + 160));
+    if (!BARE_SYMBOL_SUFFIX_TAIL_RE.test(afterPred)) continue;
+    const beforePred = stripped.slice(Math.max(0, predStart - 160), predStart);
+    const hadTrailingSymbolWord = /\bsymbols?\s*$/i.test(beforePred);
+    const listWindow = beforePred.replace(/\bsymbols?\s*$/i, '').replace(/[)\]]\s*$/, '');
+    const { syms, listStart } = collectTrailingBareSymList(listWindow, alreadyNames);
+    if (!syms.length) continue;
+    const introBeforeList = listWindow.slice(0, listStart).replace(/[([]\s*$/, '');
+    if (hadTrailingSymbolWord || BARE_SYMBOL_INTRO_RE.test(introBeforeList)) {
+      for (const sym of syms) add(sym);
+    }
+  }
+
   return out;
 }
 

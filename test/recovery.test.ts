@@ -352,6 +352,7 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
     await writeFile(path.join(symDir, 'Isolator.kicad_sym'), symLib('TLP127', 'TLP130', 'TLP131'), 'utf8');
     await writeFile(path.join(symDir, 'Driver_LED.kicad_sym'), symLib('TPS61165DBV'), 'utf8');
     await writeFile(path.join(symDir, 'Device.kicad_sym'), symLib('R', 'C', 'R_Small_Derived', 'RotaryEncoder_Switch'), 'utf8');
+    await writeFile(path.join(symDir, 'CopperAmp.kicad_sym'), symLib('OpAmp', 'OpAmpIN'), 'utf8');
     await writeFile(path.join(symDir, 'Custom-Parts.RF.kicad_sym'), symLib('LNA_Frontend'), 'utf8');
   });
 
@@ -604,6 +605,40 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       available: ['Device:R_Small_Derived'],
     });
 
+    const barePurposeClaimedMissing = await verifySymbolAvailabilityClaims(
+      'There is no symbol for R_Small_Derived to replace TLP9999QQ.',
+      { dirs: [symDir] },
+    );
+    expect(barePurposeClaimedMissing.contradictions).toHaveLength(1);
+    expect(barePurposeClaimedMissing.contradictions[0]).toMatchObject({
+      claim: 'R_Small_Derived',
+      available: ['Device:R_Small_Derived'],
+    });
+
+    for (const genuineDoesNotExist of [
+      'Device:R does not exist.',
+      'Device:R does not exist in the library.',
+      'Device:R does not exist on this machine.',
+      'Device:R does not exist (probed)',
+    ]) {
+      const res = await verifySymbolAvailabilityClaims(genuineDoesNotExist, { dirs: [symDir] });
+      expect(res.contradictions, `expected contradiction for: ${genuineDoesNotExist}`).toHaveLength(1);
+      expect(res.contradictions[0]).toMatchObject({ claim: 'Device:R', kind: 'resolves' });
+    }
+
+    const plainLibBullets = await verifySymbolAvailabilityClaims('Missing libraries:\n- CopperAmp\n- Device', {
+      dirs: [symDir],
+    });
+    expect(plainLibBullets.contradictions.map((c) => `${c.kind}:${c.claim}`)).toEqual([
+      'library-exists:CopperAmp',
+      'library-exists:Device',
+    ]);
+
+    const genuineMissingLibBullets = await verifySymbolAvailabilityClaims('Missing libraries:\n- NonexistentLib', {
+      dirs: [symDir],
+    });
+    expect(genuineMissingLibBullets.contradictions).toEqual([]);
+
     const nonAbsencePhrasings = [
       'Audio:TLV320AIC23BPW lacks the 24 GPIO required',
       'Audio:TLV320AIC23BPW is missing two of the required UARTs',
@@ -620,6 +655,17 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       "Device:R isn't supported by the budget.",
       "Device:R isn't available in a 36 V rating.",
       'Device:R: lacks 24 GPIO',
+      'Device:R does not exist in a 0.1% tolerance variant',
+      'Device:R does not exist at 36 V',
+      'Device:R does not exist with 0.1% tolerance',
+      'Device:R cannot be found in a 36 V grade',
+      'Device:R is not installed in a 0.1% tolerance version',
+      'Symbol R_Small_Derived does not exist in a 0.1% tolerance variant',
+      'There is no symbol for TLP9999QQ to replace R_Small_Derived',
+      'There is no symbol for TLP9999QQ to replace TLV320AIC23BPW',
+      'Missing symbol TLP9999QQ instead of R_Small_Derived',
+      'Cannot find symbol for TLP9999QQ rather than TLV320AIC23BPW',
+      'Missing libraries:\n- CopperAmp lacks a rail-to-rail part',
       'symbols are installed for R_Small_Derived, but its 0.25 W rating is below the 1 W required',
       'The required symbols are present (R_Small_Derived) yet the part exceeds the 10 uA budget',
       'All required symbols are installed (R_Small_Derived)',
