@@ -1990,6 +1990,7 @@ function draftOnce(
       const INLINE_GAP = 4 * U;
       /** Rows between the stacked runs of a fan-in (a summer's inputs). */
       const FANIN_PITCH = 5;
+      const flagReach = (net: string): number => Math.max(1, net.length) * LABEL_ADVANCE * LABEL_HEIGHT + FLAG_PAD;
       /**
        * Claim a hang from IC pin `pin` starting at `first` (an endpoint of the
        * pin's net). `dir` 1 hangs down from the row, -1 rises above it; the
@@ -2073,7 +2074,7 @@ function draftOnce(
           // a series resistor into a base or gate: the transistor ends the run,
           // turned so that pin faces the part that drives it
           if (isTransistor(next.key)) {
-            if (!memberKeySet.has(next.key) || hungKeys.has(next.key) || controlPinOf(next.key)!.number !== next.pin) break;
+            if (isTransistor(icKey) || !memberKeySet.has(next.key) || hungKeys.has(next.key) || controlPinOf(next.key)!.number !== next.pin) break;
             chain.push({ key: next.key, nearPin: next.pin, gap: gapFor(beyond.name) });
             hungKeys.add(next.key);
             boundTo.set(next.key, icKey);
@@ -2251,7 +2252,7 @@ function draftOnce(
           for (const first of eps) {
             if (first.key === icKey) continue;
             // a transistor driven straight from the pin lies on the row, base to the pin
-            if (isTransistor(first.key) && memberKeySet.has(first.key) && !hungKeys.has(first.key) && controlPinOf(first.key)!.number === first.pin) {
+            if (!isTransistor(icKey) && isTransistor(first.key) && memberKeySet.has(first.key) && !hungKeys.has(first.key) && controlPinOf(first.key)!.number === first.pin) {
               trace(`${ic.ref}.${pin.number} ${net.name}: ${instByKey.get(first.key)!.ref} lies on the row (transistor)`);
               claimInline(icKey, pin, dx, first);
               continue;
@@ -2388,19 +2389,63 @@ function draftOnce(
         for (const dx of [-1, 1] as const) {
           const side = hangs.filter((hg) => hg.ic === icKey && hg.dx === dx);
           const inlineSide = inlines.filter((il) => il.ic === icKey && il.dx === dx);
+          const inlineHasVertPins = (il: Inline): boolean => il.chain.some((c) => controlPinOf(c.key) !== null);
+          /** Vertical extent (mm) an inline run reaches above and below its row:
+           * a transistor at the end of a run carries upright collector/drain and
+           * emitter/source pins with their stubs and flags or power symbols. */
+          const inlineVertReach = (il: Inline): { up: number; down: number } => {
+            let up = 3 * U;
+            let down = 3 * U;
+            for (const c of il.chain) {
+              if (!controlPinOf(c.key)) continue;
+              const tInst = instByKey.get(c.key)!;
+              const tb = bodyBoundsOf(tInst.sym);
+              up = Math.max(up, tb.maxY);
+              down = Math.max(down, -tb.minY);
+              for (const p of tInst.sym.pins) {
+                const o = outward(p);
+                if (o.dy === 0) continue;
+                const net = netByEndpoint.get(`${tInst.ref}.${p.number}`);
+                const extra = !net
+                  ? U
+                  : (netClasses.get(net.name)?.cls ?? 'signal') !== 'signal'
+                    ? POWER_REACH * U
+                    : STUB * U + flagReach(net.name);
+                if (o.dy === -1) up = Math.max(up, p.y + extra);
+                else down = Math.max(down, -p.y + extra);
+              }
+            }
+            return { up, down };
+          };
           // Fan-in: several runs into one pin stack on rows FANIN_PITCH apart,
           // away from the rest of the IC (above an amplifier's upper input,
           // below its lower one), first reference on top, the pin's own row
-          // taken by the run nearest it.
+          // taken by the run nearest it. Runs ending in a transistor carry
+          // vertical collector/drain and emitter/source stubs, so their row
+          // step widens enough to keep facing stubs and flags apart (AC-16.69).
           for (const num of new Set(inlineSide.map((il) => il.pin.number))) {
             const onPin = inlineSide.filter((il) => il.pin.number === num);
             if (onPin.length < 2) continue;
             onPin.sort((a, b) => instByKey.get(a.chain[0]!.key)!.ref.localeCompare(instByKey.get(b.chain[0]!.key)!.ref, undefined, { numeric: true }));
             const b = bodyBoundsOf(ic.sym);
             const up = onPin[0]!.pin.y > (b.minY + b.maxY) / 2;
-            onPin.forEach((il, i) => {
-              il.lift = (up ? onPin.length - 1 - i : -i) * FANIN_PITCH * U;
-            });
+            if (!onPin.some(inlineHasVertPins)) {
+              onPin.forEach((il, i) => {
+                il.lift = (up ? onPin.length - 1 - i : -i) * FANIN_PITCH * U;
+              });
+            } else if (up) {
+              onPin[onPin.length - 1]!.lift = 0;
+              for (let i = onPin.length - 2; i >= 0; i--) {
+                const step = Math.max(FANIN_PITCH, ceilU(inlineVertReach(onPin[i]!).down + inlineVertReach(onPin[i + 1]!).up + U)) * U;
+                onPin[i]!.lift = onPin[i + 1]!.lift + step;
+              }
+            } else {
+              onPin[0]!.lift = 0;
+              for (let i = 1; i < onPin.length; i++) {
+                const step = Math.max(FANIN_PITCH, ceilU(inlineVertReach(onPin[i - 1]!).down + inlineVertReach(onPin[i]!).up + U)) * U;
+                onPin[i]!.lift = onPin[i - 1]!.lift - step;
+              }
+            }
           }
           // Two horizontal parts on rows one pitch apart cannot share an x
           // range: a run on a row next to an earlier run starts past that
@@ -2409,13 +2454,21 @@ function draftOnce(
           // a part lying on a row carries its reference above and its value
           // below, so its texts reach the neighbouring rows: runs within
           // three rows of each other stagger (two left C27's value under L3's
-          // reference)
+          // reference), and runs with upright transistors stagger across their
+          // vertical pin and stub reach as well.
           const ROWS_NEAR = 3 * 2.54 + 0.01;
+          const rowsNearBetween = (a: Inline, b: Inline): number => {
+            if (!inlineHasVertPins(a) && !inlineHasVertPins(b)) return ROWS_NEAR;
+            const ya = a.pin.y + a.lift;
+            const yb = b.pin.y + b.lift;
+            const [upper, lower] = ya >= yb ? [a, b] : [b, a];
+            return Math.max(ROWS_NEAR, inlineVertReach(upper).down + inlineVertReach(lower).up + U);
+          };
           for (const il of [...inlineSide].sort((a, b) => b.pin.y + b.lift - (a.pin.y + a.lift))) {
             let offset = 0;
             for (;;) {
               const clash = inlineSide.find(
-                (o) => o !== il && o.offset !== undefined && placedOffset.has(o) && !(o.pin.number === il.pin.number && o.lift !== il.lift) && Math.abs(o.pin.y + o.lift - (il.pin.y + il.lift)) <= ROWS_NEAR && offset < o.offset + o.len && offset + il.len > o.offset,
+                (o) => o !== il && o.offset !== undefined && placedOffset.has(o) && !(o.pin.number === il.pin.number && o.lift !== il.lift) && Math.abs(o.pin.y + o.lift - (il.pin.y + il.lift)) <= rowsNearBetween(o, il) && offset < o.offset + o.len && offset + il.len > o.offset,
               );
               if (!clash) break;
               offset = clash.offset + clash.len + INLINE_GAP;
@@ -2547,14 +2600,19 @@ function draftOnce(
           const highest = Math.min(-dims.body.maxY, ...side.map((hg) => (hg.dir === -1 ? (hg.straight ? -hg.pin.y : highRow) - HANG_GAP - hg.h : -hg.pin.y)), ...inlineSide.map((il) => -(il.pin.y + il.lift) - 3 * U));
           // an inline run lies on its row; a transistor at its end reaches two
           // rows above and below it (collector and emitter stubs)
+          let tDeep = deepest;
+          let tHigh = highest;
           for (const il of inlineSide) {
             for (const c of il.chain) {
               if (!controlPinOf(c.key)) continue;
               const b = bodyBoundsOf(instByKey.get(c.key)!.sym);
               const reach = Math.max(b.maxY, -b.minY) + STUB * U + POWER_CLEAR_ROWS * U;
+              const rowRel = -(il.pin.y + il.lift);
+              tDeep = Math.max(tDeep, rowRel + reach);
+              tHigh = Math.min(tHigh, rowRel - reach);
               if (measured?.has(icKey)) continue;
-              dims.topPad = Math.max(dims.topPad, ceilU(-dims.body.maxY - (-il.pin.y - reach)));
-              dims.h = Math.max(dims.h, ceilU(Math.max(deepest, -il.pin.y + reach) - Math.min(highest, -il.pin.y - reach)) + VMARGIN + 2);
+              dims.topPad = Math.max(dims.topPad, ceilU(-dims.body.maxY - tHigh));
+              dims.h = Math.max(dims.h, ceilU(tDeep - tHigh) + VMARGIN + 2);
             }
           }
           if (!measured?.has(icKey)) {
@@ -2761,6 +2819,44 @@ function draftOnce(
       // mean more of them and a group that wraps onto bands anyway, taller
       // ones a group that fills the band's width in one pass (five button
       // blocks as two columns of three beside two columns of test points).
+      /** How far pins facing `dx` (-1 left, 1 right) and their stubs/flags reach
+       * past their cell's body-plus-shelf edge, in mm (0 if no such pin). */
+      const horizStubOverhang = (keys: string[], dx: -1 | 1): number => {
+        let max = 0;
+        for (const k of keys) {
+          const inst = instByKey.get(k);
+          const d = cellDims.get(k);
+          if (!inst || !d) continue;
+          const b = d.body;
+          const shelf = (dx === 1 ? d.shelfR : d.shelfL) * U;
+          for (const pin of inst.sym.pins) {
+            if (outward(pin).dx !== dx) continue;
+            const net = netByEndpoint.get(`${inst.ref}.${pin.number}`);
+            let reach = U;
+            if (net) {
+              const cls = netClasses.get(net.name)?.cls ?? 'signal';
+              if (cls !== 'signal') {
+                reach = (STUB + 2) * U + 1.905 + Math.max(1, net.name.length) * TEXT_RESERVE * LABEL_HEIGHT;
+              } else {
+                const claimedHere = net.pins.some((ep) => {
+                  const e = epKey(ep);
+                  return e !== null && boundTo.get(e.key) === k;
+                });
+                reach = claimedHere ? STUB * U : STUB * U + flagReach(net.name);
+              }
+            }
+            const past = (dx === 1 ? pin.x - b.maxX : b.minX - pin.x) + reach - shelf;
+            if (past > max) max = past;
+          }
+        }
+        return max;
+      };
+      const horizFacingExtra = (leftCol: string[], rightCol: string[], curBodyGapUnits: number): number => {
+        const r = horizStubOverhang(leftCol, 1);
+        const l = horizStubOverhang(rightCol, -1);
+        if (r <= 0 || l <= 0) return 0;
+        return Math.max(0, ceilU(r + l) + 2 - curBodyGapUnits);
+      };
       let chosenH = balanceH;
       if (bandBudgetW !== Infinity || shapeToAspect) {
         const widthAt = (h: number): number => {
@@ -2768,7 +2864,9 @@ function draftOnce(
           // the same channel and facing-label widening the placement below applies
           return cols.reduce((sum, c, i) => {
             const next = cols[i + 1];
-            return sum + Math.max(...c.map((r) => cellDims.get(r)!.w)) + (next ? CHANNEL + widenBy(facing(c, next).right, facing(c, next).left, 2 * MARGIN + CHANNEL) : 0);
+            const widen = next ? widenBy(facing(c, next).right, facing(c, next).left, 2 * MARGIN + CHANNEL) : 0;
+            const extra = next ? horizFacingExtra(c, next, 2 * MARGIN + CHANNEL + widen) : 0;
+            return sum + Math.max(...c.map((r) => cellDims.get(r)!.w)) + (next ? CHANNEL + widen + extra : 0);
           }, 0);
         };
         // against the band the columns actually get (the budget less the
@@ -2880,9 +2978,8 @@ function draftOnce(
           // Either stub may end in a flag reading along it, as long as its
           // name plus the flag's tip (two stacked transistors put C2N's flag
           // on Q1's emitter): the room is reserved for it.
-          const flagReach = (net: string): number => Math.max(1, net.length) * LABEL_ADVANCE * LABEL_HEIGHT + FLAG_PAD;
           const upPins = inst.sym.pins.filter((p) => outward(p).dy === -1 && netAt(p) !== undefined);
-          if (above && upPins.some((p) => !above!.nets.has(netAt(p)!))) {
+          if (above && upPins.some((p) => [...above!.nets].some((n) => n !== netAt(p)!))) {
             const oy0 = grid(cy + Math.round((b.minY + b.maxY) / 2 / U));
             const stubTop = Math.min(...upPins.map((p) => oy0 - p.y - flagReach(netAt(p)!))) - STUB * U;
             const short = above.y + U - stubTop;
@@ -2919,7 +3016,9 @@ function draftOnce(
         // circuit it feeds) route nothing across their channel: one cell
         // margin of the two is enough there
         const colTight = next && !joinedCols(col, next) && colReach(col).right === 0 && colReach(next).left === 0 ? MARGIN : 0;
-        colX += colW + CHANNEL - colTight + (next ? widenBy(facing(col, next).right, facing(col, next).left, 2 * MARGIN + CHANNEL) : 0);
+        const widen = next ? widenBy(facing(col, next).right, facing(col, next).left, 2 * MARGIN + CHANNEL) : 0;
+        const facingPinExtra = next ? horizFacingExtra(col, next, 2 * MARGIN + CHANNEL - colTight + widen) : 0;
+        colX += colW + CHANNEL - colTight + widen + facingPinExtra;
       }
 
       // decoupling rows: caps in a uniform row under their owner (or the group)
@@ -3095,16 +3194,57 @@ function draftOnce(
           ...(prev.mirror ? { mirror: prev.mirror } : {}),
         };
       };
-      /** Apply candidate moves unless any moved body lands within a grid unit of
-       * an unmoved one; all-or-nothing so a failed fit changes nothing. */
-      const applyMoves = (moves: Map<string, Placed>): boolean => {
-        for (const cand of moves.values()) {
-          for (const [oref, op] of placed) {
-            if (moves.has(oref)) continue;
-            if (padOverlap(cand.body, op.body, U)) return false;
+      /** True when two placed symbols have pins on different nets (or an
+       * unconnected pin against a foreign net) whose base stubs touch or overlap. */
+      const stubsCollide = (a: Placed, b: Placed): boolean => {
+        for (const pa of a.sym.pins) {
+          const na = netByEndpoint.get(`${a.refDes}.${pa.number}`)?.name;
+          const ata = pinAt(a, pa);
+          const oa = outward(pa);
+          const sa = na
+            ? { x1: ata.x, y1: ata.y, x2: ata.x + oa.dx * STUB * U, y2: ata.y + oa.dy * STUB * U }
+            : { x1: ata.x, y1: ata.y, x2: ata.x, y2: ata.y };
+          for (const pb of b.sym.pins) {
+            const nb = netByEndpoint.get(`${b.refDes}.${pb.number}`)?.name;
+            if (na !== undefined && na === nb) continue;
+            const atb = pinAt(b, pb);
+            if (na === undefined && nb === undefined) {
+              if (sameCoord(ata.x, atb.x) && sameCoord(ata.y, atb.y)) return true;
+              continue;
+            }
+            const ob = outward(pb);
+            const sb = nb
+              ? { x1: atb.x, y1: atb.y, x2: atb.x + ob.dx * STUB * U, y2: atb.y + ob.dy * STUB * U }
+              : { x1: atb.x, y1: atb.y, x2: atb.x, y2: atb.y };
+            if (
+              pointOnSeg(sa.x1, sa.y1, sb) ||
+              pointOnSeg(sa.x2, sa.y2, sb) ||
+              pointOnSeg(sb.x1, sb.y1, sa) ||
+              pointOnSeg(sb.x2, sb.y2, sa)
+            ) {
+              return true;
+            }
           }
         }
-        for (const [ref, cand] of moves) placed.set(ref, cand);
+        return false;
+      };
+      /** Apply candidate moves unless any moved body lands within a grid unit of
+       * an unmoved one or its base pin stubs collide with a foreign pin/stub;
+       * all-or-nothing so a failed fit changes nothing. */
+      const applyMoves = (moves: Map<string, Placed>): boolean => {
+        const entries = [...moves.entries()];
+        for (let i = 0; i < entries.length; i++) {
+          const [, cand] = entries[i]!;
+          for (let j = i + 1; j < entries.length; j++) {
+            const [, other] = entries[j]!;
+            if (padOverlap(cand.body, other.body, U) || stubsCollide(cand, other)) return false;
+          }
+          for (const [oref, op] of placed) {
+            if (moves.has(oref)) continue;
+            if (padOverlap(cand.body, op.body, U) || stubsCollide(cand, op)) return false;
+          }
+        }
+        for (const [ref, cand] of entries) placed.set(ref, cand);
         return true;
       };
       /** Every endpoint of every net a set of parts touches (the chain's own
@@ -3551,16 +3691,44 @@ function draftOnce(
       }
       if (leftovers.length) {
         // a column of their own past everything the group placed so far
-        let x = Math.max(groupX, ...[...placed.values()].filter((p) => groupOf.get([...placed.entries()].find(([, q]) => q === p)?.[0] ?? '') === gname).map((p) => Math.ceil(p.body.maxX / U) + MARGIN)) + CHANNEL;
+        const placedInGroup = [...placed.values()].filter((p) => groupOf.get([...placed.entries()].find(([, q]) => q === p)?.[0] ?? '') === gname);
+        let x = Math.max(groupX, ...placedInGroup.map((p) => Math.ceil(p.body.maxX / U) + MARGIN)) + CHANNEL;
+        const leftReach = horizStubOverhang(leftovers, -1);
+        if (leftReach > 0) {
+          for (const p of placedInGroup) {
+            for (const pin of p.sym.pins) {
+              if (outward(pin).dx !== 1) continue;
+              const net = netByEndpoint.get(`${p.refDes}.${pin.number}`);
+              const stubLen = net ? ((netClasses.get(net.name)?.cls ?? 'signal') !== 'signal' ? STUB + 2 : STUB) * U : U;
+              x = Math.max(x, ceilU(pinAt(p, pin).x + stubLen + leftReach) + 2 - MARGIN);
+            }
+          }
+        }
         const colW = Math.max(...leftovers.map((k) => cellDims.get(k)!.w));
         let rowY = bandTop;
+        let above: { y: number; nets: Set<string> } | null = null;
         for (const key of leftovers) {
           const dims = cellDims.get(key)!;
           const b = dims.body;
           const cx = x + Math.floor(colW / 2);
-          const cy = rowY + Math.floor(dims.h / 2);
+          let cy = rowY + Math.floor(dims.h / 2);
+          const inst = instByKey.get(key)!;
+          const netAt = (pin: DraftPin): string | undefined => netByEndpoint.get(`${inst.ref}.${pin.number}`)?.name;
+          const upPins = inst.sym.pins.filter((p) => outward(p).dy === -1 && netAt(p) !== undefined);
+          if (above && upPins.some((p) => [...above!.nets].some((n) => n !== netAt(p)!))) {
+            const oy0 = grid(cy + Math.round((b.minY + b.maxY) / 2 / U));
+            const stubTop = Math.min(...upPins.map((p) => oy0 - p.y - flagReach(netAt(p)!))) - STUB * U;
+            const short = above.y + U - stubTop;
+            if (short > 1e-6) {
+              const k = Math.ceil(short / U - 1e-6);
+              cy += k;
+              rowY += k;
+            }
+          }
           const ox = grid(cx - Math.round((b.minX + b.maxX) / 2 / U));
           const oy = grid(cy + Math.round((b.minY + b.maxY) / 2 / U));
+          const downPins = inst.sym.pins.filter((p) => outward(p).dy === 1 && netAt(p) !== undefined);
+          above = downPins.length ? { y: Math.max(...downPins.map((p) => oy - p.y + flagReach(netAt(p)!))) + STUB * U, nets: new Set(downPins.map((p) => netAt(p)!)) } : null;
           placed.set(key, placeCell(key, ox, oy));
           rowY += dims.h + ROW_GAP;
         }
