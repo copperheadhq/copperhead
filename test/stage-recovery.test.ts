@@ -1,11 +1,21 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import path from 'node:path';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execa } from 'execa';
 import type { RunOptions, RunResult } from '../src/agent/loop.js';
 import type { RefusalBlocker } from '../src/agent/context.js';
-import { classifyAttempt, causeNote, NEAR_BUDGET_FRACTION, nextBudget, renderDecisionStop, isDocsOnlyStage, appendSummaryNote } from '../src/commands/stage-recovery.js';
+import type { SymbolLookup } from '../src/agent/recovery.js';
+import {
+  classifyAttempt,
+  causeNote,
+  NEAR_BUDGET_FRACTION,
+  nextBudget,
+  renderDecisionStop,
+  isDocsOnlyStage,
+  appendSummaryNote,
+  verifyRefusalSymbolClaims,
+} from '../src/commands/stage-recovery.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { applyFailedRun, preserveFailedRun, snapshot, restore } from '../src/util/git.js';
@@ -100,9 +110,18 @@ async function seedRepo(repo: string, config: Record<string, unknown> = {}): Pro
 }
 
 describe('attempt classification and escalation (design D2, D3)', () => {
-  it('classifies a verified conflict, a spent budget, and everything else', () => {
+  it('classifies a verified conflict, an unverified symbol refusal, a spent budget, and everything else', () => {
     expect(classifyAttempt(refused([blocker]))).toBe('constraint-conflict');
-    expect(classifyAttempt(refused([]))).toBe('other'); // an unverified claim is prose
+    expect(classifyAttempt({ ...refused([blocker]), contradictedSymbolClaims: 2 })).toBe('constraint-conflict');
+    expect(classifyAttempt({ ...refused([]), contradictedSymbolClaims: 1 })).toBe('unverified-refusal');
+    // A contradicted refusal near the turn budget is still an unverified-refusal, not a budget escalation.
+    expect(
+      classifyAttempt({
+        ...refused([], { stats: { ...ok().stats, exitPath: 'refused', turnsUsed: 38, maxTurns: 40 } }),
+        contradictedSymbolClaims: 1,
+      }),
+    ).toBe('unverified-refusal');
+    expect(classifyAttempt(refused([]))).toBe('other'); // an unverified claim with no symbol contradiction is prose
     expect(classifyAttempt(exhausted())).toBe('turn-budget-exhausted');
     expect(classifyAttempt(providerError())).toBe('other');
     expect(classifyAttempt(ok())).toBe('other'); // a successful run with its contract unmet
@@ -683,6 +702,639 @@ describe('docs-only stages resume from the preserved draft (AC-18.11, AC-18.12)'
       expect(noteOnRetry).toBe(false);
       const { stdout } = await execa('git', ['stash', 'list'], { cwd: repo });
       expect(stdout).toContain('copperhead failed run sch-a1');
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+const testSym = (name: string): string =>
+  `  (symbol "${name}" (pin_names (offset 0))
+    (symbol "${name}_1_1"
+      (pin passive line (at 0 0 0) (length 1.27) (name "~") (number "1"))
+    )
+  )`;
+const testLib = (...names: string[]): string =>
+  `(kicad_symbol_lib (version 20251024) (generator test)\n${names.map(testSym).join('\n')}\n)`;
+
+describe('symbol-availability verification in stage recovery (#197)', () => {
+  let symDir: string;
+  let fpDir: string;
+
+  beforeAll(async () => {
+    symDir = await mkdtemp(path.join(tmpdir(), 'copperhead-stage-syms-'));
+    await writeFile(path.join(symDir, 'Audio.kicad_sym'), testLib('TLV320AIC23BPW', 'TLV320AIC3100'), 'utf8');
+    await writeFile(path.join(symDir, 'Isolator.kicad_sym'), testLib('TLP127', 'TLP130', 'TLP131'), 'utf8');
+    await writeFile(path.join(symDir, 'Device.kicad_sym'), testLib('R', 'C'), 'utf8');
+    await writeFile(path.join(symDir, 'CopperMCU.kicad_sym'), testLib('MCU8'), 'utf8');
+
+    fpDir = await mkdtemp(path.join(tmpdir(), 'copperhead-stage-fps-'));
+    await mkdir(path.join(fpDir, 'Resistor_SMD.pretty'), { recursive: true });
+    await writeFile(
+      path.join(fpDir, 'Resistor_SMD.pretty', 'R_0603_1608Metric.kicad_mod'),
+      '(footprint "R_0603_1608Metric"\n  (pad "1" smd rect (at -0.8 0) (size 0.8 0.95) (layers "F.Cu"))\n  (pad "2" smd rect (at 0.8 0) (size 0.8 0.95) (layers "F.Cu"))\n)\n',
+      'utf8',
+    );
+  });
+
+  afterAll(async () => {
+    await rm(symDir, { recursive: true, force: true }).catch(() => {});
+    await rm(fpDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('KICAD_FOOTPRINT_DIR', fpDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('verifyRefusalSymbolClaims demotes only newly recorded symbol blockers and never demotes pre-existing or electrical-deficiency blockers', async () => {
+    const fakeLookup: SymbolLookup = {
+      installedLibraries: async () =>
+        new Map([
+          ['Audio', 'mem://Audio'],
+          ['CopperMCU', 'mem://CopperMCU'],
+          ['CopperAmp', 'mem://CopperAmp'],
+          ['Device', 'mem://Device'],
+          ['Regulator_Linear', 'mem://Regulator_Linear'],
+        ]),
+      resolveSymbol: async (id) =>
+        ['Audio:TLV320AIC23BPW', 'CopperMCU:MCU8', 'CopperAmp:OpAmp', 'Device:R', 'Regulator_Linear:AP2112K-3.3'].includes(id)
+          ? { status: 'ok', pins: [{ number: '1', name: 'VDD', type: 'power_in' }], units: 1 }
+          : { status: 'no-library' },
+      librarySymbols: async (lib) =>
+        lib === 'Audio'
+          ? { lib: 'Audio', symbols: ['TLV320AIC23BPW'] }
+          : lib === 'CopperMCU'
+            ? { lib: 'CopperMCU', symbols: ['MCU8'] }
+            : lib === 'CopperAmp'
+              ? { lib: 'CopperAmp', symbols: ['OpAmp'] }
+              : lib === 'Device'
+                ? { lib: 'Device', symbols: ['R', 'R_Small_Derived'] }
+                : lib === 'Regulator_Linear'
+                  ? { lib: 'Regulator_Linear', symbols: ['AP2112K-3.3'] }
+                  : null,
+      searchSymbols: async (q) =>
+        q === 'R_Small_Derived'
+          ? ['Device:R_Small_Derived']
+          : q === 'TLV320AIC23BPW'
+            ? ['Audio:TLV320AIC23BPW']
+            : [],
+    };
+    const symbolBlocker: RefusalBlocker = {
+      kind: 'constraint-conflict',
+      constraint: 'env.audio_codec',
+      required: 'Audio:TLV320AIC23BPW',
+      found: 'Audio:TLV320AIC23BPW does not exist on this machine',
+    };
+    const deficiencyBlockers: RefusalBlocker[] = [
+      {
+        kind: 'constraint-conflict',
+        constraint: 'mcu.gpio_count',
+        required: '>= 24 GPIO',
+        found: 'CopperMCU:MCU8 lacks the 24 GPIO required',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'mcu.uart_count',
+        required: '>= 4 UARTs',
+        found: 'CopperMCU:MCU8 is missing two of the required UARTs',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'mcu.channels',
+        required: '24 channels',
+        found: 'CopperMCU:MCU8 without the 24 channels required',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'amp.vcc_max',
+        required: '>= 36 V',
+        found: 'CopperAmp:OpAmp unavailable in a 36 V rating',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep_current_uA',
+        required: '<= 25 uA',
+        found: 'Regulator_Linear:AP2112K-3.3 quiescent current 55 uA is not supported by the budget',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep',
+        required: '<= 10 uA',
+        found: 'there is no CopperMCU:MCU8 variant under 10 uA',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'passive.tolerance',
+        required: '<= 0.1%',
+        found: 'Device:R does not exist in a 0.1% tolerance variant',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'opto.replacement',
+        required: 'TLP9999QQ',
+        found: 'There is no symbol for TLP9999QQ to replace R_Small_Derived',
+      },
+    ];
+    const checked = await verifyRefusalSymbolClaims({
+      summary: 'cannot satisfy precharge current, MCU/amp/sleep electrical specs, or audio codec symbol',
+      blockers: [blocker, ...deficiencyBlockers, symbolBlocker],
+      preExistingConstraintKeys: new Set(['protection.precharge_bypass']),
+      recordedConstraints: [
+        ...deficiencyBlockers.map((b) => ({ key: b.constraint, text: b.found })),
+        { key: 'env.audio_codec', text: 'VERIFIED ABSENT: Audio:TLV320AIC23BPW does not exist on this machine' },
+      ],
+      verifyOpts: { lookup: fakeLookup },
+    });
+    expect(checked.verifiedBlockers).toEqual([blocker, ...deficiencyBlockers]);
+    expect(checked.disprovedBlockers).toEqual([symbolBlocker]);
+    expect(checked.disprovedConstraintKeys).toEqual(['env.audio_codec']);
+    expect(checked.contradictions).toHaveLength(1);
+
+    // Even if a pre-existing constraint is cited with absence wording, it is user/spec truth and is never demoted.
+    const preExistingWithAbsence = await verifyRefusalSymbolClaims({
+      summary: 'Audio:TLV320AIC23BPW does not exist',
+      blockers: [symbolBlocker],
+      preExistingConstraintKeys: new Set(['env.audio_codec']),
+      recordedConstraints: [
+        { key: 'env.audio_codec', text: 'VERIFIED ABSENT: Audio:TLV320AIC23BPW does not exist' },
+      ],
+      verifyOpts: { lookup: fakeLookup },
+    });
+    expect(preExistingWithAbsence.verifiedBlockers).toEqual([symbolBlocker]);
+    expect(preExistingWithAbsence.disprovedBlockers).toEqual([]);
+    expect(preExistingWithAbsence.disprovedConstraintKeys).toEqual([]);
+  });
+
+  it('overrides a supervisor abort when a refusal claims a resolving lib_id is missing, keeping the turn budget', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo, { stageMaxTurns: { 'part-selection': 40 } });
+      const dir = await runDir(repo, 'ps-sym-1');
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          if (partAttempts === 1) {
+            return refused([], {
+              transcriptDir: dir,
+              summary: 'VERIFIED ABSENT: Audio:TLV320AIC23BPW does not exist on this machine.',
+            });
+          }
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({
+        verdict: 'abort',
+        reason: 'an environmental gap no retry can fix',
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(partAttempts).toBe(2);
+      expect(res.completed).toContain('part-selection');
+      const partCalls = mockRunAgentLoop.mock.calls.map(([o]) => o).filter((o) => o.request.includes('part-selection'));
+      expect(partCalls.map((o) => o.maxTurns)).toEqual([40, 40]);
+      expect(partCalls[1]!.stagePrompt).toContain('Audio:TLV320AIC23BPW resolves on this machine');
+
+      const out = lines.join('\n');
+      expect(out).toContain('attempt 1 ended: unverified-refusal');
+      expect(out).toContain('overriding supervisor abort');
+
+      const summary = await readFile(path.join(dir, 'summary.md'), 'utf8');
+      expect(summary).toContain('- cause: unverified-refusal');
+      expect(summary).toContain('overrode supervisor abort on unverified symbol-availability claim');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('reproduces #197 in schematic stage: truncated lib_ids and fabricated missing-library record_constraint override abort with candidates', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const dir1 = await runDir(repo, 'sch-197-a1');
+      await writeFile(
+        path.join(dir1, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'tool',
+          data: {
+            name: 'record_constraint',
+            args: {
+              key: 'env.reduced_symbol_library',
+              value: 'VERIFIED ABSENT: the Audio and Isolator libraries are entirely missing; Audio:TLV320 and Isolator:TLP do not exist',
+              source: 'docs/SUBSYSTEMS.md',
+              affects: [],
+            },
+          },
+        }) + '\n',
+        'utf8',
+      );
+
+      let schAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('schematic')) {
+          schAttempts++;
+          if (schAttempts === 1) {
+            return refused([], {
+              transcriptDir: dir1,
+              summary: 'Refusing stage 4 per env.reduced_symbol_library: reduced symbol set on this machine.',
+            });
+          }
+          return providerError(); // stop after verifying attempt 2 ran with the contradiction injected
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      // Attempt 1 supervisor believes the fabricated constraint and says abort; attempt 2 aborts on providerError.
+      mockDiagnose.mockResolvedValueOnce({
+        verdict: 'abort',
+        reason: 'Audio and Isolator symbol libraries are missing on this host',
+      });
+      mockDiagnose.mockResolvedValueOnce({ verdict: 'abort', reason: 'provider error' });
+
+      const lines: string[] = [];
+      await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(schAttempts).toBe(2);
+      const schCalls = mockRunAgentLoop.mock.calls.map(([o]) => o).filter((o) => o.request.includes('schematic'));
+      expect(schCalls[1]!.stagePrompt).toContain('Audio:TLV320AIC23BPW');
+      expect(schCalls[1]!.stagePrompt).toContain('Isolator:TLP127');
+      expect(schCalls[1]!.stagePrompt).toContain('env.reduced_symbol_library');
+      expect(lines.join('\n')).toContain('attempt 1 ended: unverified-refusal');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects a supervisor abort on a non-refusal attempt when the supervisor itself cites a false symbol-availability blocker', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          if (partAttempts === 1) return ok(); // contract unmet (no BOM written yet), not a refusal
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({
+        verdict: 'abort',
+        reason: 'Audio:TLV320AIC23BPW is not installed on this machine',
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(partAttempts).toBe(2);
+      expect(res.completed).toContain('part-selection');
+      const partCalls = mockRunAgentLoop.mock.calls.map(([o]) => o).filter((o) => o.request.includes('part-selection'));
+      expect(partCalls[1]!.stagePrompt).toContain('Audio:TLV320AIC23BPW resolves on this machine');
+      expect(lines.join('\n')).toContain('overriding supervisor abort');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('demotes an in-attempt fabricated symbol-absence constraint-conflict blocker instead of stopping', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const dir1 = await runDir(repo, 'ps-fab-1');
+      await writeFile(
+        path.join(dir1, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'tool',
+          data: {
+            name: 'record_constraint',
+            args: {
+              key: 'env.audio_lib',
+              value: 'VERIFIED ABSENT: the Audio library is missing on this machine',
+              source: 'docs/SUBSYSTEMS.md',
+              affects: [],
+            },
+          },
+        }) + '\n',
+        'utf8',
+      );
+
+      const falseBlocker: RefusalBlocker = {
+        kind: 'constraint-conflict',
+        constraint: 'env.audio_lib',
+        required: 'Audio symbol library',
+        found: 'the Audio library is missing on this machine',
+      };
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          if (partAttempts === 1) {
+            return refused([falseBlocker], { transcriptDir: dir1, summary: 'Audio library is missing' });
+          }
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({ verdict: 'abort', reason: 'missing Audio library' });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(partAttempts).toBe(2);
+      expect(res.stop).toBeUndefined();
+      expect(res.completed).toContain('part-selection');
+      expect(lines.join('\n')).toContain('ignored 1 blocker(s) contradicted by installed symbol libraries: env.audio_lib');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('stops on a genuine electrical constraint-conflict while dropping a co-listed in-attempt fabricated symbol blocker (AC-18.19)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      await saveConstraint(repo, 'protection.precharge_bypass', { min: 16, source: 'docs/SPEC.md', affects: [] });
+      await saveConstraint(repo, 'power.sleep_current_uA', {
+        max: 25,
+        value: 'high leakage is not supported',
+        source: 'docs/SPEC.md',
+        affects: [],
+      });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      await execa('git', ['commit', '-qm', 'register pre-existing constraints'], { cwd: repo });
+
+      const dir1 = await runDir(repo, 'ps-mixed-1');
+      await writeFile(
+        path.join(dir1, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'tool',
+          data: {
+            name: 'record_constraint',
+            args: {
+              key: 'env.audio_lib',
+              value: 'VERIFIED ABSENT: the Audio library is missing on this machine',
+              source: 'docs/SUBSYSTEMS.md',
+              affects: [],
+            },
+          },
+        }) + '\n',
+        'utf8',
+      );
+
+      const sleepBlocker: RefusalBlocker = {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep_current_uA',
+        required: '<= 25 uA',
+        found: 'Audio:TLV320AIC23BPW quiescent current 55 uA is not supported by the budget',
+      };
+      const falseBlocker: RefusalBlocker = {
+        kind: 'constraint-conflict',
+        constraint: 'env.audio_lib',
+        required: 'Audio symbol library',
+        found: 'the Audio library is missing on this machine',
+      };
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([blocker, sleepBlocker, falseBlocker], {
+            transcriptDir: dir1,
+            summary: 'precharge relay too small, codec exceeds sleep budget, and Audio library missing',
+          });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(1);
+      expect(mockDiagnose).not.toHaveBeenCalled();
+      expect(res.stop).toEqual({
+        stage: 'part-selection',
+        cause: 'constraint-conflict',
+        blockers: [blocker, sleepBlocker],
+      });
+      const out = lines.join('\n');
+      expect(out).toContain('protection.precharge_bypass: required ≥ 16 A');
+      expect(out).toContain('power.sleep_current_uA: required <= 25 uA');
+      expect(out).not.toContain('env.audio_lib: required');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('preserves an in-attempt recorded constraint-conflict blocker when "there is no <Lib:Name> variant ..." states an electrical gap', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const dir1 = await runDir(repo, 'ps-variant-1');
+      await writeFile(
+        path.join(dir1, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'tool',
+          data: {
+            name: 'record_constraint',
+            args: {
+              key: 'power.sleep',
+              value: '<= 10 uA deep-sleep draw',
+              source: 'docs/SPEC.md',
+              affects: [],
+            },
+          },
+        }) + '\n',
+        'utf8',
+      );
+
+      const variantBlocker: RefusalBlocker = {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep',
+        required: '<= 10 uA',
+        found: 'there is no CopperMCU:MCU8 variant under 10 uA',
+      };
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([variantBlocker], {
+            transcriptDir: dir1,
+            summary: 'Found no CopperMCU:MCU8 variant under 10 uA.',
+          });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(1);
+      expect(mockDiagnose).not.toHaveBeenCalled();
+      expect(res.stop).toEqual({
+        stage: 'part-selection',
+        cause: 'constraint-conflict',
+        blockers: [variantBlocker],
+      });
+      const out = lines.join('\n');
+      expect(out).toContain('attempt 1 ended: constraint-conflict');
+      expect(out).toContain('power.sleep: required <= 10 uA; found there is no CopperMCU:MCU8 variant under 10 uA');
+      expect(out).not.toContain('unverified-refusal');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not override a supervisor abort whose reason cites an installed lib_id failing an electrical budget', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([], {
+            summary: 'Audio:TLV320AIC23BPW lacks the 24 GPIO required and exceeds the 25 uA sleep budget.',
+          });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({
+        verdict: 'abort',
+        reason: 'Audio:TLV320AIC23BPW is not supported by the sleep budget and a human must pick a part',
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(1);
+      expect(lines.join('\n')).toContain('attempt 1 ended: other');
+      expect(lines.join('\n')).toContain('recovery supervisor recommends stopping for a human.');
+      expect(lines.join('\n')).not.toContain('overriding supervisor abort');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('honors supervisor abort on a genuine environmental gap where cited lib_ids and libraries truly do not exist', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([], {
+            summary: 'Optoisolator:TLP9999QQ is not installed and the Proprietary_Codec library does not exist.',
+          });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({
+        verdict: 'abort',
+        reason: 'Optoisolator:TLP9999QQ and Proprietary_Codec library are not installed',
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(1);
+      expect(lines.join('\n')).toContain('attempt 1 ended: other');
+      expect(lines.join('\n')).toContain('recovery supervisor recommends stopping for a human.');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('stops when maxStageRetries is exhausted even if the refusal repeats a contradicted symbol-availability claim', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo, { maxStageRetries: 1 });
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([], { summary: 'Audio:TLV320AIC23BPW does not exist on this machine.' });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      mockDiagnose.mockResolvedValue({ verdict: 'abort', reason: 'missing Audio symbol' });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(2); // 1 initial attempt + 1 retry
+      expect(mockDiagnose).toHaveBeenCalledTimes(1);
+      expect(lines.join('\n')).toContain('exhausted 1 auto-retry(ies). Stopping for a human.');
     } finally {
       await cleanup();
     }

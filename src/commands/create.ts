@@ -23,12 +23,33 @@ import { checkLegibility } from '../kicad/legibility.js';
 import { draftSchematicToText, defaultIntentPath } from '../kicad/draft/draft.js';
 import { isDirty, commitAll, changedFiles, fileAtCommit, headCommit, applyFailedRun, snapshot, restore, preserveFailedRun, hasFailedRun } from '../util/git.js';
 import { loadConstraints } from '../memory/constraints.js';
-import { classifyAttempt, causeNote, nextBudget, isDocsOnlyStage, renderDecisionStop, appendSummaryNote, type AttemptCause } from './stage-recovery.js';
+import {
+  classifyAttempt,
+  causeNote,
+  nextBudget,
+  isDocsOnlyStage,
+  renderDecisionStop,
+  appendSummaryNote,
+  verifyRefusalSymbolClaims,
+  type AttemptCause,
+} from './stage-recovery.js';
 import type { RefusalBlocker } from '../agent/context.js';
 import type { CompatSettings, CopperheadConfig } from '../config.js';
 import { checkDrift } from '../memory/drift.js';
 import { runAgentLoop, makeProvider, type BudgetExhaustedStats } from '../agent/loop.js';
-import { diagnoseStageFailure, transcriptExcerpt, withTimeout, symbolAvailabilityFacts, type StageDiagnosis } from '../agent/recovery.js';
+import {
+  diagnoseStageFailure,
+  transcriptExcerpt,
+  withTimeout,
+  symbolAvailabilityFacts,
+  verifySymbolAvailabilityClaims,
+  transcriptRecordedConstraints,
+  formatSymbolContradictions,
+  type StageDiagnosis,
+  type SymbolContradiction,
+  type SymbolLookup,
+  type VerifySymbolClaimsOptions,
+} from '../agent/recovery.js';
 import type { Provider } from '../agent/types.js';
 import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
@@ -399,6 +420,10 @@ export interface CreateOptions {
   renderer?: ProgressRenderer;
   /** Command-level metadata; stage and brief identity are filled in per stage. */
   meta?: Omit<RunMetaInput, 'stage' | 'brief'>;
+  /** Optional `.kicad_sym` directory override for deterministic recovery checks (tests). */
+  symbolDirs?: string[];
+  /** Optional injectable symbol lookup for deterministic offline recovery checks (tests). */
+  symbolLookup?: SymbolLookup | null;
 }
 
 /**
@@ -792,6 +817,7 @@ async function diagnose(input: {
   maxAttempts: number;
   /** Compatible-endpoint settings, so a `compat` run can diagnose itself. */
   compat?: CompatSettings | undefined;
+  symbolDirs?: string[] | undefined;
 }): Promise<StageDiagnosis> {
   let provider: Provider | undefined;
   try {
@@ -804,7 +830,7 @@ async function diagnose(input: {
         // refusal narrating "library not installed" is adjudicated from the
         // machine's actual libraries, not from the narration (I15/#197). Inside
         // the watchdog, so a wedged filesystem scan cannot outlive timeoutMs.
-        const symbolFacts = await symbolAvailabilityFacts(`${input.failure}\n${excerpt}`).catch(() => '');
+        const symbolFacts = await symbolAvailabilityFacts(`${input.failure}\n${excerpt}`, input.symbolDirs).catch(() => '');
         return diagnoseStageFailure(p, {
           stageName: input.stageName,
           stageGoal: input.stageGoal,
@@ -1174,6 +1200,9 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
     // Best-effort: a repo the loop's own preflight will refuse (no commits yet)
     // has nothing to snapshot, and that refusal must keep its message.
     const stageSnap = isDocsOnlyStage(stage.name) ? await snapshot(opts.repoRoot).catch(() => null) : null;
+    // Constraints already committed/present before this stage began are user or
+    // earlier-stage truth and must never be demoted as fabricated symbol claims (#197).
+    const preStageConstraintKeys = new Set(Object.keys(await loadConstraints(opts.repoRoot).catch(() => ({}))));
     let draftApplied = false;
     // Every file a retry inherited from an earlier attempt, for the whole stage: a
     // later rollback leaves them on the tree unchanged, so a later apply reports
@@ -1386,18 +1415,60 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           break;
         }
 
+        const verifyOpts: VerifySymbolClaimsOptions = {
+          ...(opts.symbolDirs !== undefined ? { dirs: opts.symbolDirs } : {}),
+          ...(opts.symbolLookup !== undefined ? { lookup: opts.symbolLookup } : {}),
+        };
+        let effectiveBlockers = res.blockers;
+        let symbolContradictions: SymbolContradiction[] = [];
+        let disprovedConstraintKeys: string[] = [];
+        if (res.outcome === 'refused') {
+          const refusalCheck = await withTimeout(
+            async () => {
+              const recordedConstraints = await transcriptRecordedConstraints(res.transcriptDir);
+              return verifyRefusalSymbolClaims({
+                summary: res.summary ?? '',
+                ...(res.blockers ? { blockers: res.blockers } : {}),
+                preExistingConstraintKeys: preStageConstraintKeys,
+                recordedConstraints,
+                verifyOpts,
+              });
+            },
+            config.turnTimeoutMs,
+          ).catch(() => null);
+          if (refusalCheck) {
+            effectiveBlockers = refusalCheck.verifiedBlockers;
+            symbolContradictions = refusalCheck.contradictions;
+            disprovedConstraintKeys = refusalCheck.disprovedConstraintKeys;
+            if (refusalCheck.disprovedBlockers.length) {
+              opts.log(
+                stageLine(
+                  stage.name,
+                  `ignored ${refusalCheck.disprovedBlockers.length} blocker(s) contradicted by installed symbol libraries: ${refusalCheck.disprovedBlockers.map((b) => b.constraint).join(', ')}`,
+                  'warn',
+                ),
+              );
+            }
+          }
+        }
+
         // The attempt's ending is classified before anything decides what to do
         // next (design D2), and every attempt logs its cause and action (AC-18.6).
-        const cause = classifyAttempt(res);
+        const classifiable = {
+          ...res,
+          ...(effectiveBlockers !== undefined ? { blockers: effectiveBlockers } : {}),
+          contradictedSymbolClaims: symbolContradictions.length,
+        };
+        const cause = classifyAttempt(classifiable);
         // A refusal counted as exhaustion says so with its numbers (AC-18.16).
-        const note = causeNote(res, cause);
+        const note = causeNote(classifiable, cause);
         const causeText = note ? `${cause} (${note})` : cause;
         opts.log(stageLine(stage.name, `attempt ${attempt} ended: ${causeText}`, 'warn'));
 
         if (cause === 'constraint-conflict') {
           // A verified conflict is the user's decision, not the supervisor's and
           // not a retry's (AC-18.7): no turn is spent, the block says what to do.
-          const blockers = res.blockers ?? [];
+          const blockers = effectiveBlockers ?? [];
           const registry = await loadConstraints(opts.repoRoot).catch(() => ({}));
           const block = renderDecisionStop({ stage: stage.name, attempt, blockers, registry });
           opts.log(stageLine(stage.name, 'stop: verified constraint conflict; a decision is needed', 'err'));
@@ -1424,6 +1495,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           model: opts.model,
           timeoutMs: config.turnTimeoutMs,
           compat: resolveCompatSettings(config),
+          symbolDirs: opts.symbolDirs,
           stageName: stage.name,
           stageGoal: basePrompt,
           failure,
@@ -1443,12 +1515,36 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             diagnosis.verdict === 'abort' ? 'err' : 'warn',
           ),
         );
-        if (diagnosis.verdict === 'abort') {
+        if (diagnosis.verdict === 'abort' && symbolContradictions.length === 0) {
+          // Even on non-refusal failures, never accept a supervisor abort whose
+          // stated blocker claims symbols or libraries are missing when they exist (#197).
+          const abortCheck = await withTimeout(
+            () => verifySymbolAvailabilityClaims(diagnosis.reason, verifyOpts),
+            config.turnTimeoutMs,
+          ).catch(() => null);
+          if (abortCheck?.contradictions.length) {
+            symbolContradictions = abortCheck.contradictions;
+          }
+        }
+        const overrodeAbort = diagnosis.verdict === 'abort' && symbolContradictions.length > 0;
+        if (diagnosis.verdict === 'abort' && !overrodeAbort) {
           opts.log(stageLine(stage.name, 'recovery supervisor recommends stopping for a human.', 'err'));
           await appendSummaryNote(res.transcriptDir, [`cause: ${causeText}`, `action: stopped (supervisor: ${diagnosis.reason})`]);
           break;
         }
-        let action = `retry (supervisor: ${diagnosis.reason})`;
+        if (overrodeAbort) {
+          opts.log(
+            stageLine(
+              stage.name,
+              'overriding supervisor abort: installed symbol libraries contradict the symbol-availability claim.',
+              'warn',
+            ),
+          );
+        }
+        const supervisorTag = overrodeAbort
+          ? `overrode supervisor abort on unverified symbol-availability claim; supervisor: ${diagnosis.reason}`
+          : `supervisor: ${diagnosis.reason}`;
+        let action = `retry (${supervisorTag})`;
         if (cause === 'turn-budget-exhausted') {
           // The budget was the problem, so the retry gets more of it (AC-18.9);
           // the supervisor's verdict cannot raise or lower the number.
@@ -1456,11 +1552,16 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           // was given, so escalate from what it really had.
           const prev = Math.max(budget ?? 0, res.stats?.budget ?? res.stats?.maxTurns ?? config.maxTurns);
           budget = nextBudget(prev, startBudget);
-          action = `retry with ${budget} turns (escalated from ${prev}; supervisor: ${diagnosis.reason})`;
+          action = `retry with ${budget} turns (escalated from ${prev}; ${supervisorTag})`;
         }
         opts.log(stageLine(stage.name, action, 'warn'));
         await appendSummaryNote(res.transcriptDir, [`cause: ${causeText}`, `action: ${action}`]);
-        guidance = diagnosis.guidance ?? `The previous attempt failed: ${failure}. ${diagnosis.reason}`;
+        const contradictionBlock = formatSymbolContradictions(symbolContradictions, disprovedConstraintKeys);
+        const baseGuidance =
+          diagnosis.verdict === 'retry' && diagnosis.guidance
+            ? diagnosis.guidance
+            : `The previous attempt failed: ${failure}. ${diagnosis.reason}`;
+        guidance = contradictionBlock ? `${contradictionBlock}\n\n${baseGuidance}` : baseGuidance;
         // the router's own report goes to the next attempt verbatim: it names the nets to open a path for (AC-24.13)
         if (routeFailure && !guidance.includes(routeFailure)) guidance += `\n\nFrom the route step: ${routeFailure}`;
       }
