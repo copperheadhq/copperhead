@@ -137,7 +137,7 @@ describe('copperhead check (AC-2)', () => {
     }
   });
 
-  it('fails on a repo path that does not exist instead of passing with every gate skipped', async () => {
+  it('fails on a repo path that does not exist instead of passing with every gate skipped (AC-2.7)', async () => {
     const parent = await mkdtemp(path.join(tmpdir(), 'copperhead-norepo-'));
     try {
       const missing = path.join(parent, 'typo');

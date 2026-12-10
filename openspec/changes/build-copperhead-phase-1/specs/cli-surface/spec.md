@@ -28,6 +28,10 @@ The `copperhead` CLI SHALL provide the commands `create --brief <file>`, `init [
 - **WHEN** `check` runs on a schematic with an unconnected pin
 - **THEN** it exits non-zero and prints the violation with its sheet and location
 
+#### Scenario: Repo path absent (AC-2.7)
+- **WHEN** `check --repo <path>` runs and `<path>` does not exist or is not a directory
+- **THEN** it exits non-zero with `repo not found`, rather than skipping every gate and exiting 0
+
 ### Requirement: JSON output mode
 With `--json`, commands SHALL emit machine-readable results with stable keys.
 
