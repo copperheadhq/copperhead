@@ -30,3 +30,13 @@ The layout-draft stage SHALL complete only when every copper pad of every footpr
 
 - **WHEN** the rule is run on the routing survey's golden boards
 - **THEN** no pad is named on any of them
+
+#### Scenario: A pad near a curved edge
+
+- **WHEN** a pad centre lies 0.3 mm inside a round board's edge, between two of the 32 points a coarse sampling of the circle would use
+- **THEN** nothing is named, since curves are judged to within 0.005 mm
+
+#### Scenario: A cutout a footprint draws
+
+- **WHEN** a footprint turned 90° draws a slot on Edge.Cuts, and another part's pad sits in that slot
+- **THEN** that pad is named, the slot turned into board coordinates with its footprint

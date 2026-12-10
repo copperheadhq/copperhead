@@ -16,3 +16,8 @@
 ## 3. Spec
 
 - [x] 3.1 SPEC.md AC-15.46, and AC-15.38's list of failures points to it
+
+## 4. Review of #596
+
+- [x] 4.1 Curves judged to within 0.005 mm in the gate (populate keeps its coarse sampling); a near-edge circle and arc test that fails with coarse sampling
+- [x] 4.2 Footprint Edge.Cuts drawings join the outline in board coordinates; a test with a slot in a footprint turned 90°
