@@ -64,26 +64,29 @@ export function classifyAttempt(res: ClassifiableRun): AttemptCause {
 export interface RefusalSymbolVerification {
   /** Blockers that survived deterministic symbol-availability verification. */
   verifiedBlockers: RefusalBlocker[];
-  /** Blockers dropped because their symbol or library absence premise is false. */
+  /** Blockers dropped because they were recorded in this attempt with a false symbol-absence premise. */
   disprovedBlockers: RefusalBlocker[];
   /** Deduplicated machine-verified contradictions across summary, blockers, and recorded constraints. */
   contradictions: SymbolContradiction[];
-  /** Constraint keys whose symbol-availability premise was contradicted. */
+  /** Non-pre-existing constraint keys recorded in this attempt whose symbol-absence premise was contradicted. */
   disprovedConstraintKeys: string[];
 }
 
 /**
  * Deterministically verify a refused attempt's symbol and library availability
  * claims across its summary, structured `blockers`, and `record_constraint`
- * calls (#197). Any blocker whose own absence premise (or registered constraint
- * value) is disproved by the host's libraries is demoted so a fabricated
- * environmental constraint cannot force an AC-18 decision stop, while genuine
- * electrical or budget blockers remain intact.
+ * calls (#197). Only a blocker whose constraint key was newly recorded during
+ * the attempt (not pre-existing before the stage) and whose own fabricated
+ * absence claim (`found` or `record_constraint` text) is contradicted by the
+ * host's libraries is demoted; pre-existing user or earlier-stage constraints
+ * are never demoted and never listed for removal.
  */
 export async function verifyRefusalSymbolClaims(input: {
   summary: string;
   blockers?: RefusalBlocker[];
   registry?: ConstraintRegistry;
+  /** Keys already present in `.copperhead/constraints.json` before the stage ran; defaults to `Object.keys(registry ?? {})`. */
+  preExistingConstraintKeys?: ReadonlySet<string>;
   recordedConstraints?: RecordedConstraintClaim[];
   verifyOpts?: VerifySymbolClaimsOptions;
 }): Promise<RefusalSymbolVerification> {
@@ -97,43 +100,21 @@ export async function verifyRefusalSymbolClaims(input: {
     };
   }
 
-  // Share one lazy filesystem lookup across summary, blockers, and recorded
-  // constraints so disk directories are scanned at most once, and not at all
-  // when no text contains an absence clause.
+  // Defer creating the SymbolLookup until a claim actually has a subject-anchored
+  // absence predicate, and share that one lookup instance (and its cached
+  // installedLibraries map) across every check for this refusal.
   let cachedLookupPromise: Promise<SymbolLookup | null> | undefined;
+  const getLookup = (): Promise<SymbolLookup | null> =>
+    (cachedLookupPromise ??=
+      input.verifyOpts?.lookup !== undefined
+        ? Promise.resolve(input.verifyOpts.lookup)
+        : createFsSymbolLookup(input.verifyOpts?.dirs));
+
   const lazyLookup: SymbolLookup = {
-    async installedLibraries() {
-      cachedLookupPromise ??=
-        input.verifyOpts?.lookup !== undefined
-          ? Promise.resolve(input.verifyOpts.lookup)
-          : createFsSymbolLookup(input.verifyOpts?.dirs);
-      const l = await cachedLookupPromise;
-      return l ? l.installedLibraries() : new Map();
-    },
-    async resolveSymbol(libId) {
-      cachedLookupPromise ??=
-        input.verifyOpts?.lookup !== undefined
-          ? Promise.resolve(input.verifyOpts.lookup)
-          : createFsSymbolLookup(input.verifyOpts?.dirs);
-      const l = await cachedLookupPromise;
-      return l ? l.resolveSymbol(libId) : { status: 'no-library' };
-    },
-    async librarySymbols(lib) {
-      cachedLookupPromise ??=
-        input.verifyOpts?.lookup !== undefined
-          ? Promise.resolve(input.verifyOpts.lookup)
-          : createFsSymbolLookup(input.verifyOpts?.dirs);
-      const l = await cachedLookupPromise;
-      return l ? l.librarySymbols(lib) : null;
-    },
-    async searchSymbols(query, cap) {
-      cachedLookupPromise ??=
-        input.verifyOpts?.lookup !== undefined
-          ? Promise.resolve(input.verifyOpts.lookup)
-          : createFsSymbolLookup(input.verifyOpts?.dirs);
-      const l = await cachedLookupPromise;
-      return l ? l.searchSymbols(query, cap) : [];
-    },
+    installedLibraries: async () => (await getLookup())?.installedLibraries() ?? new Map(),
+    resolveSymbol: async (libId) => (await getLookup())?.resolveSymbol(libId) ?? { status: 'no-library' },
+    librarySymbols: async (lib) => (await getLookup())?.librarySymbols(lib) ?? null,
+    searchSymbols: async (query, cap) => (await getLookup())?.searchSymbols(query, cap) ?? [],
   };
   const sharedOpts: VerifySymbolClaimsOptions = {
     ...(input.verifyOpts?.cap !== undefined ? { cap: input.verifyOpts.cap } : {}),
@@ -152,6 +133,7 @@ export async function verifyRefusalSymbolClaims(input: {
     }
   };
 
+  const preExisting = input.preExistingConstraintKeys ?? new Set(Object.keys(input.registry ?? {}));
   const recordedByKey = new Map<string, string>();
   for (const rc of input.recordedConstraints ?? []) {
     recordedByKey.set(rc.key, rc.text);
@@ -162,12 +144,15 @@ export async function verifyRefusalSymbolClaims(input: {
   const disprovedKeys = new Set<string>();
 
   for (const b of rawBlockers) {
-    const parts = [b.required, b.found];
-    if (input.registry && Object.hasOwn(input.registry, b.constraint)) {
-      const entry = input.registry[b.constraint];
-      if (typeof entry?.value === 'string' && entry.value) parts.push(entry.value);
-      if (entry?.forbidden?.length) parts.push(`forbidden: ${entry.forbidden.join(', ')}`);
+    // Pre-existing constraints (authored by the user or an earlier committed stage)
+    // are never demoted: only a constraint recorded via `record_constraint` during
+    // this attempt can be a fabricated environmental blocker (#197).
+    const recordedThisAttempt = recordedByKey.has(b.constraint) && !preExisting.has(b.constraint);
+    if (!recordedThisAttempt) {
+      verifiedBlockers.push(b);
+      continue;
     }
+    const parts = [b.found];
     const recordedText = recordedByKey.get(b.constraint);
     if (recordedText) parts.push(recordedText);
 
@@ -184,7 +169,7 @@ export async function verifyRefusalSymbolClaims(input: {
   for (const rc of input.recordedConstraints ?? []) {
     const check = await verifySymbolAvailabilityClaims(rc.text, sharedOpts);
     if (check.contradictions.length > 0) {
-      disprovedKeys.add(rc.key);
+      if (!preExisting.has(rc.key)) disprovedKeys.add(rc.key);
       merge(check.contradictions);
     }
   }

@@ -1200,6 +1200,9 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
     // Best-effort: a repo the loop's own preflight will refuse (no commits yet)
     // has nothing to snapshot, and that refusal must keep its message.
     const stageSnap = isDocsOnlyStage(stage.name) ? await snapshot(opts.repoRoot).catch(() => null) : null;
+    // Constraints already committed/present before this stage began are user or
+    // earlier-stage truth and must never be demoted as fabricated symbol claims (#197).
+    const preStageConstraintKeys = new Set(Object.keys(await loadConstraints(opts.repoRoot).catch(() => ({}))));
     let draftApplied = false;
     // Every file a retry inherited from an earlier attempt, for the whole stage: a
     // later rollback leaves them on the tree unchanged, so a later apply reports
@@ -1422,16 +1425,11 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         if (res.outcome === 'refused') {
           const refusalCheck = await withTimeout(
             async () => {
-              const [registry, recordedConstraints] = await Promise.all([
-                (res.blockers?.length ?? 0) > 0
-                  ? loadConstraints(opts.repoRoot).catch(() => ({}))
-                  : Promise.resolve({}),
-                transcriptRecordedConstraints(res.transcriptDir),
-              ]);
+              const recordedConstraints = await transcriptRecordedConstraints(res.transcriptDir);
               return verifyRefusalSymbolClaims({
                 summary: res.summary ?? '',
                 ...(res.blockers ? { blockers: res.blockers } : {}),
-                registry,
+                preExistingConstraintKeys: preStageConstraintKeys,
                 recordedConstraints,
                 verifyOpts,
               });

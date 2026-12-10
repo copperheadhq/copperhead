@@ -318,9 +318,9 @@ export async function createFsSymbolLookup(dirs?: string[]): Promise<SymbolLooku
   if (!installed.size) return null;
   return {
     installedLibraries: async () => installed,
-    resolveSymbol: (libId) => resolveLibrarySymbol(libId, searchDirs),
-    librarySymbols: (lib) => listLibrarySymbols(lib, searchDirs),
-    searchSymbols: (query, cap = 6) => searchInstalledSymbols(query, searchDirs, cap),
+    resolveSymbol: (libId) => resolveLibrarySymbol(libId, searchDirs, installed),
+    librarySymbols: (lib) => listLibrarySymbols(lib, searchDirs, installed),
+    searchSymbols: (query, cap = 6) => searchInstalledSymbols(query, searchDirs, cap, installed),
   };
 }
 
@@ -348,38 +348,75 @@ export interface VerifySymbolClaimsOptions {
   cap?: number;
 }
 
-const ABSENCE_CUE_RE = new RegExp(
+/** Bound scanned text so pathological or huge refusal summaries stay O(1)-bounded. */
+export const MAX_CLAIM_TEXT_CHARS = 8192;
+
+// Bounded O(n) Lib:Name matcher with no nested star quantifiers.
+const BOUNDED_LIB_ID_SPAN_RE = /[`"']?\b([A-Za-z0-9_][A-Za-z0-9_.-]{0,63}):([A-Za-z0-9][A-Za-z0-9_.+-]{0,63})[`"']?/g;
+
+const LIST_GLUE_ONLY_RE = /^\s*(?:,\s*(?:and\s+|or\s+)?|\/|&|\band\b|\bor\b)\s*$/i;
+
+// Subject-anchored prefix immediately before a Lib:Name (or coordinated Lib:Name list).
+const SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
   [
-    '\\b(?:missing|absent|unavailable|unresolvable|unresolved|uninstalled|non-?existent)\\b',
-    '\\bnot\\s+(?:be\\s+)?(?:installed|found|available|present|resolvable|supported|provided|included|in\\s+(?:the\\s+|any\\s+)?[A-Za-z0-9_.-]+\\s+librar(?:y|ies)|in\\s+(?:the\\s+|any\\s+)?librar(?:y|ies)|on\\s+this\\s+(?:machine|host|system))\\b',
-    '\\b(?:does|do|did)\\s+not\\s+(?:exist|resolve|have|contain|include)\\b',
-    "\\b(?:doesn't|don't|didn't)\\s+(?:exist|resolve|have|contain|include)\\b",
-    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\b",
-    '\\bno\\s+(?:such\\s+)?(?:installed\\s+|matching\\s+|usable\\s+|valid\\s+)?(?:symbols?|librar(?:y|ies)|lib_ids?|candidates?|match(?:es)?)\\b',
-    '\\b(?:lacks?|without)\\b',
-    '\\breduced\\s+(?:symbol\\s+)?librar(?:y|ies)\\b',
-    '\\b(?:environmental|library|symbol)\\s+gap\\b',
+    '\\bVERIFIED\\s+ABSENT\\s*:\\s*$',
+    '\\b(?:missing|absent|uninstalled|unresolvable|unresolved|unavailable|non-?existent)\\s+(?:kicad\\s+)?(?:symbols?|lib_ids?)(?:\\s+(?:in|on|from)\\s+this\\s+(?:machine|host|system))?\\s*:?\\s*(?:[([]\\s*)?$',
+    '(?:^|[:;,(-]\\s*)(?:missing|absent|uninstalled|unresolvable|unresolved)\\s*:\\s*$',
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\s+(?:the\\s+|any\\s+)?(?:(?:installed|kicad)\\s+)?(?:(?:symbols?|lib_ids?)\\s+(?:for\\s+|named\\s+)?)?(?:[([]\\s*)?$",
+    '\\b(?:there\\s+(?:is|are|was|were)\\s+no|no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?(?:(?:symbols?|lib_ids?)\\s*(?:for|named|called|matching|:)?\\s*)?(?:[([]\\s*)?$',
   ].join('|'),
   'i',
 );
 
-// Library-level absence cues exclude containment verbs ("Audio library lacks X",
-// "Audio library does not contain X"), which affirm the library exists.
-const LIBRARY_ABSENCE_CUE_RE = new RegExp(
-  [
-    '\\b(?:missing|absent|unavailable|uninstalled|non-?existent)\\b',
-    '\\bnot\\s+(?:be\\s+)?(?:installed|found|available|present|on\\s+this\\s+(?:machine|host|system))\\b',
-    '\\b(?:does|do|did)\\s+not\\s+exist\\b',
-    "\\b(?:doesn't|don't|didn't)\\s+exist\\b",
-    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate)\\b",
-    '\\bno\\s+(?:such\\s+)?(?:installed\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b',
-    '\\breduced\\s+(?:symbol\\s+)?librar(?:y|ies)\\b',
-    '\\b(?:environmental|library)\\s+gap\\b',
-  ].join('|'),
+// Subject-anchored predicate immediately following a Lib:Name (or coordinated Lib:Name list).
+// Transitive feature predicates ("is missing two UARTs", "lacks 24 GPIO", "without 24 channels",
+// "unavailable in a 36 V rating", "is not supported by the budget") are deliberately excluded.
+const SYMBOL_ABSENCE_SUFFIX_RE = new RegExp(
+  '^\\s*(?:' +
+    [
+      "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+(?:exist|resolve)\\b",
+      "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located|resolved)\\b",
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|resolvable|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b)|unresolvable\\b|unresolved\\b|uninstalled\\b|non-?existent\\b)',
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?absent(?:\\s+(?:from|in|on)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
+    ].join('|') +
+    ')',
   'i',
 );
 
-const POSITIVE_RESOLUTION_RE = /\b(?:resolves?|is\s+installed|are\s+installed|is\s+available|are\s+available|is\s+present|are\s+present)\b/i;
+// Intransitive library-absence predicate immediately following `<Lib> library/libraries` or `<Lib>.kicad_sym`.
+// Excludes "CopperAmp library is missing a rail-to-rail part" and "Audio library lacks X".
+const LIBRARY_ABSENCE_SUFFIX_RE = new RegExp(
+  '^\\s*(?:' +
+    [
+      "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+exist\\b",
+      "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located)\\b",
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|on\\s+this\\s+(?:machine|host|system)\\b)|uninstalled\\b|non-?existent\\b)',
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|absent|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
+    ].join('|') +
+    ')',
+  'i',
+);
+
+// Prefix immediately before `<Lib list> [symbol] library/libraries` (e.g. "there is no Audio library",
+// "missing the Audio and Isolator libraries", "cannot find the Audio library").
+const LIBRARY_BEFORE_LIST_PREFIX_RE =
+  /(?:\bthere\s+(?:is|are|was|were)\s+no|\bno(?:\s+such)?|\bmissing|\babsent|\buninstalled|\b(?:cannot|can\s*not|can't|could\s+not|couldn't|unable\s+to|failed\s+to)\s+(?:find|locate))(?:\s+(?:the|any|either|both|installed|stock|kicad|entire|whole))*\s*$/i;
+
+// Prefix immediately before `[symbol] library/libraries <Lib list>` (e.g. "missing symbol libraries: Audio, Isolator",
+// "no library named Audio").
+const LIBRARY_NOUN_PREFIX_RE =
+  /\b(?:there\s+(?:is|are|was|were)\s+no|no(?:\s+such)?(?:\s+installed)?|missing|absent|uninstalled|unavailable|(?:cannot|can\s*not|can't|could\s+not|couldn't|unable\s+to|failed\s+to)\s+(?:find|locate))\s+(?:(?:installed|stock|kicad)\s+)*$/i;
+
+// List header ending in `:` that explicitly introduces missing symbols or libraries on following bullet items.
+const LIST_HEADER_SYMBOL_ABSENCE_RE =
+  /\b(?:(?:symbols?|lib_ids?|librar(?:y|ies))\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|unresolvable|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled|unresolvable)\s+(?:kicad\s+)?(?:symbols?|lib_ids?|librar(?:y|ies)))\s*:\s*$/i;
+
+const LIST_HEADER_LIBRARY_ABSENCE_RE =
+  /\b(?:librar(?:y|ies)\b[^:\n]{0,100}\b(?:missing|absent|unavailable|uninstalled|not\s+(?:installed|found|available|present)|(?:does|do)\s+not\s+exist)|(?:missing|absent|unavailable|uninstalled)\s+(?:kicad\s+)?(?:symbol\s+)?librar(?:y|ies))\s*:\s*$/i;
+
+const POSITIVE_RESOLUTION_RE =
+  /\b(?:resolves?|is\s+installed|are\s+installed|is\s+available|are\s+available|is\s+present|are\s+present)\b/i;
 
 const LIBRARY_STOP_WORDS = new Set([
   'a', 'all', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'been', 'both', 'by',
@@ -391,25 +428,26 @@ const LIBRARY_STOP_WORDS = new Set([
   'nor', 'not', 'of', 'on', 'only', 'or', 'our', 'package', 'packages', 'present',
   'project', 'reduced', 'required', 'set', 'some', 'standard', 'stock', 'such',
   'symbol', 'symbols', 'system', 'that', 'the', 'their', 'these', 'this', 'those',
-  'to', 'totally', 'unavailable', 'uninstalled', 'verified', 'was', 'were',
+  'there', 'to', 'totally', 'unavailable', 'uninstalled', 'verified', 'was', 'were',
   'whole', 'with', 'without',
 ]);
 
-interface AbsenceClause {
+interface ClauseEntry {
   text: string;
+  inheritedSymbolAbsence: boolean;
   inheritedLibraryAbsence: boolean;
 }
 
-/** Split claim text into clauses and keep only those stating an absence/unavailability claim. */
-function extractAbsenceClauses(text: string): AbsenceClause[] {
-  const out: AbsenceClause[] = [];
-  let listInheritsAbsence = false;
-  let listInheritsLibraryAbsence = false;
+/** Split claim text into clauses and propagate explicit missing-symbol/library list headers to bullets. */
+function splitClaimClauses(text: string): ClauseEntry[] {
+  const out: ClauseEntry[] = [];
+  let listSymAbsence = false;
+  let listLibAbsence = false;
   for (const rawLine of text.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed) {
-      listInheritsAbsence = false;
-      listInheritsLibraryAbsence = false;
+      listSymAbsence = false;
+      listLibAbsence = false;
       continue;
     }
     const isListItem = /^(?:[-*•]|\d+[.)])\s+/.test(trimmed);
@@ -417,123 +455,256 @@ function extractAbsenceClauses(text: string): AbsenceClause[] {
     for (const clause of clauses) {
       const c = clause.trim();
       if (!c) continue;
-      if (ABSENCE_CUE_RE.test(c)) {
-        out.push({ text: c, inheritedLibraryAbsence: false });
-      } else if (isListItem && listInheritsAbsence && !POSITIVE_RESOLUTION_RE.test(c)) {
-        out.push({ text: c, inheritedLibraryAbsence: listInheritsLibraryAbsence });
-      }
+      const inheritSym = isListItem && listSymAbsence && !POSITIVE_RESOLUTION_RE.test(c);
+      const inheritLib = isListItem && listLibAbsence && !POSITIVE_RESOLUTION_RE.test(c);
+      out.push({
+        text: c,
+        inheritedSymbolAbsence: inheritSym,
+        inheritedLibraryAbsence: inheritLib,
+      });
     }
-    if (trimmed.endsWith(':') && ABSENCE_CUE_RE.test(trimmed)) {
-      listInheritsAbsence = true;
-      listInheritsLibraryAbsence = LIBRARY_ABSENCE_CUE_RE.test(trimmed);
+    if (trimmed.endsWith(':')) {
+      listSymAbsence = LIST_HEADER_SYMBOL_ABSENCE_RE.test(trimmed);
+      listLibAbsence = LIST_HEADER_LIBRARY_ABSENCE_RE.test(trimmed);
     } else if (!isListItem) {
-      listInheritsAbsence = false;
-      listInheritsLibraryAbsence = false;
+      listSymAbsence = false;
+      listLibAbsence = false;
     }
   }
   return out;
 }
 
-function splitLibraryListTokens(raw: string): string[] {
-  const cleaned = raw.replace(/\[[^\]]*\]/g, ' ');
-  const tokens: string[] = [];
-  for (const part of cleaned.split(/(?:,|\/|&|\band\b|\bor\b|\s+)/i)) {
-    const tok = part.replace(/^[`"'([{\s]+|[`"')\]}.,:;!?\s]+$/g, '').replace(/\.kicad_sym$/i, '');
-    if (!tok || !/[A-Za-z]/.test(tok)) continue;
-    if (!/^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$/.test(tok)) continue;
-    if (LIBRARY_STOP_WORDS.has(tok.toLowerCase()) || NON_LIB_PREFIXES.has(tok.toLowerCase())) continue;
-    if (!tokens.includes(tok)) tokens.push(tok);
+/** Extract `Lib:Name` claims whose own subject/object group carries an explicit symbol-absence predicate. */
+function extractSubjectAnchoredLibIds(
+  clause: string,
+  inheritedSymbolAbsence: boolean,
+): Array<{ raw: string; lib: string; name: string }> {
+  const spans: Array<{ raw: string; lib: string; name: string; start: number; end: number }> = [];
+  for (const m of clause.matchAll(BOUNDED_LIB_ID_SPAN_RE)) {
+    const rawLib = m[1]!;
+    if (/[.-]$/.test(rawLib)) continue;
+    const lib = rawLib.replace(/\.kicad_sym$/i, '');
+    const name = m[2]!.replace(/\.+$/, '');
+    if (!/[A-Za-z]/.test(lib) || !/[A-Za-z]/.test(name) || NON_LIB_PREFIXES.has(lib.toLowerCase())) continue;
+    const start = m.index ?? 0;
+    // Exclude trailing sentence dots we stripped from `name` so suffix inspection sees the `.`.
+    const strippedDots = m[2]!.length - name.length;
+    const end = start + m[0].length - strippedDots;
+    spans.push({ raw: `${rawLib}:${name}`, lib, name, start, end });
   }
-  return tokens;
+  if (!spans.length) return [];
+
+  if (inheritedSymbolAbsence) {
+    return spans.map(({ raw, lib, name }) => ({ raw, lib, name }));
+  }
+
+  // Group adjacent Lib:Name spans separated only by list conjunctions/commas ("Audio:TLV320 and Isolator:TLP").
+  const groups: Array<{ items: typeof spans; start: number; end: number }> = [];
+  for (const sp of spans) {
+    const prev = groups[groups.length - 1];
+    if (prev && LIST_GLUE_ONLY_RE.test(clause.slice(prev.end, sp.start))) {
+      prev.items.push(sp);
+      prev.end = sp.end;
+    } else {
+      groups.push({ items: [sp], start: sp.start, end: sp.end });
+    }
+  }
+
+  const out: Array<{ raw: string; lib: string; name: string }> = [];
+  for (const g of groups) {
+    const before = clause.slice(Math.max(0, g.start - 160), g.start);
+    const after = clause.slice(g.end, Math.min(clause.length, g.end + 160)).replace(/^[)\]]+/, '');
+    if (SYMBOL_ABSENCE_PREFIX_RE.test(before) || SYMBOL_ABSENCE_SUFFIX_RE.test(after)) {
+      for (const { raw, lib, name } of g.items) out.push({ raw, lib, name });
+    }
+  }
+  return out;
 }
 
-/** Extract library nicknames that an absence clause claims are themselves missing/uninstalled. */
+function cleanLibToken(raw: string): string | null {
+  const tok = raw.replace(/^[`"'([{\s]+|[`"')\]}.,:;!?\s]+$/g, '').replace(/\.kicad_sym$/i, '');
+  if (!tok || tok.length > 64 || !/[A-Za-z]/.test(tok)) return null;
+  if (!/^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$/.test(tok)) return null;
+  if (LIBRARY_STOP_WORDS.has(tok.toLowerCase()) || NON_LIB_PREFIXES.has(tok.toLowerCase())) return null;
+  return tok;
+}
+
+const LIB_CONJ_WORDS = new Set(['and', 'or', '&', '/']);
+const LIB_PRE_ADJECTIVES = new Set(['the', 'any', 'either', 'both', 'installed', 'stock', 'kicad', 'entire', 'whole']);
+
+/** Walk backward at the end of `before` to collect `<Lib1>, <Lib2> and <Lib3>` in O(k) time. */
+function collectTrailingLibList(before: string): { libs: string[]; listStart: number } {
+  // Tokenize the bounded `before` window (<= 160 chars) on whitespace and list punctuation.
+  const parts = [...before.matchAll(/,|\/|&|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
+  const libs: string[] = [];
+  let listStart = before.length;
+  let expectLib = true;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]!;
+    const word = p[0];
+    const lower = word.replace(/^[`"']+|[`"']+$/g, '').toLowerCase();
+    if (word === ',' || LIB_CONJ_WORDS.has(lower)) {
+      if (libs.length === 0) break;
+      expectLib = true;
+      continue;
+    }
+    if (!expectLib) {
+      // Adjectives right before the first library ("the stock Audio and Isolator") end the list cleanly.
+      break;
+    }
+    if (LIB_PRE_ADJECTIVES.has(lower)) break;
+    const cleaned = cleanLibToken(word);
+    if (!cleaned) break;
+    libs.unshift(cleaned);
+    listStart = p.index ?? 0;
+    expectLib = false;
+  }
+  return { libs, listStart };
+}
+
+/** Walk forward at the start of `after` to collect `<Lib1>, <Lib2> and <Lib3>` in O(k) time. */
+function collectLeadingLibList(after: string): string[] {
+  const trimmed = after.replace(/^\s*(?::|\bnamed\b|\bcalled\b|\bsuch\s+as\b|\bincluding\b)\s*/i, '');
+  const parts = [...trimmed.matchAll(/,|\/|&|[`"']?[A-Za-z0-9_.-]+[`"']?|\S+/g)];
+  const libs: string[] = [];
+  let expectLib = true;
+  for (const p of parts) {
+    const word = p[0];
+    const lower = word.replace(/^[`"']+|[`"']+$/g, '').toLowerCase();
+    if (word === ',' || LIB_CONJ_WORDS.has(lower)) {
+      if (libs.length === 0) break;
+      expectLib = true;
+      continue;
+    }
+    if (!expectLib) break;
+    if (LIB_PRE_ADJECTIVES.has(lower)) continue;
+    const cleaned = cleanLibToken(word);
+    if (!cleaned) break;
+    if (!libs.includes(cleaned)) libs.push(cleaned);
+    expectLib = false;
+  }
+  return libs;
+}
+
+/** Extract library nicknames that a clause explicitly claims are themselves missing/uninstalled. */
 function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence = false): string[] {
+  const normalized = clause.replace(/\[\s*(is|are|was|were)\s*\]/gi, '$1');
   const libs: string[] = [];
   const add = (tok: string): void => {
     if (!libs.includes(tok)) libs.push(tok);
   };
-  const hasLibAbsenceCue = inheritedLibraryAbsence || LIBRARY_ABSENCE_CUE_RE.test(clause);
-  if (!hasLibAbsenceCue) return libs;
 
-  // Explicit `<Lib>.kicad_sym` mentions in a library-absence clause (unless preceded by "in/from"
-  // or part of a `<Lib>.kicad_sym:<Name>` lib_id token).
-  for (const m of clause.matchAll(/[`"']?([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\.kicad_sym\b/gi)) {
-    const start = m.index ?? 0;
-    const before = clause.slice(0, start);
-    const after = clause.slice(start + m[0].length);
-    if (after.startsWith(':')) continue;
-    if (/\b(?:in|from|inside|within|into)\s+(?:the\s+)?$/i.test(before)) continue;
-    const lib = m[1]!;
-    if (/[A-Za-z]/.test(lib) && !LIBRARY_STOP_WORDS.has(lib.toLowerCase())) add(lib);
-  }
-
-  // `<list> [symbol] library/libraries`, skipping location phrases ("in the Audio library")
-  // and containment predicates ("Audio library lacks X").
-  const beforeNounRe =
-    /([`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?(?:\s*(?:,|\/|&|\band\b|\bor\b)\s*[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?)*)\s+(?:symbol\s+)?librar(?:y|ies)\b/gi;
-  for (const m of clause.matchAll(beforeNounRe)) {
+  // 1. `<Lib>.kicad_sym` files claimed missing (linear scan anchored on `.kicad_sym`).
+  for (const m of normalized.matchAll(/[`"']?([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})\.kicad_sym[`"']?/gi)) {
+    const rawLib = m[1]!;
+    if (/[.-]$/.test(rawLib)) continue;
     const start = m.index ?? 0;
     const end = start + m[0].length;
-    const after = clause.slice(end);
+    if (normalized[end] === ':') continue; // Lib.kicad_sym:Name is a Lib:Name claim
+    const before = normalized.slice(Math.max(0, start - 160), start);
+    if (/\b(?:in|from|inside|within|into)\s+(?:the\s+)?$/i.test(before)) continue;
+    const after = normalized.slice(end, Math.min(normalized.length, end + 160));
     if (
-      /^\s+(?:lacks?|has\s+no|have\s+no|(?:does|do|did)\s+not\s+(?:have|contain|include)|(?:doesn't|don't|didn't)\s+(?:have|contain|include))\b/i.test(
-        after,
-      )
+      inheritedLibraryAbsence ||
+      SYMBOL_ABSENCE_PREFIX_RE.test(before) ||
+      LIBRARY_BEFORE_LIST_PREFIX_RE.test(before) ||
+      LIBRARY_ABSENCE_SUFFIX_RE.test(after)
     ) {
-      continue;
+      const cleaned = cleanLibToken(rawLib);
+      if (cleaned) add(cleaned);
     }
-    const before = clause.slice(0, start);
-    if (/\b(?:in|from|inside|within|into)\s+(?:(?:the|any|either|both|installed|stock|kicad)\s+)*$/i.test(before)) {
-      continue;
-    }
-    for (const tok of splitLibraryListTokens(m[1]!)) add(tok);
   }
 
-  // `[symbol] library/libraries [: / named / including] <list>`
-  const afterNounRe =
-    /\b(?:symbol\s+)?librar(?:y|ies)\s*(?::|\bnamed\b|\bcalled\b|\bsuch\s+as\b|\bincluding\b)?\s*((?:[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?(?:\s*(?:,|\/|&|\band\b|\bor\b)\s*[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?)*))/gi;
-  for (const m of clause.matchAll(afterNounRe)) {
-    for (const tok of splitLibraryListTokens(m[1]!)) add(tok);
+  // 2. Keyword-anchored scan around `[symbol] library/libraries` (O(n), zero backtracking).
+  for (const m of normalized.matchAll(/\b(?:symbol\s+)?librar(?:y|ies)\b/gi)) {
+    const kwStart = m.index ?? 0;
+    const kwEnd = kwStart + m[0].length;
+    const before = normalized.slice(Math.max(0, kwStart - 160), kwStart);
+    const after = normalized.slice(kwEnd, Math.min(normalized.length, kwEnd + 160));
+
+    // 2a. `<Lib list> [symbol] library/libraries`
+    const { libs: beforeLibs, listStart } = collectTrailingLibList(before);
+    if (beforeLibs.length > 0) {
+      const prefixBeforeList = before.slice(0, listStart);
+      const isPrepositionalLocation =
+        /\b(?:in|from|inside|within|into)\s+(?:(?:the|any|either|both|installed|stock|kicad)\s+)*$/i.test(
+          prefixBeforeList,
+        );
+      if (
+        !isPrepositionalLocation &&
+        (inheritedLibraryAbsence ||
+          LIBRARY_BEFORE_LIST_PREFIX_RE.test(prefixBeforeList) ||
+          LIBRARY_ABSENCE_SUFFIX_RE.test(after))
+      ) {
+        for (const tok of beforeLibs) add(tok);
+      }
+    }
+
+    // 2b. `<absence-prefix> [symbol] library/libraries [: / named] <Lib list>`
+    if (
+      LIBRARY_NOUN_PREFIX_RE.test(before) ||
+      /^\s+(?:not\s+(?:installed|found|present)|missing|absent|unavailable)\s*:/i.test(after)
+    ) {
+      const strippedAfter = after.replace(
+        /^\s+(?:not\s+(?:installed|found|present)|missing|absent|unavailable)\s*:/i,
+        ':',
+      );
+      for (const tok of collectLeadingLibList(strippedAfter)) add(tok);
+    } else {
+      // 2c. `library <Lib> does not exist / is not installed / is missing`
+      const singleAfter = /^\s+([`"']?[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}[`"']?)(.*)$/s.exec(after);
+      if (singleAfter && LIBRARY_ABSENCE_SUFFIX_RE.test(singleAfter[2]!)) {
+        const cleaned = cleanLibToken(singleAfter[1]!);
+        if (cleaned) add(cleaned);
+      }
+    }
   }
 
   return libs;
 }
 
-/** Extract bare symbol identifiers in clauses that explicitly claim symbols/lib_ids are absent. */
+const BARE_SYMBOL_CLAUSE_RE = new RegExp(
+  [
+    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:is|are)\\s+not\\s+(?:installed|found|present))\\b",
+    '\\b(?:there\\s+(?:is|are)\\s+no|no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?symbols?\\b',
+  ].join('|'),
+  'i',
+);
+
+/** Extract bare symbol identifiers in clauses that explicitly state symbols do not exist / are not installed. */
 function extractBareSymbolClaims(clause: string, claimedLibIds: ReadonlySet<string>): string[] {
-  if (!/\b(?:symbols?|lib_ids?|kicad_sym)\b/i.test(clause)) return [];
-  // Strip already-extracted Lib:Name spans and .kicad_sym filenames so their halves aren't re-probed.
+  if (!BARE_SYMBOL_CLAUSE_RE.test(clause)) return [];
   const stripped = clause
-    .replace(LIB_ID_RE, ' ')
-    .replace(/\b[A-Za-z0-9_.-]+\.kicad_sym\b/gi, ' ');
+    .replace(BOUNDED_LIB_ID_SPAN_RE, ' ')
+    .replace(/\b[A-Za-z0-9_.-]{1,64}\.kicad_sym\b/gi, ' ');
   const alreadyNames = new Set([...claimedLibIds].map((id) => id.slice(id.indexOf(':') + 1).toLowerCase()));
   const out: string[] = [];
-  for (const m of stripped.matchAll(/[`"']([A-Za-z][A-Za-z0-9_.+-]{2,})[`"']|\b([A-Za-z][A-Za-z0-9_.+-]{3,})\b/g)) {
+  for (const m of stripped.matchAll(/[`"']([A-Za-z][A-Za-z0-9_.+-]{3,63})[`"']|\b([A-Za-z][A-Za-z0-9_.+-]{3,63})\b/g)) {
     const raw = (m[1] ?? m[2] ?? '').replace(/\.+$/, '');
     if (raw.length < 4) continue;
-    // Unquoted tokens must look like part/symbol identifiers (carry a digit or underscore),
-    // never plain English words or lowercase dot-path constraint keys.
     const wasQuoted = m[1] !== undefined;
     if (!wasQuoted && !/[0-9_]/.test(raw)) continue;
-    if (/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(raw)) continue; // constraint key e.g. power.sleep_current_uA
-    if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(raw) && raw.length <= 4) continue; // short refdes e.g. U1, R12
-    if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(raw)) continue; // unit value e.g. 100nF
+    if (/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(raw)) continue;
+    if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(raw) && raw.length <= 4) continue;
+    if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(raw)) continue;
     if (LIBRARY_STOP_WORDS.has(raw.toLowerCase()) || alreadyNames.has(raw.toLowerCase())) continue;
     if (!out.includes(raw)) out.push(raw);
   }
   return out;
 }
 
-/**Distinctive part-like tokens anywhere in the text, used to surface the most relevant
- * symbols first when a whole library is falsely claimed missing. */
+/** O(n) scan for distinctive part-like tokens, used to surface matching symbols first when a library is falsely claimed missing. */
 function partHintsFromText(text: string): string[] {
   const hints: string[] = [];
-  for (const m of text.matchAll(/\b([A-Za-z]{2,}[A-Za-z0-9_+-]*\d[A-Za-z0-9_+-]*)\b/g)) {
-    const tok = m[1]!;
-    if (tok.length >= 3 && !/^[A-Za-z]{1,2}\d+$/.test(tok) && !hints.includes(tok)) hints.push(tok);
+  for (const m of text.matchAll(/\b[A-Za-z0-9_+-]{3,64}\b/g)) {
+    const tok = m[0];
+    if (!/^[A-Za-z]{2,}/.test(tok) || !/\d/.test(tok) || /^[A-Za-z]{1,2}\d+$/.test(tok)) continue;
+    if (!hints.includes(tok)) {
+      hints.push(tok);
+      if (hints.length >= 8) break;
+    }
   }
-  return hints.slice(0, 8);
+  return hints;
 }
 
 /**
@@ -547,23 +718,21 @@ export async function verifySymbolAvailabilityClaims(
   text: string,
   opts: VerifySymbolClaimsOptions = {},
 ): Promise<SymbolClaimCheck> {
-  if (!text || !text.trim()) return { contradictions: [] };
-  const clauses = extractAbsenceClauses(text);
+  if (!text) return { contradictions: [] };
+  const bounded = text.length > MAX_CLAIM_TEXT_CHARS ? text.slice(0, MAX_CLAIM_TEXT_CHARS) : text;
+  if (!bounded.trim()) return { contradictions: [] };
+  const clauses = splitClaimClauses(bounded);
   if (!clauses.length) return { contradictions: [] };
 
   const claimedLibIds: Array<{ raw: string; lib: string; name: string }> = [];
   const seenLibIds = new Set<string>();
   const claimedLibs: string[] = [];
-  for (const { text: clause, inheritedLibraryAbsence } of clauses) {
-    for (const m of clause.matchAll(LIB_ID_RE)) {
-      const rawLib = m[1]!;
-      const lib = rawLib.replace(/\.kicad_sym$/i, '');
-      const name = m[2]!.replace(/\.+$/, '');
-      if (!/[A-Za-z]/.test(lib) || !/[A-Za-z]/.test(name) || NON_LIB_PREFIXES.has(lib.toLowerCase())) continue;
-      const key = `${lib}:${name}`;
+  for (const { text: clause, inheritedSymbolAbsence, inheritedLibraryAbsence } of clauses) {
+    for (const item of extractSubjectAnchoredLibIds(clause, inheritedSymbolAbsence)) {
+      const key = `${item.lib}:${item.name}`;
       if (!seenLibIds.has(key)) {
         seenLibIds.add(key);
-        claimedLibIds.push({ raw: `${rawLib}:${name}`, lib, name });
+        claimedLibIds.push(item);
       }
     }
     for (const lib of extractClaimedMissingLibraries(clause, inheritedLibraryAbsence)) {
@@ -679,7 +848,7 @@ export async function verifySymbolAvailabilityClaims(
     }
   }
 
-  const partHints = partHintsFromText(text);
+  const partHints = partHintsFromText(bounded);
   for (const lib of claimedLibs) {
     if (probes >= cap) break;
     const canonicalLib = canonicalLibOf(lib);

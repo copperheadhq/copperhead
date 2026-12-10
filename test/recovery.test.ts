@@ -11,6 +11,7 @@ import {
   parseDiagnosis,
   diagnoseStageFailure,
   verifySymbolAvailabilityClaims,
+  createFsSymbolLookup,
   transcriptRecordedConstraints,
   formatSymbolContradictions,
   type SymbolLookup,
@@ -565,6 +566,64 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       expect(formatted).toContain('Audio:TLV320AIC23BPW resolves on this machine');
       expect(formatted).toContain('Isolator:TLP127');
       expect(formatted).toContain('env.reduced_symbols');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('catches "there is no <Lib> library" while ignoring electrical, feature, rating, and library-coverage deficiencies', async () => {
+    const thereIsNo = await verifySymbolAvailabilityClaims('Refusing because there is no Audio library installed.', {
+      dirs: [symDir],
+    });
+    expect(thereIsNo.contradictions).toHaveLength(1);
+    expect(thereIsNo.contradictions[0]).toMatchObject({
+      claim: 'Audio',
+      kind: 'library-exists',
+    });
+
+    const nonAbsencePhrasings = [
+      'Audio:TLV320AIC23BPW lacks the 24 GPIO required',
+      'Audio:TLV320AIC23BPW is missing two of the required UARTs',
+      'Audio:TLV320AIC23BPW without the 24 channels required',
+      'Audio:TLV320AIC23BPW unavailable in a 36 V rating',
+      'Driver_LED:TPS61165DBV quiescent current 55 uA is not supported by the budget',
+      'Driver_LED:TPS61165DBV is not supported by the sleep budget and a human must pick a part',
+      'The Audio library is missing a rail-to-rail part',
+      'Device:R missing derating margin',
+    ];
+    for (const phrase of nonAbsencePhrasings) {
+      const res = await verifySymbolAvailabilityClaims(phrase, { dirs: [symDir] });
+      expect(res.contradictions, `expected no symbol-absence contradiction for: ${phrase}`).toEqual([]);
+    }
+  });
+
+  it('bounds scanning to linear time on 60 KB adversarial inputs (< 100 ms)', async () => {
+    const start = performance.now();
+    const res1 = await verifySymbolAvailabilityClaims(`${'a'.repeat(60_000)} missing`, { dirs: [symDir] });
+    const res2 = await verifySymbolAvailabilityClaims(`${'foo, '.repeat(2_000)}library is missing`, { dirs: [symDir] });
+    const res3 = await verifySymbolAvailabilityClaims(`${'Foo:Bar, '.repeat(1_500)}Foo:Bar lacks 24 GPIO`, {
+      dirs: [symDir],
+    });
+    const elapsedMs = performance.now() - start;
+    expect(res1.contradictions).toEqual([]);
+    expect(res2.contradictions).toEqual([]);
+    expect(res3.contradictions).toEqual([]);
+    expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it('caches the installed-library directory scan once per createFsSymbolLookup instance', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-lookup-cache-'));
+    try {
+      await writeFile(path.join(dir, 'Audio.kicad_sym'), symLib('TLV320AIC23BPW'), 'utf8');
+      const lookup = await createFsSymbolLookup([dir]);
+      expect(lookup).not.toBeNull();
+      // Add a second library after lookup creation; all methods reuse the single initial directory scan.
+      await writeFile(path.join(dir, 'LateAdded.kicad_sym'), symLib('LATE9000'), 'utf8');
+      expect((await lookup!.installedLibraries()).has('LateAdded')).toBe(false);
+      expect(await lookup!.librarySymbols('LateAdded')).toBeNull();
+      expect(await lookup!.resolveSymbol('LateAdded:LATE9000')).toEqual({ status: 'no-library' });
+      expect(await lookup!.searchSymbols('LATE9000')).toEqual([]);
+      expect((await lookup!.resolveSymbol('Audio:TLV320AIC23BPW')).status).toBe('ok');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

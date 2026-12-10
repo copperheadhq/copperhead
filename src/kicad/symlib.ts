@@ -274,9 +274,10 @@ export async function listInstalledLibraries(dirs: string[]): Promise<Map<string
 export async function listLibrarySymbols(
   lib: string,
   dirs: string[],
+  preloadedInstalled?: ReadonlyMap<string, string>,
 ): Promise<{ lib: string; symbols: string[] } | null> {
   if (!lib || lib.includes('/') || lib.includes('\\') || lib.includes('..')) return null;
-  const installed = await listInstalledLibraries(dirs);
+  const installed = preloadedInstalled ?? (await listInstalledLibraries(dirs));
   let canonical = installed.has(lib) ? lib : null;
   if (!canonical) {
     const lower = lib.toLowerCase();
@@ -350,11 +351,12 @@ export async function findSymbolAcrossLibraries(
   name: string,
   dirs: string[],
   excludeLib?: string,
+  preloadedInstalled?: ReadonlyMap<string, string>,
 ): Promise<CrossLibraryMatch[]> {
   const q = name.toLowerCase();
   const exact: CrossLibraryMatch[] = [];
   const fuzzy: CrossLibraryMatch[] = [];
-  for (const [lib, file] of await listInstalledLibraries(dirs)) {
+  for (const [lib, file] of preloadedInstalled ?? (await listInstalledLibraries(dirs))) {
     // `excludeLib` is only known not to hold this *exact* name; it can still
     // hold the near-miss the caller actually wants (SHT40 guessed in
     // Sensor_Humidity, where the real symbol is SHT4x). Skip its exact check,
@@ -407,6 +409,7 @@ export async function searchInstalledSymbols(
   query: string,
   dirs: string[],
   cap = 24,
+  preloadedInstalled?: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   if (canonSymName(query).length < 2) return [];
   // Rank globally, not per library: a library scanned early contributes only
@@ -414,7 +417,7 @@ export async function searchInstalledSymbols(
   // stronger candidate — the exact case this tool exists to surface, since a
   // caller reaching for it has already guessed the nickname wrong.
   const hits: { libId: string; rank: number; name: string }[] = [];
-  for (const [lib, file] of await listInstalledLibraries(dirs)) {
+  for (const [lib, file] of preloadedInstalled ?? (await listInstalledLibraries(dirs))) {
     const names = await libSymbolNames(file);
     if (!names) continue;
     for (const { name, rank } of rankSymbolNames(names, query, 4)) {
@@ -485,6 +488,7 @@ function librarySymbols(root: SexpNode[]): Map<string, SexpNode[]> {
 export async function resolveLibrarySymbol(
   libId: string,
   dirs: string[],
+  preloadedInstalled?: ReadonlyMap<string, string>,
 ): Promise<
   | { status: 'ok'; pins: LibPin[]; units: number }
   | { status: 'no-symbol'; candidates: string[] }
@@ -492,9 +496,14 @@ export async function resolveLibrarySymbol(
   | { status: 'found-elsewhere'; libIds: string[] }
 > {
   const [lib, name] = libId.includes(':') ? [libId.slice(0, libId.indexOf(':')), libId.slice(libId.indexOf(':') + 1)] : ['', libId];
-  const file = await findLibraryFile(lib, dirs);
+  const unsafeLib = lib.includes('/') || lib.includes('\\') || lib.includes('..');
+  const file = unsafeLib
+    ? null
+    : preloadedInstalled
+      ? (preloadedInstalled.get(lib) ?? null)
+      : await findLibraryFile(lib, dirs);
   if (!file) {
-    const elsewhere = await findSymbolAcrossLibraries(name, dirs, lib);
+    const elsewhere = await findSymbolAcrossLibraries(name, dirs, lib, preloadedInstalled);
     if (elsewhere.length) return { status: 'found-elsewhere', libIds: elsewhere.map((m) => `${m.lib}:${m.name}`) };
     return { status: 'no-library' };
   }
@@ -532,7 +541,7 @@ export async function resolveLibrarySymbol(
   const candidates = closestSymbolNames(symbols.keys(), name);
   if (candidates.length) return { status: 'no-symbol', candidates };
 
-  const elsewhere = await findSymbolAcrossLibraries(name, dirs, lib);
+  const elsewhere = await findSymbolAcrossLibraries(name, dirs, lib, preloadedInstalled);
   if (elsewhere.length) return { status: 'found-elsewhere', libIds: elsewhere.map((m) => `${m.lib}:${m.name}`) };
 
   return { status: 'no-symbol', candidates };
