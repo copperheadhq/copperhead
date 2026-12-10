@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { STAGES } from '../src/commands/create.js';
-import { TOOLS } from '../src/agent/tools.js';
+import { HANDLERS } from '../src/capabilities/handlers.js';
 
 /**
  * Issue #228: the outputs stage asked for a fabrication package while naming
  * only `export_svg`, which renders and cannot produce gerbers, drill, DXF or
  * STEP. `export_outputs` does exist and wraps `exportFab`, but it is an edit
- * tool, so it stays out of the advertised list until a proposal validates —
- * the stage never mentioned it, so nothing told the agent it was reachable.
+ * tool, so it stays out of the advertised list until a proposal validates,
+ * and the stage never mentioned it, so nothing told the agent it was reachable.
  *
  * These pin the contract rather than the wording: whatever artifacts the stage
  * demands, it must name a tool that can actually produce them.
@@ -30,17 +30,15 @@ describe('outputs stage tooling (issue #228)', () => {
   });
 
   it('export_outputs is a real registered tool', () => {
-    const tool = TOOLS.find((t) => t.schema.name === 'export_outputs');
+    const tool = HANDLERS.find((t) => t.schema.name === 'export_outputs');
     expect(tool, 'export_outputs should be registered').toBeDefined();
     expect(tool!.schema.description).toMatch(/gerber/i);
   });
 
-  it('tells the agent how to reach an unlock-gated export tool', () => {
-    const tool = TOOLS.find((t) => t.schema.name === 'export_outputs');
-    // If the tool is unlock-gated, the prompt has to say how to unlock it,
-    // otherwise naming it is not enough to make it reachable.
-    if (tool!.requiresUnlock) {
-      expect(outputsStage!.prompt()).toMatch(/validate/i);
-    }
+  it('tells the agent how to reach the unlock-gated export tool', () => {
+    const tool = HANDLERS.find((t) => t.schema.name === 'export_outputs');
+    // if this gating changes, the prompt's propose-then-validate order needs a look
+    expect(tool!.requiresUnlock).toBe(true);
+    expect(outputsStage!.prompt()).toMatch(/propose.*validate.*export_outputs/is);
   });
 });

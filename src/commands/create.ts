@@ -351,12 +351,10 @@ export const STAGES: Stage[] = [
       return dirHasFiles(path.join(root, 'outputs'), ['.gbr', '.gtl', '.gbl', '.gbs', '.gbo', '.gbp', '.gbd', '.gto', '.gts', '.gml']);
     },
     prompt: () =>
-      // `export_outputs` is what actually produces the gerbers, drill, DXF and
-      // STEP this stage asks for; `export_svg` only renders. Naming just the
-      // renderer left the stage asking for a fab package while pointing at the
-      // one tool that cannot make one. `export_outputs` is an edit tool, so it
-      // stays hidden until a proposal validates — hence the explicit order.
-      'Stage 6: outputs package. Export into outputs/: gerbers+drill (JLC profile), DXF and STEP outline, SVG renders, and an ordering BOM.csv generated from BOM.md (refdes, MPN, qty). Propose and validate a change first, then call export_outputs for the fabrication package (gerbers+drill, DXF, STEP) and export_svg for the renders. Every export must succeed.',
+      // export_outputs produces the whole package (gerbers, drill, DXF, STEP,
+      // SVG renders); export_svg only previews into .copperhead/renders/. It is
+      // an edit tool, hidden until a proposal validates, hence the order.
+      'Stage 6: outputs package. Export into outputs/: gerbers+drill (JLC profile), DXF and STEP outline, SVG renders, and an ordering BOM.csv generated from BOM.md (refdes, MPN, qty). Propose and validate a change first, then call export_outputs: it writes the whole package (gerbers+drill, DXF, STEP, SVG renders) into outputs/. export_svg only writes previews to .copperhead/renders/ and is not part of the package. Every export must succeed.',
   },
   {
     name: 'firmware',
