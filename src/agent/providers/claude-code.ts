@@ -190,7 +190,11 @@ export class ClaudeCodeProvider implements Provider {
           // still generating looks exactly like a hung one to the watchdog.
           includePartialMessages: true,
           // Adaptive thinking is otherwise omitted from the stream, which
-          // makes a healthy long-thinking turn look idle to the watchdog.
+          // makes a healthy long-thinking turn look idle to the watchdog. The SDK
+          // turns this into `--thinking adaptive --thinking-display summarized`,
+          // the same flags it sends for `{ type: 'enabled' }` with no budget, the
+          // type it documents for older models, so a claude-code:<id> override
+          // to a model without adaptive thinking is not a new code path in the CLI.
           thinking: { type: 'adaptive', display: 'summarized' },
           // Layered "the SDK executes nothing" defense (D1/D5):
           //  1. `tools: []` disables ALL built-in tools (Agent SDK 0.3.x docs:
