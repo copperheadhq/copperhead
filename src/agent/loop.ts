@@ -124,6 +124,8 @@ export interface RunResult {
   cacheHits: number;
   /** A refusal's verified constraint-conflict blockers (AC-18.1); empty or absent otherwise. */
   blockers?: RefusalBlocker[];
+  /** Why the rollback to the pre-run snapshot failed; absent when it worked or never ran. */
+  rollbackError?: string;
 }
 
 /**
@@ -438,22 +440,31 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       `${fmtTokens(s.tokensIn)} in / ${fmtTokens(s.tokensOut)} out`,
     ].join(' · ');
 
+  // The rollback itself can fail (git in a bad state, or the snapshot's stash
+  // object pruned by a gc since the run started, #107). On every exit path that
+  // must not become an unhandled throw that skips run-end and summary.md: the
+  // summary is most valuable exactly when the tree is left in an unknown state.
+  const guardedRestore = async (): Promise<string | null> => {
+    try {
+      await restore(repoRoot, snap);
+      return null;
+    } catch (err) {
+      const message = (err as Error).message;
+      await transcript.event('restore-failed', { error: message });
+      return message;
+    }
+  };
+  const rollbackFailed = (error: string) =>
+    `ROLLBACK FAILED: ${error}. The working tree may be in a partial state; inspect it with git status/git diff before rerunning`;
+  const rollbackWarning = (error: string) => `WARNING: rollback failed (${error}); the working tree may be in a partial state`;
+
   const fail = async (reason: string, exitPath: ExitPath): Promise<RunResult> => {
     await transcript.event('run-failed', { reason, exitPath });
     // Preserve the touched work as a stash entry before the rollback destroys
     // it, so a budget-exhaustion (or any) failure is recoverable (issue #15).
     const preserved = await preserveFailedRun(repoRoot, ctx.runId);
     if (preserved) await transcript.event('work-preserved', { stash: preserved });
-    // The rollback itself can fail (git in a bad state). That must not become
-    // an unhandled throw that skips run-end and summary.md — the summary is
-    // most valuable exactly when the tree is left in an unknown state.
-    let restoreError: string | null = null;
-    try {
-      await restore(repoRoot, snap);
-    } catch (err) {
-      restoreError = (err as Error).message;
-      await transcript.event('restore-failed', { error: restoreError });
-    }
+    const restoreError = await guardedRestore();
     const runStats = stats(exitPath);
     await transcript.event('run-end', runStats);
     const summaryPath = await transcript.writeSummary({
@@ -470,13 +481,13 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       tokensOut,
       outcome: 'failure',
       openObligations: ctx.ledger.isClear ? null : ctx.ledger.describe(),
-      detail: restoreError ? `${reason}\n\nROLLBACK FAILED: ${restoreError} — the working tree may be in a partial state; inspect it with git status/git diff before rerunning` : reason,
+      detail: restoreError ? `${reason}\n\n${rollbackFailed(restoreError)}` : reason,
       env: meta,
       stats: runStats,
     });
     log(`run failed: ${reason}`);
     if (restoreError) {
-      log(`WARNING: rollback failed (${restoreError}); the working tree may be in a partial state`);
+      log(rollbackWarning(restoreError));
     } else {
       log(`working tree restored to pre-run snapshot`);
     }
@@ -497,6 +508,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       commit: null,
       stats: runStats,
       cacheHits: cacheHits(),
+      ...(restoreError ? { rollbackError: restoreError } : {}),
     };
   };
 
@@ -773,7 +785,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         // tree that was already dirty must not stash the user's own changes.
         const preserved = ctx.filesTouched.size ? await preserveFailedRun(repoRoot, ctx.runId) : null;
         if (preserved) await transcript.event('work-preserved', { stash: preserved });
-        await restore(repoRoot, snap);
+        const restoreError = await guardedRestore();
         const runStats = stats('refused');
         await transcript.event('run-end', runStats);
         const blockerLines = listed.map(
@@ -791,11 +803,16 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           tokensOut,
           outcome: 'aborted',
           openObligations: null,
-          detail: blockerLines.length ? `REFUSED: ${summary}\n\nBlockers:\n${blockerLines.join('\n')}` : `REFUSED: ${summary}`,
+          detail: [
+            `REFUSED: ${summary}`,
+            ...(blockerLines.length ? [`Blockers:\n${blockerLines.join('\n')}`] : []),
+            ...(restoreError ? [rollbackFailed(restoreError)] : []),
+          ].join('\n\n'),
           env: meta,
           stats: runStats,
         });
         log(`refused: ${summary}`);
+        if (restoreError) log(rollbackWarning(restoreError));
         if (preserved) {
           log(
             `refused work preserved: git stash entry "copperhead failed run ${ctx.runId}" (${preserved.slice(0, 10)}); recover with \`git stash apply\`, discard with \`git stash drop\``,
@@ -814,6 +831,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           stats: runStats,
           cacheHits: cacheHits(),
           blockers,
+          ...(restoreError ? { rollbackError: restoreError } : {}),
         };
       }
 
@@ -832,7 +850,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         log('--- dry run: proposed diff ---');
         log(diff || '(no diff)');
         if (untracked) log(`new files:\n${untracked}`);
-        await restore(repoRoot, snap);
+        const restoreError = await guardedRestore();
+        const dryRunEnd = restoreError ? 'dry run: rollback failed' : 'dry run: changes reverted';
         const runStats = stats('done');
         await transcript.event('run-end', runStats);
         await transcript.writeSummary({
@@ -847,11 +866,12 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           tokensOut,
           outcome: 'success',
           openObligations: null,
-          detail: 'dry run: changes reverted',
+          detail: restoreError ? `dry run: ${rollbackFailed(restoreError)}` : dryRunEnd,
           env: meta,
           stats: runStats,
         });
-        r.finish(outcomeLine(runStats, 'dry run: changes reverted'));
+        if (restoreError) log(rollbackWarning(restoreError));
+        r.finish(outcomeLine(runStats, dryRunEnd));
         return {
           outcome: 'success',
           exitPath: 'done',
@@ -861,6 +881,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           commit: null,
           stats: runStats,
           cacheHits: cacheHits(),
+          ...(restoreError ? { rollbackError: restoreError } : {}),
         };
       }
 
