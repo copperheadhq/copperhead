@@ -29,9 +29,10 @@ async function tsFiles(dir: string): Promise<string[]> {
   return out;
 }
 
-/** Every string literal passed to `.<method>(` across src. */
+/** Every kind passed as a literal to the ledger's `<method>(` across src. */
 function literalArgs(source: string, method: string): string[] {
-  const re = new RegExp(`\\.${method}\\(\\s*'([a-z-]+)'`, 'g');
+  // anchored on the receiver, so an unrelated `seen.add('net-label')` is not a kind
+  const re = new RegExp(`(?:ledger|this)\\.${method}\\(\\s*['"\`]([a-z-]+)['"\`]`, 'g');
   return [...source.matchAll(re)].map((m) => m[1]!);
 }
 
@@ -42,8 +43,11 @@ describe('sync-obligations ledger is structurally satisfiable', () => {
 
     const opened = new Set(literalArgs(all, 'add'));
     const cleared = new Set(literalArgs(all, 'clear'));
-    // `finish` lets some kinds through because the commit path settles them itself
-    const excluded = new Set([...all.matchAll(/o\.kind !== '([a-z-]+)'/g)].map((m) => m[1]!));
+    // `finish` lets some kinds through because the commit path settles them itself;
+    // only its blocking filter counts, not any other `o.kind !==` comparison
+    const blocking = /const blocking = ctx\.ledger\.openObligations\.filter\(\(o\) => ([^;]*)\);/.exec(all);
+    expect(blocking, 'the blocking filter in finish was not found').not.toBeNull();
+    const excluded = new Set([...blocking![1]!.matchAll(/o\.kind !== '([a-z-]+)'/g)].map((m) => m[1]!));
 
     expect(opened.size).toBeGreaterThan(0);
 
