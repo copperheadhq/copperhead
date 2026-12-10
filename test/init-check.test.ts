@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFile, writeFile, rm, mkdtemp, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rm, mkdtemp, mkdir, readdir, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -168,6 +168,7 @@ describe('copperhead check (AC-2)', () => {
 
   it('pre-commit hook runs the copperhead that ran init when PATH has none (#602)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
+    const bare = await pathWithoutCopperhead();
     try {
       // the default entry: this process's node and this checkout's dist/cli.js,
       // as for `node dist/cli.js init` or an npx run
@@ -180,12 +181,13 @@ describe('copperhead check (AC-2)', () => {
       await execa('git', ['add', '-A'], { cwd: repo });
       const result = await execa('git', ['commit', '-q', '-m', 'desync'], {
         cwd: repo,
-        env: { ...process.env, PATH: pathWithoutCopperhead() },
+        env: { ...process.env, PATH: bare.PATH },
         reject: false,
       });
       expect(result.exitCode).not.toBe(0);
       expect(result.stdout + result.stderr).toContain('BOM.md claims "R1 value 10k" but actual is "R1 value 47k"');
     } finally {
+      await bare.cleanup();
       await cleanup();
     }
   }, 60_000);
@@ -194,12 +196,13 @@ describe('copperhead check (AC-2)', () => {
     const { repo, cleanup } = await tempFixtureRepo();
     // a path with a space and a quote, which the hook must carry as one sh word
     const installDir = await mkdtemp(path.join(tmpdir(), "copperhead it's here "));
+    const bare = await pathWithoutCopperhead();
     try {
       const cli = path.join(installDir, 'cli.mjs');
       await writeFile(cli, `console.log('fake copperhead: ' + process.argv.slice(2).join(' '));\n`, 'utf8');
       await runInit({ repoRoot: repo, hookEntry: { node: process.execPath, cli } });
       await execa('git', ['add', '-A'], { cwd: repo });
-      const env = { ...process.env, PATH: pathWithoutCopperhead() };
+      const env = { ...process.env, PATH: bare.PATH };
       const passed = await execa('git', ['commit', '-q', '-m', 'docs'], { cwd: repo, env, reject: false });
       expect(passed.stdout + passed.stderr).toContain('fake copperhead: check');
       expect(passed.exitCode).toBe(0);
@@ -215,6 +218,7 @@ describe('copperhead check (AC-2)', () => {
       expect(refused.stderr).toContain('git commit --no-verify');
     } finally {
       await rm(installDir, { recursive: true, force: true });
+      await bare.cleanup();
       await cleanup();
     }
   }, 60_000);
@@ -269,12 +273,29 @@ describe('copperhead check (AC-2)', () => {
   });
 });
 
-/** This process's PATH minus every directory that holds a `copperhead`, as a hook sees it after an npx install. */
-function pathWithoutCopperhead(): string {
-  return (process.env.PATH ?? '')
-    .split(path.delimiter)
-    .filter((dir) => dir && !existsSync(path.join(dir, 'copperhead')))
-    .join(path.delimiter);
+/**
+ * This process's PATH with every `copperhead` taken off it, as a hook sees it
+ * after an npx install. A directory that holds one (npm's global bin, which is
+ * /usr/bin when npm's prefix is /usr) gives way to a mirror of its other
+ * entries, so git and kicad-cli stay reachable.
+ */
+async function pathWithoutCopperhead(): Promise<{ PATH: string; cleanup: () => Promise<void> }> {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'copperhead-path-'));
+  const dirs: string[] = [];
+  for (const [i, dir] of (process.env.PATH ?? '').split(path.delimiter).entries()) {
+    if (!dir) continue;
+    if (!existsSync(path.join(dir, 'copperhead'))) {
+      dirs.push(dir);
+      continue;
+    }
+    const mirror = path.join(scratch, String(i));
+    await mkdir(mirror);
+    for (const entry of await readdir(dir)) {
+      if (!entry.startsWith('copperhead')) await symlink(path.join(dir, entry), path.join(mirror, entry));
+    }
+    dirs.push(mirror);
+  }
+  return { PATH: dirs.join(path.delimiter), cleanup: () => rm(scratch, { recursive: true, force: true }) };
 }
 
 describe('check is LLM-free by construction (AC-2.1)', () => {
