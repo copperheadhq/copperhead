@@ -246,6 +246,11 @@ function appendToVendorLib(libText: string, block: string): string {
   return libText.slice(0, end) + block + '\n' + libText.slice(end);
 }
 
+export interface FootprintHints {
+  footprint: string;
+  filters: string[];
+}
+
 export class SymbolResolutionError extends Error {
   constructor(
     public readonly libId: string,
@@ -440,6 +445,39 @@ export class SymbolSource {
       commonUnitPins: base.commonUnitPins,
     };
   }
+
+  /**
+   * The symbol's `Footprint` property and `ki_fp_filters` patterns, a derived
+   * symbol's own over its base's. Read from the project or installed library
+   * only: the vendored copy of a derived symbol is its base's block, so its
+   * hints would be another part's. Empty when neither has the symbol.
+   */
+  async footprintHints(libId: string, depth = 0): Promise<FootprintHints> {
+    const known = this.hints.get(libId);
+    if (known) return known;
+    const lib = libId.slice(0, libId.indexOf(':'));
+    const name = libId.slice(libId.indexOf(':') + 1);
+    const source = (await this.projectLibrary(lib)) ?? (await findLibraryFile(lib, this.searchDirs ?? (await symbolSearchDirs())));
+    const block = source ? extractSymbolBlock(await readFile(source, 'utf8'), name) : null;
+    if (!block) return { footprint: '', filters: [] };
+    const node = parseSymbolNode(block);
+    const property = (key: string): string => {
+      const found = children(node, 'property').find((p) => atomAt(p, 1) === key);
+      return (found && atomAt(found, 2)) ?? '';
+    };
+    const own = { footprint: property('Footprint'), filters: property('ki_fp_filters').split(/\s+/).filter(Boolean) };
+    const ext = child(node, 'extends');
+    const baseName = ext && atomAt(ext, 1);
+    const base = baseName && depth < MAX_EXTENDS_DEPTH ? await this.footprintHints(`${lib}:${baseName}`, depth + 1) : undefined;
+    const merged = {
+      footprint: own.footprint || (base?.footprint ?? ''),
+      filters: own.filters.length ? own.filters : (base?.filters ?? []),
+    };
+    this.hints.set(libId, merged);
+    return merged;
+  }
+
+  private readonly hints = new Map<string, FootprintHints>();
 
   /** Resolve a lib_id: the project's own library first, then the vendored copy, else the installed library (then vendor it). */
   async resolve(libId: string, depth = 0): Promise<ResolvedSymbol> {
