@@ -83,6 +83,13 @@
 
 - [x] 9.2 Routing survey: strip and re-route the copperhead org's boards (its own designs and the example-boards mirror), compare each with its maker's routing (completion, DRC, track length, vias, time), and publish the table and renders in the docs. Verify: the page builds and every number on it comes from a run's output.
 
+## 10. Routing within a run (#590)
+
+- [x] 10.1 `auto_route` refuses while the run's edits have added DRC findings against the board at the start of the run, silkscreen aside, without running the router (AC-24.26). Verify: a test moves R1 onto R2 and calls `auto_route`; the router is not called, the board is unchanged and the run records `blocked`.
+- [x] 10.2 `auto_route` removes copper added since the start of the run when it adds DRC findings of its own, and routes again without it (AC-24.27). Verify: a test routes the fixture, moves U1, and calls `auto_route` with a real Freerouting session for the moved board; the result has no dangling, shorting or clearance finding and nothing unrouted.
+- [x] 10.3 The splice names existing copper that came back on another net (AC-24.27). Verify: a splice test re-nets a fixed segment in the import and checks the message.
+- [x] 10.4 The prompts and the tool description say to route a finished placement, and that the pipeline routes after `finish`. Verify: offline suite.
+
 ## Workflow follow-up
 
 - Close #328 and #252 against this change once it is merged (the boundary decision is recorded in design D1/D2).

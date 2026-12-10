@@ -65,6 +65,8 @@ const { spliceRoutedCopper } = await import('../src/routing-engine/splice.js');
 const { findKicadPython } = await import('../src/routing-engine/discovery.js');
 const { routerEnv } = await import('../src/routing-engine/process.js');
 const { recordRouterRun } = await import('../src/agent/runmeta.js');
+const { runDrc } = await import('../src/kicad/cli.js');
+const { dropCopperAddedSince } = await import('../src/routing-engine/splice.js');
 type RunContext = import('../src/agent/tools.js').RunContext;
 type Msg = import('../src/agent/types.js').Msg;
 type Provider = import('../src/agent/types.js').Provider;
@@ -285,6 +287,46 @@ describe('auto_route tool (AC-24.21 to AC-24.25)', { timeout: 300_000 }, () => {
     const ctx = await makeCtx(repo, true);
     expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/the route leaves more connections unrouted \(1 before, 2 after\)/);
     expect(sha(await readFile(path.join(repo, BOARD), 'utf8'))).toBe(sha(start));
+  });
+
+  it('refuses to route a placement the run left with DRC findings, and does not run the router (#590)', async (t) => {
+    if (!routing.python) return t.skip();
+    const repo = await repoWith(fixture('placed.kicad_pcb'));
+    const ctx = await makeCtx(repo, true);
+    // R1 dropped onto R2: the run's own edit adds overlapping courtyards and shorted pads
+    expect(await dispatchTool(ctx, 'move_footprint', { ref: 'R1', x: 119.38, y: 102.93, rotation: 0 })).toMatch(/^moved R1/);
+    const moved = await readFile(path.join(repo, BOARD), 'utf8');
+    const calls = routing.routeCalls;
+    const out = await dispatchTool(ctx, 'auto_route', {});
+    expect(out).toMatch(/^not routed; the board was not changed: finish placement first\. This run's edits added DRC findings the board did not have at the start \(.*courtyards_overlap.*\): fix them, run run_drc, then call auto_route\./);
+    expect(routing.routeCalls).toBe(calls);
+    expect(await readFile(path.join(repo, BOARD), 'utf8')).toBe(moved);
+    const events = (await readFile(ctx.transcript.jsonlPath, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { type: string; data: Record<string, unknown> });
+    expect(events.find((e) => e.type === 'router')?.data).toMatchObject({ source: 'auto_route', outcome: 'blocked' });
+  });
+
+  it('after a part moves on a board it routed, clears its own stale copper and routes again (#590)', async (t) => {
+    if (!routing.python) return t.skip();
+    const start = fixture('placed.kicad_pcb');
+    const repo = await repoWith(start);
+    const ctx = await makeCtx(repo, true);
+    expect(await dispatchTool(ctx, 'auto_route', {})).toMatch(/unrouted 8 -> 0/);
+    // U1 moves after routing: its tracks stay where its pads were
+    expect(await dispatchTool(ctx, 'move_footprint', { ref: 'U1', x: 106, y: 114, rotation: 0 })).toMatch(/^moved U1/);
+    const movedText = await readFile(path.join(repo, BOARD), 'utf8');
+    const stale = await runDrc(path.join(repo, BOARD));
+    expect(stale.violations.some((v) => v.type === 'track_dangling' || v.type === 'shorting_items')).toBe(true);
+    // a real Freerouting session for the board with U1 moved and no copper
+    routing.session = 'moved-routed.ses';
+    const out = await dispatchTool(ctx, 'auto_route', {});
+    expect(out).toMatch(/^cleared \d+ track\(s\) and via\(s\) routed earlier in this run, which moved parts had left dangling or shorting, and routed again without them\. routed with fake fake-1: .*unrouted 8 -> 0\./);
+    const after = await runDrc(path.join(repo, BOARD));
+    expect(after.unrouted ?? 0).toBe(0);
+    expect(after.violations.filter((v) => /^(track_dangling|via_dangling|shorting_items|clearance)/.test(v.type))).toEqual([]);
+    expect(ctx.filesTouched.has(BOARD)).toBe(true);
+    // everything but the copper is the moved board, byte for byte
+    const board = await readFile(path.join(repo, BOARD), 'utf8');
+    expect(dropCopperAddedSince(board, start).text).toBe(dropCopperAddedSince(movedText, start).text);
   });
 
   it('a run that routed and then fails leaves the board as it started (AC-24.24)', async (t) => {

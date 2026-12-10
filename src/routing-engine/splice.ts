@@ -13,7 +13,7 @@
  * (nets by code) while the import is KiCad 10 (nets by name).
  */
 import { parseSexp, isList, child, children, type SexpNode } from '../kicad/sexp.js';
-import { listEnd } from '../kicad/spans.js';
+import { childSpans, listEnd } from '../kicad/spans.js';
 import { uuidv5 } from '../util/uuid.js';
 import { RouteError } from './errors.js';
 import type { CopperAdded } from './types.js';
@@ -90,6 +90,9 @@ function readBoard(text: string, which: string): Board {
   return { version, netByCode, copper };
 }
 
+/** A copper key without its net, the last field: the same geometry on any net. */
+const netless = (key: string): string => key.slice(0, key.lastIndexOf('|'));
+
 /** What makes two copper items the same piece of copper, whatever file syntax holds them. */
 function keyOf(kind: CopperItem['kind'], item: Item, net: string): string {
   const layer = atom(child(item, 'layer'), 1) ?? '';
@@ -158,10 +161,30 @@ export function spliceRoutedCopper(original: string, imported: string): CopperSp
   const pool = new Map<string, CopperItem[]>();
   for (const c of imp.copper) pool.set(c.key, [...(pool.get(c.key) ?? []), c]);
   const lost: string[] = [];
+  const lostItems: CopperItem[] = [];
   for (const c of orig.copper) {
     const same = pool.get(c.key);
     if (same?.length) same.pop();
-    else lost.push(`${c.kind} on ${c.net || 'no net'}`);
+    else {
+      lost.push(`${c.kind} on ${c.net || 'no net'}`);
+      lostItems.push(c);
+    }
+  }
+  // existing copper that came back on another net: KiCad gives a track the
+  // net of the pad it touches when it loads the board, so copper a moved part
+  // left across a pad of another net is exported, routed and imported on that
+  // net (#590). Refused like any change to fixed copper, but named for what it is
+  const unclaimed = new Map<string, CopperItem[]>();
+  for (const items of pool.values()) for (const c of items) unclaimed.set(netless(c.key), [...(unclaimed.get(netless(c.key)) ?? []), c]);
+  const renetted = lostItems.flatMap((c) => {
+    const match = unclaimed.get(netless(c.key))?.pop();
+    return match && match.net !== c.net ? [`${c.kind} on ${c.net || 'no net'} read as ${match.net || 'no net'}`] : [];
+  });
+  if (renetted.length) {
+    throw new RouteError(
+      `KiCad gave ${renetted.length} existing copper item(s) another net (${[...new Set(renetted)].slice(0, 5).join(', ')}): ` +
+        `they touch a pad of that net, as tracks a moved part leaves behind do. Delete them or move the part back, then route again; nothing was spliced`,
+    );
   }
   if (lost.length) {
     throw new RouteError(
@@ -213,4 +236,37 @@ function nameSetOf(text: string): Set<string> {
   const names = new Set<string>();
   for (const m of text.matchAll(/\(net\s+"((?:[^"\\]|\\.)*)"\)/g)) names.add(m[1]!.replace(/\\(.)/g, '$1'));
   return names;
+}
+
+/** The uuids of a board's top-level tracks, arcs and vias. */
+function copperIds(text: string): Map<string, { start: number; end: number }> {
+  const open = text.indexOf('(kicad_pcb');
+  const ids = new Map<string, { start: number; end: number }>();
+  if (open < 0) return ids;
+  for (const s of childSpans(text, open)) {
+    if (!COPPER.has(s.tag)) continue;
+    const id = /\(uuid\s+"?([^")\s]+)"?\)/.exec(text.slice(s.start, s.end))?.[1];
+    if (id) ids.set(id, s);
+  }
+  return ids;
+}
+
+/**
+ * `text` without the top-level tracks, arcs and vias that `start` (the same
+ * board earlier, at the start of a run) does not have: the copper added since,
+ * by the router or by hand (#590). Each item is cut with the line it sits on;
+ * every other byte stays as it was. Copper without a uuid is kept.
+ */
+export function dropCopperAddedSince(text: string, start: string): { text: string; removed: number } {
+  const keep = new Set(copperIds(start).keys());
+  const cut = [...copperIds(text)].filter(([id]) => !keep.has(id)).map(([, s]) => s).sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const s of cut) {
+    let from = s.start;
+    while (from > 0 && (out[from - 1] === '\t' || out[from - 1] === ' ')) from--;
+    if (from > 0 && out[from - 1] === '\n') from--;
+    if (from > 0 && out[from - 1] === '\r') from--;
+    out = out.slice(0, from) + out.slice(s.end);
+  }
+  return { text: out, removed: cut.length };
 }
