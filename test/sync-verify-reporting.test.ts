@@ -172,4 +172,20 @@ describe('syncVerify budget dual-write', () => {
       await cleanup();
     }
   });
+  it('accepts a dotted budget name under a deeper key that ends in it on a dot', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      await writeConfig(repo, { docs: 'docs/', budgets: { 'power.cost': 10 } });
+      await writeRegistry(repo, { 'rail.power.cost': { source: 'SPEC.md', value: '10' } });
+
+      const budgetItems = (await syncVerify(repo)).resolvable.filter(
+        (i) => i.kind === 'dual-write' && i.claim.startsWith('budget power.cost='),
+      );
+
+      expect(budgetItems).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
 });

@@ -86,11 +86,11 @@ export async function syncVerify(repoRoot: string): Promise<SyncReport> {
     }
   }
   for (const [budget, value] of Object.entries(config.budgets)) {
-    // Match the whole key or its final dot-separated segment, but not any
-    // suffix: `endsWith` let an unrelated key such as `power.unit_cost` satisfy
-    // a `cost` budget. Budget names are free-form and may themselves be dotted,
-    // in which case they match their own key exactly.
-    if (!Object.keys(registry).some((k) => k === budget || k.split('.').pop() === budget)) {
+    // Match the whole key or a suffix that starts on a dot, but not any suffix:
+    // `endsWith` let an unrelated key such as `power.unit_cost` satisfy a `cost`
+    // budget. Budget names are free-form and may themselves be dotted, so
+    // `power.cost` matches its own key and `rail.power.cost`.
+    if (!Object.keys(registry).some((k) => k === budget || k.endsWith(`.${budget}`))) {
       resolvable.push({
         kind: 'dual-write',
         doc: '.copperhead/config.json',
