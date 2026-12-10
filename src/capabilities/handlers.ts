@@ -816,7 +816,7 @@ export const HANDLERS: HandlerDef[] = [
         // rules-only edit is waived here; a board edit is not, since DRC never ran
         ctx.ledger.clear('drc', DRC_AFTER_RULES_EDIT);
         if (ctx.ledger.openOfKind('drc').length > 0)
-          return 'no board configured, but a .kicad_pcb was edited in this run: set its path as "board" in .copperhead/config.json so DRC can run on it';
+          return 'no board configured, but a .kicad_pcb was edited in this run, so DRC cannot check it and the run cannot finish "done": the config is read once at run start, so finish with outcome "refuse" and ask the user to set "board" in .copperhead/config.json and re-run';
         return 'no board configured; DRC does not apply yet — skip it until a board exists and is set in .copperhead/config.json';
       }
       const boardPath = path.join(ctx.repoRoot, ctx.config.board);

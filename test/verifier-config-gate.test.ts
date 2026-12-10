@@ -106,6 +106,7 @@ describe('files that configure DRC are verified like the board', () => {
       ctx.ledger.clear('drift');
       const drc = await dispatchTool(ctx, 'run_drc', {});
       expect(drc).toMatch(/a \.kicad_pcb was edited/);
+      expect(drc).toMatch(/outcome "refuse"/);
       expect(ctx.ledger.openOfKind('drc').map((o) => o.detail)).toEqual([DRC_AFTER_BOARD_EDIT]);
       const res = await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'widened a trace' });
       expect(res).toMatch(/cannot finish yet/);
