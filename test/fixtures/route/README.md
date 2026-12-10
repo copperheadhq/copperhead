@@ -11,6 +11,7 @@ These fixtures are the drafting fixture (`test/fixtures/draft`) populated onto a
 | `freerouting-routed.ses` | **Real Freerouting 2.6.0 output** for `placed.dsn` (Java 25, `-mp 20 -mt 1`, telemetry off): all 8 nets routed, 0 violations. |
 | `routed.ses` | A Specctra session that routes every connection: VCC on F.Cu, GND mostly on B.Cu through three vias, /DIV through two vias, SIG_IN on F.Cu. Imported into `placed` on KiCad 10.0.8, DRC beside `placed.kicad_pro` reports zero unrouted connections and no violations apart from `lib_footprint_issues` on a machine with no global footprint table. |
 | `partial.ses` | `routed.ses` without SIG_IN and without the U1-3 leg of /DIV: two connections stay unrouted. |
+| `moved-routed.ses` | **Real Freerouting 2.6.0 output** for `placed.kicad_pcb` with U1 moved to (106, 114) by `move_footprint` and no copper: the DSN `exportDsn` writes beside `placed.kicad_pro` at the engine's defaults (one thread, 20 passes, power widths on). Used to re-route after a move (#590). |
 | `prerouted.kicad_pcb` | `placed` plus SIG_IN already hand-routed as two KiCad 8 segments (net 3). |
 | `poured.kicad_pcb` | `placed` plus a GND pour on F.Cu over the whole board, thermal reliefs at the zone defaults. Its export keeps out two spokes for each of its four GND pads. |
 | `masked.kicad_pcb` | `placed` plus the text "Bat+" drawn in the bottom solder mask (an opening in the mask). Its export keeps tracks off B.Cu beneath it. |

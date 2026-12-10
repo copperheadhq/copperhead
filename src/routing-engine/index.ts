@@ -9,6 +9,7 @@
  * Tests may import the modules behind it directly.
  */
 export { routeBoard } from './route.js';
+export { dropCopperAddedSince } from './splice.js';
 export { discoverRouter, resetRouterDiscovery } from './discovery.js';
 export { RouteError, RouterUnavailableError, describeMissing } from './errors.js';
 export { netClassGaps, formatNetClassGaps, layoutBudgets } from './netclass.js';

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spliceRoutedCopper } from '../src/routing-engine/splice.js';
+import { dropCopperAddedSince, spliceRoutedCopper } from '../src/routing-engine/splice.js';
 import { RouteError } from '../src/routing-engine/errors.js';
 
 /**
@@ -86,6 +86,15 @@ describe('spliceRoutedCopper (AC-24.3, AC-24.4)', () => {
     expect(() => spliceRoutedCopper(moved, importedPrerouted)).toThrow(/changed copper that was fixed.*segment on SIG_IN/);
   });
 
+  it('names existing copper KiCad read on another net, as tracks a moved part leaves across a pad do (#590)', () => {
+    // the import holds the fixed SIG_IN segment with the same geometry, on VCC
+    const renetted = importedPrerouted.replace('(start 111.17 108.96)\n\t\t(end 114.595 108.96)\n\t\t(width 0.25)\n\t\t(layer "F.Cu")\n\t\t(net "SIG_IN")', '(start 111.17 108.96)\n\t\t(end 114.595 108.96)\n\t\t(width 0.25)\n\t\t(layer "F.Cu")\n\t\t(net "VCC")');
+    expect(renetted).not.toBe(importedPrerouted);
+    expect(() => spliceRoutedCopper(prerouted, renetted)).toThrow(
+      /^KiCad gave 1 existing copper item\(s\) another net \(segment on SIG_IN read as VCC\): they touch a pad of that net, as tracks a moved part leaves behind do\. Delete them or move the part back, then route again; nothing was spliced$/,
+    );
+  });
+
   it('refuses a blind or micro via rather than writing it as a through via (review #545, finding 11)', () => {
     const at = importedRouted.indexOf('\t(via');
     for (const [form, type] of [['\t(via blind', 'blind'], ['\t(via micro', 'micro']] as const) {
@@ -98,5 +107,28 @@ describe('spliceRoutedCopper (AC-24.3, AC-24.4)', () => {
 
   it('refuses a board older than KiCad 8', () => {
     expect(() => spliceRoutedCopper(placed.replace('(version 20240108)', '(version 20221018)'), importedRouted)).toThrow(/older than KiCad 8/);
+  });
+});
+
+describe('dropCopperAddedSince (#590)', () => {
+  it('takes back exactly the copper added since the start, byte for byte', () => {
+    const routed = spliceRoutedCopper(prerouted, importedPrerouted).text;
+    expect(routed).not.toBe(prerouted);
+    const back = dropCopperAddedSince(routed, prerouted);
+    expect(back.removed).toBe(spliceRoutedCopper(prerouted, importedPrerouted).added.segments + spliceRoutedCopper(prerouted, importedPrerouted).added.vias);
+    expect(back.text).toBe(prerouted);
+  });
+
+  it('keeps copper the board had at the start, and changes nothing when nothing was added', () => {
+    expect(dropCopperAddedSince(prerouted, prerouted)).toEqual({ text: prerouted, removed: 0 });
+    // every track was there at the start: all of it is kept
+    const routed = spliceRoutedCopper(prerouted, importedPrerouted).text;
+    expect(dropCopperAddedSince(routed, routed)).toEqual({ text: routed, removed: 0 });
+  });
+
+  it('keeps CRLF line endings around what it cuts', () => {
+    const crlf = (t: string): string => t.replace(/\r?\n/g, '\r\n');
+    const routed = spliceRoutedCopper(crlf(placed), importedRouted).text;
+    expect(dropCopperAddedSince(routed, crlf(placed)).text).toBe(crlf(placed));
   });
 });
