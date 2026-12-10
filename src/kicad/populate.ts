@@ -537,6 +537,46 @@ function insideOutline(segs: Segment[], x: number, y: number): boolean {
   return inside;
 }
 
+/**
+ * Footprints with a copper pad whose centre lies outside the board's Edge.Cuts
+ * outline, each with those pads ("R2.1"). KiCad's DRC has no such check: its
+ * board-edge clearance only looks at copper near the edge, so a part left
+ * wholly off the board passes DRC, and the router cannot reach its pads. A
+ * pad's (at …) is relative to its footprint and turns with it. A board
+ * with no outline returns none, since there is nothing to be outside of.
+ * Non-plated holes are left out: a connector's locating peg may sit past the
+ * edge on purpose.
+ */
+export function padsOutsideOutline(boardText: string): { ref: string; pads: string[] }[] {
+  const open = boardText.indexOf('(kicad_pcb');
+  if (open < 0) return [];
+  const segs = outlineSegments(boardText, open);
+  if (!segs.length) return [];
+  const root = parseSexp(boardText)[0];
+  if (!root || !isList(root)) return [];
+  const nums = (n: SexpNode[] | undefined): number[] => (n ?? []).slice(1).map((a) => Number(a)).filter(Number.isFinite);
+  const out: { ref: string; pads: string[] }[] = [];
+  for (const fp of children(root, 'footprint')) {
+    let ref = '';
+    for (const p of children(fp, 'property')) if (atom(p, 1) === 'Reference') ref = atom(p, 2) ?? '';
+    if (!ref) for (const t of children(fp, 'fp_text')) if (atom(t, 1) === 'reference') ref = atom(t, 2) ?? '';
+    const [fx = 0, fy = 0, rot = 0] = nums(child(fp, 'at'));
+    const c = Math.cos((rot * Math.PI) / 180);
+    const s = Math.sin((rot * Math.PI) / 180);
+    const pads: string[] = [];
+    for (const pad of children(fp, 'pad')) {
+      if (atom(pad, 2) === 'np_thru_hole') continue;
+      const [px = 0, py = 0] = nums(child(pad, 'at'));
+      // KiCad's Y points down, and a positive angle turns counter-clockwise on screen
+      const x = fx + px * c + py * s;
+      const y = fy - px * s + py * c;
+      if (!insideOutline(segs, x, y)) pads.push(`${ref}.${atom(pad, 1) ?? '?'}`);
+    }
+    if (pads.length) out.push({ ref, pads });
+  }
+  return out;
+}
+
 /** Does any outline segment cross into the box? */
 function outlineCrossesBox(segs: Segment[], b: Bounds): boolean {
   const inBox = (x: number, y: number): boolean => x > b.minX && x < b.maxX && y > b.minY && y < b.maxY;
