@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
-import { runInit, InitError, toConfigRel } from '../src/memory/scaffold.js';
+import { runInit, InitError, toConfigRel, preCommitHook } from '../src/memory/scaffold.js';
 import { runCheck } from '../src/commands/check.js';
 import { checkDrift } from '../src/memory/drift.js';
 import { listSymbols } from '../src/kicad/sexp.js';
@@ -159,11 +159,123 @@ describe('copperhead check (AC-2)', () => {
         reject: false,
       });
       expect(result.exitCode).not.toBe(0);
+      // blocked by the drift, not by a hook that could not find copperhead
+      expect(result.stdout + result.stderr).toContain('BOM.md claims "R1 value 10k" but actual is "R1 value 47k"');
     } finally {
       await cleanup();
     }
   }, 60_000);
+
+  it('pre-commit hook runs the copperhead that ran init when PATH has none (#602)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // the default entry: this process's node and this checkout's dist/cli.js,
+      // as for `node dist/cli.js init` or an npx run
+      await runInit({ repoRoot: repo });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'init docs', '--no-verify'], { cwd: repo });
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const text = await readFile(sch, 'utf8');
+      await writeFile(sch, text.replace('"Value" "10k"', '"Value" "47k"'), 'utf8');
+      await execa('git', ['add', '-A'], { cwd: repo });
+      const result = await execa('git', ['commit', '-q', '-m', 'desync'], {
+        cwd: repo,
+        env: { ...process.env, PATH: pathWithoutCopperhead() },
+        reject: false,
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stdout + result.stderr).toContain('BOM.md claims "R1 value 10k" but actual is "R1 value 47k"');
+    } finally {
+      await cleanup();
+    }
+  }, 60_000);
+
+  it('pre-commit hook lets a passing check commit, and refuses with a way out when no copperhead is left (#602)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    // a path with a space and a quote, which the hook must carry as one sh word
+    const installDir = await mkdtemp(path.join(tmpdir(), "copperhead it's here "));
+    try {
+      const cli = path.join(installDir, 'cli.mjs');
+      await writeFile(cli, `console.log('fake copperhead: ' + process.argv.slice(2).join(' '));\n`, 'utf8');
+      await runInit({ repoRoot: repo, hookEntry: { node: process.execPath, cli } });
+      await execa('git', ['add', '-A'], { cwd: repo });
+      const env = { ...process.env, PATH: pathWithoutCopperhead() };
+      const passed = await execa('git', ['commit', '-q', '-m', 'docs'], { cwd: repo, env, reject: false });
+      expect(passed.stdout + passed.stderr).toContain('fake copperhead: check');
+      expect(passed.exitCode).toBe(0);
+
+      await rm(installDir, { recursive: true, force: true });
+      await writeFile(path.join(repo, 'notes.txt'), 'unrelated\n', 'utf8');
+      await execa('git', ['add', '-A'], { cwd: repo });
+      const refused = await execa('git', ['commit', '-q', '-m', 'notes'], { cwd: repo, env, reject: false });
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain('copperhead is not on PATH');
+      expect(refused.stderr).toContain(cli);
+      expect(refused.stderr).toContain('npm install -g copperhead');
+      expect(refused.stderr).toContain('git commit --no-verify');
+    } finally {
+      await rm(installDir, { recursive: true, force: true });
+      await cleanup();
+    }
+  }, 60_000);
+
+  it('init upgrades and repoints a hook it wrote, and leaves an edited or foreign hook alone', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const hookPath = path.join(repo, '.git', 'hooks', 'pre-commit');
+    const hookRel = path.join('.git', 'hooks', 'pre-commit');
+    const here = { node: process.execPath, cli: '/opt/copperhead/dist/cli.js' };
+    const there = { node: process.execPath, cli: "/home/o'brien/my tools/copperhead/dist/cli.js" };
+    try {
+      // the PATH-only hook every init before #602 wrote
+      await writeFile(
+        hookPath,
+        '#!/bin/sh\n# installed by copperhead init\n# Hand edits that desync docs, constraints, or the schematic fail at commit time.\nexec copperhead check\n',
+        'utf8',
+      );
+      expect((await runInit({ repoRoot: repo, hookEntry: here })).created).toContain(hookRel);
+      expect(await readFile(hookPath, 'utf8')).toBe(preCommitHook(here));
+
+      // same install: nothing to do
+      expect((await runInit({ repoRoot: repo, hookEntry: here })).created).not.toContain(hookRel);
+
+      // another install, and back: the quoted path is read back as unedited
+      expect((await runInit({ repoRoot: repo, hookEntry: there })).created).toContain(hookRel);
+      expect(await readFile(hookPath, 'utf8')).toBe(preCommitHook(there));
+      expect((await runInit({ repoRoot: repo, hookEntry: here })).created).toContain(hookRel);
+      expect(await readFile(hookPath, 'utf8')).toBe(preCommitHook(here));
+
+      // an edited hook is the user's now
+      const edited = preCommitHook(here).replace('exec copperhead check', 'npm test && exec copperhead check');
+      await writeFile(hookPath, edited, 'utf8');
+      expect((await runInit({ repoRoot: repo, hookEntry: there })).created).not.toContain(hookRel);
+      expect(await readFile(hookPath, 'utf8')).toBe(edited);
+
+      // and so is one init never wrote
+      await writeFile(hookPath, '#!/bin/sh\nexit 0\n', 'utf8');
+      await runInit({ repoRoot: repo, hookEntry: there });
+      expect(await readFile(hookPath, 'utf8')).toBe('#!/bin/sh\nexit 0\n');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('the hook carries Windows paths with forward slashes, quoted for sh', () => {
+    const hook = preCommitHook(
+      { node: 'C:\\Program Files\\nodejs\\node.exe', cli: "C:\\Users\\o'brien\\copperhead\\dist\\cli.js" },
+      path.win32,
+    );
+    expect(hook).toContain("\nnode='C:/Program Files/nodejs/node.exe'\n");
+    expect(hook).toContain("\ncli='C:/Users/o'\\''brien/copperhead/dist/cli.js'\n");
+  });
 });
+
+/** This process's PATH minus every directory that holds a `copperhead`, as a hook sees it after an npx install. */
+function pathWithoutCopperhead(): string {
+  return (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .filter((dir) => dir && !existsSync(path.join(dir, 'copperhead')))
+    .join(path.delimiter);
+}
 
 describe('check is LLM-free by construction (AC-2.1)', () => {
   it('the check command module graph never imports a provider or SDK', async () => {

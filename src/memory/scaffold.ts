@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, readdir, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { listSymbols, pinNets, type SchematicSymbol, type PinNet } from '../kicad/sexp.js';
 import { configPath, loadConfig, type CopperheadConfig } from '../config.js';
 import { resolveInRepo } from '../util/paths.js';
@@ -169,20 +170,96 @@ keeps the first off the assembly BOM and the second off every order.
 
 const HOOK_MARKER = '# installed by copperhead init';
 
-async function installPreCommitHook(repoRoot: string): Promise<string | null> {
-  const hooksDir = path.join(repoRoot, '.git', 'hooks');
-  if (!existsSync(hooksDir)) return null;
-  const hookPath = path.join(hooksDir, 'pre-commit');
-  if (existsSync(hookPath)) {
-    const existing = await readFile(hookPath, 'utf8');
-    if (existing.includes(HOOK_MARKER)) return null; // idempotent
-    return null; // never clobber a user's own hook
-  }
-  const script = `#!/bin/sh
+/** The hook init wrote before #602: `copperhead` from PATH, or every commit fails. */
+const PATH_ONLY_HOOK = `#!/bin/sh
 ${HOOK_MARKER}
 # Hand edits that desync docs, constraints, or the schematic fail at commit time.
 exec copperhead check
 `;
+
+/** The copperhead the pre-commit hook runs when its PATH has none. */
+export interface HookEntry {
+  /** The node binary. */
+  node: string;
+  /** The CLI entry node runs: the package's dist/cli.js. */
+  cli: string;
+}
+
+/**
+ * The node binary and CLI entry of the copperhead running now. src/memory/ and
+ * dist/memory/ both sit two levels below the package root, so this names
+ * dist/cli.js from either.
+ */
+function runningCopperhead(): HookEntry {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  return { node: process.execPath, cli: path.join(root, 'dist', 'cli.js') };
+}
+
+/**
+ * `s` as one sh word: single-quoted, so spaces and `$` stay literal. A Windows
+ * path takes forward slashes, which Git for Windows' sh reads.
+ */
+function shWord(s: string, p: path.PlatformPath): string {
+  return `'${s.split(p.sep).join('/').replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The pre-commit hook init installs. It runs `copperhead check` from PATH, as
+ * the user's terminal would. When PATH has no copperhead (an npx run, a source
+ * checkout, a Node version manager a GUI git client does not load) it runs the
+ * copperhead that installed it (#602). With neither, it refuses the commit and
+ * says how to fix that, rather than letting a hand edit through unchecked.
+ * `p` is injectable so a test can apply Windows path rules on any host.
+ */
+export function preCommitHook(entry: HookEntry, p: path.PlatformPath = path): string {
+  return `#!/bin/sh
+${HOOK_MARKER}
+# Hand edits that desync docs, constraints, or the schematic fail at commit time.
+# Re-running copperhead init repoints this hook; once you edit it, init leaves it alone.
+if command -v copperhead >/dev/null 2>&1; then
+  exec copperhead check
+fi
+# No copperhead on the PATH git gives hooks (npx, a source checkout, a Node
+# version manager a GUI client does not load): run the one that installed this.
+node=${shWord(entry.node, p)}
+cli=${shWord(entry.cli, p)}
+if [ -x "$node" ] && [ -f "$cli" ]; then
+  exec "$node" "$cli" check
+fi
+printf '%s\\n' \\
+  "copperhead pre-commit: cannot run copperhead check. copperhead is not on PATH, and the" \\
+  "copperhead that installed this hook is gone: $node $cli" \\
+  "Install copperhead on the PATH (npm install -g copperhead), or re-run copperhead init" \\
+  "with the copperhead you use now to point this hook at it." \\
+  "To commit once without the check: git commit --no-verify" >&2
+exit 1
+`;
+}
+
+/**
+ * Whether `text` is a hook init wrote and nobody has edited since: the PATH-only
+ * hook of earlier versions, or this version's hook for some install. Only those
+ * are rewritten; any other hook is the user's and stays as it is.
+ */
+function isUneditedInitHook(text: string): boolean {
+  if (text === PATH_ONLY_HOOK) return true;
+  const recorded = (name: string): string | undefined =>
+    new RegExp(`^${name}='(.*)'$`, 'm').exec(text)?.[1]?.replace(/'\\''/g, "'");
+  const node = recorded('node');
+  const cli = recorded('cli');
+  return node !== undefined && cli !== undefined && text === preCommitHook({ node, cli });
+}
+
+async function installPreCommitHook(repoRoot: string, entry: HookEntry): Promise<string | null> {
+  const hooksDir = path.join(repoRoot, '.git', 'hooks');
+  if (!existsSync(hooksDir)) return null;
+  const hookPath = path.join(hooksDir, 'pre-commit');
+  const script = preCommitHook(entry);
+  if (existsSync(hookPath)) {
+    const existing = await readFile(hookPath, 'utf8');
+    if (existing === script) return null; // idempotent
+    if (!isUneditedInitHook(existing)) return null; // never clobber a user's own hook
+  }
   await writeFile(hookPath, script, 'utf8');
   await chmod(hookPath, 0o755);
   return hookPath;
@@ -193,6 +270,11 @@ export interface InitOptions {
   searchPath?: string;
   force?: boolean;
   installHooks?: boolean;
+  /**
+   * The copperhead the pre-commit hook runs when its PATH has none. Defaults
+   * to the one running init; a test injects its own.
+   */
+  hookEntry?: HookEntry;
 }
 
 /**
@@ -281,7 +363,7 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   await writeFile(path.join(repoRoot, '.copperhead', 'README.md'), copperheadReadme(config), 'utf8');
 
   if (opts.installHooks !== false) {
-    const hook = await installPreCommitHook(repoRoot);
+    const hook = await installPreCommitHook(repoRoot, opts.hookEntry ?? runningCopperhead());
     if (hook) result.created.push(path.relative(repoRoot, hook));
   }
 
