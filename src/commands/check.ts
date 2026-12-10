@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { libraryCache } from '../kicad/cache.js';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
 import { runErc, runDrc } from '../kicad/cli.js';
@@ -66,6 +66,11 @@ export interface CheckResult {
 }
 
 export async function runCheck(repoRoot: string, log: (s: string) => void): Promise<CheckResult> {
+  // A mistyped --repo has no config to load, so every gate below would skip
+  // and the check would pass on a design it never read.
+  if (!statSync(repoRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`repo not found: ${repoRoot} is not a directory`);
+  }
   const config = await loadConfig(repoRoot);
   libraryCache.attach(repoRoot);
   let erc: CheckReport | null = null;

@@ -542,6 +542,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.3** With a BOM.md value edited to disagree with the schematic (e.g. wrong resistor value): drift check fails and names the doc, the claim, and the actual value.
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
+- **AC-2.7 (repo path absent)** With `--repo` naming a path that does not exist or is not a directory, `check` exits non-zero with `repo not found` instead of skipping every gate and exiting 0.
 
 ### AC-17 · `copperhead explain`
 
