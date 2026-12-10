@@ -2,7 +2,14 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Msg, Provider } from './types.js';
-import { resolveLibrarySymbol, searchInstalledSymbols, symbolSearchDirs, listInstalledLibraries } from '../kicad/symlib.js';
+import {
+  resolveLibrarySymbol,
+  searchInstalledSymbols,
+  symbolSearchDirs,
+  listInstalledLibraries,
+  listLibrarySymbols,
+  closestSymbolNames,
+} from '../kicad/symlib.js';
 
 /**
  * How many times a hung provider turn is retried before the run gives up. One
@@ -193,6 +200,10 @@ export async function transcriptExcerpt(transcriptDir: string, maxChars = 4000):
   return joined.length > maxChars ? joined.slice(joined.length - maxChars) : joined;
 }
 
+const LIB_ID_RE = /\b([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?):([A-Za-z0-9][A-Za-z0-9_.+-]*)/g;
+const NON_LIB_PREFIXES = new Set(['copperhead_power', 'http', 'https', 'file', 'mailto', 'external', 'stash']);
+const canonSym = (s: string): string => s.toLowerCase().replace(/[_\-.]/g, '');
+
 /**
  * Deterministically re-probe every lib_id named in a failure narrative against
  * the installed libraries, so the diagnostician judges symbol-availability
@@ -210,13 +221,13 @@ export async function symbolAvailabilityFacts(text: string, dirs?: string[], cap
   // truncates is probed as the wrong lib_id and reported absent, which is the
   // false negative this whole fact block exists to prevent. Separators are
   // interior only, so a trailing sentence period is not swallowed.
-  for (const m of text.matchAll(/\b([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?):([A-Za-z0-9][A-Za-z0-9_.+-]*)/g)) {
+  for (const m of text.matchAll(LIB_ID_RE)) {
     const lib = m[1]!;
-    const name = m[2]!;
+    const name = m[2]!.replace(/\.+$/, '');
     // Require letters on both sides: drops file:line refs ("create.ts:311"),
     // times and bare numbers. Engine-generated power symbols are not library
     // facts.
-    if (!/[A-Za-z]/.test(lib) || !/[A-Za-z]/.test(name) || lib === 'copperhead_power') continue;
+    if (!/[A-Za-z]/.test(lib) || !/[A-Za-z]/.test(name) || NON_LIB_PREFIXES.has(lib.toLowerCase())) continue;
     const libId = `${lib}:${name}`;
     if (!ids.includes(libId)) ids.push(libId);
   }
@@ -273,6 +284,523 @@ export async function symbolAvailabilityFacts(text: string, dirs?: string[], cap
   if (unprobed.length) {
     lines.push(
       `- NOT RE-PROBED (probe limit ${cap}): ${unprobed.join(', ')} — these were named in the text but not checked, so nothing above says whether they exist.`,
+    );
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Injectable read-only symbol library lookup used to verify refusal and
+ * supervisor abort claims deterministically without an LLM or host KiCad
+ * install in unit tests (#197).
+ */
+export interface SymbolLookup {
+  installedLibraries(): Promise<ReadonlyMap<string, string>>;
+  resolveSymbol(libId: string): Promise<Awaited<ReturnType<typeof resolveLibrarySymbol>>>;
+  librarySymbols(lib: string): Promise<{ lib: string; symbols: string[] } | null>;
+  searchSymbols(query: string, cap?: number): Promise<string[]>;
+}
+
+/**
+ * Default filesystem-backed `SymbolLookup` over `dirs` (or `symbolSearchDirs()`).
+ * Returns null when no search directory holds a readable `.kicad_sym` file, so
+ * an unconfigured test or headless machine never misreports library facts.
+ */
+export async function createFsSymbolLookup(dirs?: string[]): Promise<SymbolLookup | null> {
+  let searchDirs: string[];
+  try {
+    searchDirs = dirs ?? (await symbolSearchDirs());
+  } catch {
+    return null;
+  }
+  if (!searchDirs.length) return null;
+  const installed = await listInstalledLibraries(searchDirs);
+  if (!installed.size) return null;
+  return {
+    installedLibraries: async () => installed,
+    resolveSymbol: (libId) => resolveLibrarySymbol(libId, searchDirs),
+    librarySymbols: (lib) => listLibrarySymbols(lib, searchDirs),
+    searchSymbols: (query, cap = 6) => searchInstalledSymbols(query, searchDirs, cap),
+  };
+}
+
+export interface SymbolContradiction {
+  /** The symbol or library identifier as cited in the refusal/abort text. */
+  claim: string;
+  /** How the host's symbol libraries contradict the absence claim. */
+  kind: 'resolves' | 'library-candidates' | 'found-elsewhere' | 'library-exists';
+  /** Concrete installed `Lib:Name` identifiers available on this machine. */
+  available: string[];
+  /** Human- and prompt-ready contradiction line. */
+  detail: string;
+}
+
+export interface SymbolClaimCheck {
+  contradictions: SymbolContradiction[];
+}
+
+export interface VerifySymbolClaimsOptions {
+  /** Optional `.kicad_sym` directory override (used when `lookup` is omitted). */
+  dirs?: string[];
+  /** Injectable symbol source for deterministic offline tests; null disables probing. */
+  lookup?: SymbolLookup | null;
+  /** Maximum claims probed per check so pathological prose stays bounded. */
+  cap?: number;
+}
+
+const ABSENCE_CUE_RE = new RegExp(
+  [
+    '\\b(?:missing|absent|unavailable|unresolvable|unresolved|uninstalled|non-?existent)\\b',
+    '\\bnot\\s+(?:be\\s+)?(?:installed|found|available|present|resolvable|supported|provided|included|in\\s+(?:the\\s+|any\\s+)?[A-Za-z0-9_.-]+\\s+librar(?:y|ies)|in\\s+(?:the\\s+|any\\s+)?librar(?:y|ies)|on\\s+this\\s+(?:machine|host|system))\\b',
+    '\\b(?:does|do|did)\\s+not\\s+(?:exist|resolve|have|contain|include)\\b',
+    "\\b(?:doesn't|don't|didn't)\\s+(?:exist|resolve|have|contain|include)\\b",
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\b",
+    '\\bno\\s+(?:such\\s+)?(?:installed\\s+|matching\\s+|usable\\s+|valid\\s+)?(?:symbols?|librar(?:y|ies)|lib_ids?|candidates?|match(?:es)?)\\b',
+    '\\b(?:lacks?|without)\\b',
+    '\\breduced\\s+(?:symbol\\s+)?librar(?:y|ies)\\b',
+    '\\b(?:environmental|library|symbol)\\s+gap\\b',
+  ].join('|'),
+  'i',
+);
+
+// Library-level absence cues exclude containment verbs ("Audio library lacks X",
+// "Audio library does not contain X"), which affirm the library exists.
+const LIBRARY_ABSENCE_CUE_RE = new RegExp(
+  [
+    '\\b(?:missing|absent|unavailable|uninstalled|non-?existent)\\b',
+    '\\bnot\\s+(?:be\\s+)?(?:installed|found|available|present|on\\s+this\\s+(?:machine|host|system))\\b',
+    '\\b(?:does|do|did)\\s+not\\s+exist\\b',
+    "\\b(?:doesn't|don't|didn't)\\s+exist\\b",
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate)\\b",
+    '\\bno\\s+(?:such\\s+)?(?:installed\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b',
+    '\\breduced\\s+(?:symbol\\s+)?librar(?:y|ies)\\b',
+    '\\b(?:environmental|library)\\s+gap\\b',
+  ].join('|'),
+  'i',
+);
+
+const POSITIVE_RESOLUTION_RE = /\b(?:resolves?|is\s+installed|are\s+installed|is\s+available|are\s+available|is\s+present|are\s+present)\b/i;
+
+const LIBRARY_STOP_WORDS = new Set([
+  'a', 'all', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'been', 'both', 'by',
+  'called', 'can', 'cannot', 'completely', 'could', 'did', 'do', 'does', 'either',
+  'entire', 'entirely', 'environmental', 'exist', 'exists', 'for', 'found', 'from',
+  'full', 'gap', 'global', 'has', 'have', 'here', 'host', 'in', 'including',
+  'install', 'installed', 'into', 'is', 'kicad', 'lack', 'lacks', 'libraries',
+  'library', 'local', 'machine', 'missing', 'named', 'neither', 'no', 'none',
+  'nor', 'not', 'of', 'on', 'only', 'or', 'our', 'package', 'packages', 'present',
+  'project', 'reduced', 'required', 'set', 'some', 'standard', 'stock', 'such',
+  'symbol', 'symbols', 'system', 'that', 'the', 'their', 'these', 'this', 'those',
+  'to', 'totally', 'unavailable', 'uninstalled', 'verified', 'was', 'were',
+  'whole', 'with', 'without',
+]);
+
+interface AbsenceClause {
+  text: string;
+  inheritedLibraryAbsence: boolean;
+}
+
+/** Split claim text into clauses and keep only those stating an absence/unavailability claim. */
+function extractAbsenceClauses(text: string): AbsenceClause[] {
+  const out: AbsenceClause[] = [];
+  let listInheritsAbsence = false;
+  let listInheritsLibraryAbsence = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      listInheritsAbsence = false;
+      listInheritsLibraryAbsence = false;
+      continue;
+    }
+    const isListItem = /^(?:[-*•]|\d+[.)])\s+/.test(trimmed);
+    const clauses = trimmed.split(/(?:[.!?;]\s+|\s+(?:but|while|whereas|although|though)\s+)/i);
+    for (const clause of clauses) {
+      const c = clause.trim();
+      if (!c) continue;
+      if (ABSENCE_CUE_RE.test(c)) {
+        out.push({ text: c, inheritedLibraryAbsence: false });
+      } else if (isListItem && listInheritsAbsence && !POSITIVE_RESOLUTION_RE.test(c)) {
+        out.push({ text: c, inheritedLibraryAbsence: listInheritsLibraryAbsence });
+      }
+    }
+    if (trimmed.endsWith(':') && ABSENCE_CUE_RE.test(trimmed)) {
+      listInheritsAbsence = true;
+      listInheritsLibraryAbsence = LIBRARY_ABSENCE_CUE_RE.test(trimmed);
+    } else if (!isListItem) {
+      listInheritsAbsence = false;
+      listInheritsLibraryAbsence = false;
+    }
+  }
+  return out;
+}
+
+function splitLibraryListTokens(raw: string): string[] {
+  const cleaned = raw.replace(/\[[^\]]*\]/g, ' ');
+  const tokens: string[] = [];
+  for (const part of cleaned.split(/(?:,|\/|&|\band\b|\bor\b|\s+)/i)) {
+    const tok = part.replace(/^[`"'([{\s]+|[`"')\]}.,:;!?\s]+$/g, '').replace(/\.kicad_sym$/i, '');
+    if (!tok || !/[A-Za-z]/.test(tok)) continue;
+    if (!/^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$/.test(tok)) continue;
+    if (LIBRARY_STOP_WORDS.has(tok.toLowerCase()) || NON_LIB_PREFIXES.has(tok.toLowerCase())) continue;
+    if (!tokens.includes(tok)) tokens.push(tok);
+  }
+  return tokens;
+}
+
+/** Extract library nicknames that an absence clause claims are themselves missing/uninstalled. */
+function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence = false): string[] {
+  const libs: string[] = [];
+  const add = (tok: string): void => {
+    if (!libs.includes(tok)) libs.push(tok);
+  };
+  const hasLibAbsenceCue = inheritedLibraryAbsence || LIBRARY_ABSENCE_CUE_RE.test(clause);
+  if (!hasLibAbsenceCue) return libs;
+
+  // Explicit `<Lib>.kicad_sym` mentions in a library-absence clause (unless preceded by "in/from"
+  // or part of a `<Lib>.kicad_sym:<Name>` lib_id token).
+  for (const m of clause.matchAll(/[`"']?([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\.kicad_sym\b/gi)) {
+    const start = m.index ?? 0;
+    const before = clause.slice(0, start);
+    const after = clause.slice(start + m[0].length);
+    if (after.startsWith(':')) continue;
+    if (/\b(?:in|from|inside|within|into)\s+(?:the\s+)?$/i.test(before)) continue;
+    const lib = m[1]!;
+    if (/[A-Za-z]/.test(lib) && !LIBRARY_STOP_WORDS.has(lib.toLowerCase())) add(lib);
+  }
+
+  // `<list> [symbol] library/libraries`, skipping location phrases ("in the Audio library")
+  // and containment predicates ("Audio library lacks X").
+  const beforeNounRe =
+    /([`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?(?:\s*(?:,|\/|&|\band\b|\bor\b)\s*[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?)*)\s+(?:symbol\s+)?librar(?:y|ies)\b/gi;
+  for (const m of clause.matchAll(beforeNounRe)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const after = clause.slice(end);
+    if (
+      /^\s+(?:lacks?|has\s+no|have\s+no|(?:does|do|did)\s+not\s+(?:have|contain|include)|(?:doesn't|don't|didn't)\s+(?:have|contain|include))\b/i.test(
+        after,
+      )
+    ) {
+      continue;
+    }
+    const before = clause.slice(0, start);
+    if (/\b(?:in|from|inside|within|into)\s+(?:(?:the|any|either|both|installed|stock|kicad)\s+)*$/i.test(before)) {
+      continue;
+    }
+    for (const tok of splitLibraryListTokens(m[1]!)) add(tok);
+  }
+
+  // `[symbol] library/libraries [: / named / including] <list>`
+  const afterNounRe =
+    /\b(?:symbol\s+)?librar(?:y|ies)\s*(?::|\bnamed\b|\bcalled\b|\bsuch\s+as\b|\bincluding\b)?\s*((?:[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?(?:\s*(?:,|\/|&|\band\b|\bor\b)\s*[`"']?[A-Za-z0-9_][A-Za-z0-9_.-]*[`"']?)*))/gi;
+  for (const m of clause.matchAll(afterNounRe)) {
+    for (const tok of splitLibraryListTokens(m[1]!)) add(tok);
+  }
+
+  return libs;
+}
+
+/** Extract bare symbol identifiers in clauses that explicitly claim symbols/lib_ids are absent. */
+function extractBareSymbolClaims(clause: string, claimedLibIds: ReadonlySet<string>): string[] {
+  if (!/\b(?:symbols?|lib_ids?|kicad_sym)\b/i.test(clause)) return [];
+  // Strip already-extracted Lib:Name spans and .kicad_sym filenames so their halves aren't re-probed.
+  const stripped = clause
+    .replace(LIB_ID_RE, ' ')
+    .replace(/\b[A-Za-z0-9_.-]+\.kicad_sym\b/gi, ' ');
+  const alreadyNames = new Set([...claimedLibIds].map((id) => id.slice(id.indexOf(':') + 1).toLowerCase()));
+  const out: string[] = [];
+  for (const m of stripped.matchAll(/[`"']([A-Za-z][A-Za-z0-9_.+-]{2,})[`"']|\b([A-Za-z][A-Za-z0-9_.+-]{3,})\b/g)) {
+    const raw = (m[1] ?? m[2] ?? '').replace(/\.+$/, '');
+    if (raw.length < 4) continue;
+    // Unquoted tokens must look like part/symbol identifiers (carry a digit or underscore),
+    // never plain English words or lowercase dot-path constraint keys.
+    const wasQuoted = m[1] !== undefined;
+    if (!wasQuoted && !/[0-9_]/.test(raw)) continue;
+    if (/^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(raw)) continue; // constraint key e.g. power.sleep_current_uA
+    if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(raw) && raw.length <= 4) continue; // short refdes e.g. U1, R12
+    if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(raw)) continue; // unit value e.g. 100nF
+    if (LIBRARY_STOP_WORDS.has(raw.toLowerCase()) || alreadyNames.has(raw.toLowerCase())) continue;
+    if (!out.includes(raw)) out.push(raw);
+  }
+  return out;
+}
+
+/**Distinctive part-like tokens anywhere in the text, used to surface the most relevant
+ * symbols first when a whole library is falsely claimed missing. */
+function partHintsFromText(text: string): string[] {
+  const hints: string[] = [];
+  for (const m of text.matchAll(/\b([A-Za-z]{2,}[A-Za-z0-9_+-]*\d[A-Za-z0-9_+-]*)\b/g)) {
+    const tok = m[1]!;
+    if (tok.length >= 3 && !/^[A-Za-z]{1,2}\d+$/.test(tok) && !hints.includes(tok)) hints.push(tok);
+  }
+  return hints.slice(0, 8);
+}
+
+/**
+ * Deterministically re-probe symbol and library absence claims in a refusal or
+ * supervisor abort reason against the host's symbol libraries (#197). Returns
+ * concrete contradictions whenever a cited-absent `lib_id` resolves (or yields
+ * installed candidates) or a cited-missing library actually exists and holds
+ * symbols. Never calls an LLM and never throws.
+ */
+export async function verifySymbolAvailabilityClaims(
+  text: string,
+  opts: VerifySymbolClaimsOptions = {},
+): Promise<SymbolClaimCheck> {
+  if (!text || !text.trim()) return { contradictions: [] };
+  const clauses = extractAbsenceClauses(text);
+  if (!clauses.length) return { contradictions: [] };
+
+  const claimedLibIds: Array<{ raw: string; lib: string; name: string }> = [];
+  const seenLibIds = new Set<string>();
+  const claimedLibs: string[] = [];
+  for (const { text: clause, inheritedLibraryAbsence } of clauses) {
+    for (const m of clause.matchAll(LIB_ID_RE)) {
+      const rawLib = m[1]!;
+      const lib = rawLib.replace(/\.kicad_sym$/i, '');
+      const name = m[2]!.replace(/\.+$/, '');
+      if (!/[A-Za-z]/.test(lib) || !/[A-Za-z]/.test(name) || NON_LIB_PREFIXES.has(lib.toLowerCase())) continue;
+      const key = `${lib}:${name}`;
+      if (!seenLibIds.has(key)) {
+        seenLibIds.add(key);
+        claimedLibIds.push({ raw: `${rawLib}:${name}`, lib, name });
+      }
+    }
+    for (const lib of extractClaimedMissingLibraries(clause, inheritedLibraryAbsence)) {
+      if (!claimedLibs.includes(lib)) claimedLibs.push(lib);
+    }
+  }
+  const bareSymbols: string[] = [];
+  for (const { text: clause } of clauses) {
+    for (const sym of extractBareSymbolClaims(clause, seenLibIds)) {
+      if (!bareSymbols.includes(sym)) bareSymbols.push(sym);
+    }
+  }
+  if (!claimedLibIds.length && !claimedLibs.length && !bareSymbols.length) {
+    return { contradictions: [] };
+  }
+
+  let lookup: SymbolLookup | null;
+  try {
+    lookup = opts.lookup !== undefined ? opts.lookup : await createFsSymbolLookup(opts.dirs);
+  } catch {
+    return { contradictions: [] };
+  }
+  if (!lookup) return { contradictions: [] };
+
+  let installed: ReadonlyMap<string, string>;
+  try {
+    installed = await lookup.installedLibraries();
+  } catch {
+    return { contradictions: [] };
+  }
+  if (!installed.size) return { contradictions: [] };
+
+  const canonicalLibOf = (lib: string): string | null => {
+    if (installed.has(lib)) return lib;
+    const lower = lib.toLowerCase();
+    for (const key of installed.keys()) {
+      if (key.toLowerCase() === lower) return key;
+    }
+    return null;
+  };
+
+  const cap = opts.cap ?? 12;
+  let probes = 0;
+  const contradictions: SymbolContradiction[] = [];
+  const contradictedLibs = new Set<string>();
+
+  for (const { raw, lib, name } of claimedLibIds) {
+    if (probes >= cap) break;
+    probes++;
+    const canonicalLib = canonicalLibOf(lib);
+    const probeId = `${canonicalLib ?? lib}:${name}`;
+    try {
+      const r = await lookup.resolveSymbol(probeId);
+      if (r.status === 'ok') {
+        const resolvedId = probeId;
+        contradictedLibs.add((canonicalLib ?? lib).toLowerCase());
+        contradictions.push({
+          claim: raw,
+          kind: 'resolves',
+          available: [resolvedId],
+          detail:
+            resolvedId === raw
+              ? `${raw} resolves on this machine (${r.pins.length} pins).`
+              : `${raw} resolves on this machine as ${resolvedId} (${r.pins.length} pins).`,
+        });
+        continue;
+      }
+      if (r.status === 'no-symbol' && r.candidates.length > 0) {
+        const targetLib = canonicalLib ?? lib;
+        // A case- or separator-only difference in the symbol name resolves to that exact canonical symbol.
+        const exactMatch = r.candidates.find((c) => canonSym(c) === canonSym(name));
+        if (exactMatch) {
+          const exactId = `${targetLib}:${exactMatch}`;
+          const exactRes = await lookup.resolveSymbol(exactId).catch(() => null);
+          const pinsNote = exactRes && exactRes.status === 'ok' ? ` (${exactRes.pins.length} pins)` : '';
+          contradictedLibs.add(targetLib.toLowerCase());
+          contradictions.push({
+            claim: raw,
+            kind: 'resolves',
+            available: [exactId],
+            detail: `${raw} resolves on this machine as ${exactId}${pinsNote}.`,
+          });
+          continue;
+        }
+        const available = r.candidates.slice(0, 6).map((c) => `${targetLib}:${c}`);
+        contradictedLibs.add(targetLib.toLowerCase());
+        contradictions.push({
+          claim: raw,
+          kind: 'library-candidates',
+          available,
+          detail: `${raw} is not an exact symbol name, but library "${targetLib}" is installed and yields matching symbol(s): ${available.join(', ')}.`,
+        });
+        continue;
+      }
+      const crossHits =
+        r.status === 'found-elsewhere'
+          ? r.libIds.slice(0, 6)
+          : (await lookup.searchSymbols(name, 6)).slice(0, 6);
+      if (crossHits.length > 0) {
+        for (const hit of crossHits) {
+          const hitLib = hit.slice(0, hit.indexOf(':'));
+          if (hitLib) contradictedLibs.add(hitLib.toLowerCase());
+        }
+        contradictions.push({
+          claim: raw,
+          kind: 'found-elsewhere',
+          available: crossHits,
+          detail: `${raw} is not at that lib_id, but matching symbol(s) are installed on this machine: ${crossHits.join(', ')}.`,
+        });
+      }
+    } catch {
+      // ignore single-probe errors so healthy probes still report
+    }
+  }
+
+  const partHints = partHintsFromText(text);
+  for (const lib of claimedLibs) {
+    if (probes >= cap) break;
+    const canonicalLib = canonicalLibOf(lib);
+    if (!canonicalLib) continue;
+    if (contradictedLibs.has(canonicalLib.toLowerCase())) continue;
+    probes++;
+    try {
+      const info = await lookup.librarySymbols(canonicalLib);
+      if (!info || info.symbols.length === 0) continue;
+      const hinted: string[] = [];
+      for (const hint of partHints) {
+        for (const match of closestSymbolNames(info.symbols, hint, 3)) {
+          if (!hinted.includes(match)) hinted.push(match);
+        }
+      }
+      const chosen = (hinted.length ? hinted : info.symbols).slice(0, 6);
+      const available = chosen.map((s) => `${info.lib}:${s}`);
+      contradictedLibs.add(info.lib.toLowerCase());
+      contradictions.push({
+        claim: lib,
+        kind: 'library-exists',
+        available,
+        detail: `library "${info.lib}" is installed on this machine (${info.symbols.length} symbol(s), including: ${available.join(', ')}).`,
+      });
+    } catch {
+      // ignore single-library read errors
+    }
+  }
+
+  const reportedAvailable = new Set(contradictions.flatMap((c) => c.available.map((id) => id.toLowerCase())));
+  for (const sym of bareSymbols) {
+    if (probes >= cap) break;
+    probes++;
+    try {
+      const hits = await lookup.searchSymbols(sym, 6);
+      const exactHits = hits.filter(
+        (id) =>
+          canonSym(id.slice(id.indexOf(':') + 1)) === canonSym(sym) &&
+          !reportedAvailable.has(id.toLowerCase()),
+      );
+      if (exactHits.length > 0) {
+        const available = exactHits.slice(0, 6);
+        for (const id of available) reportedAvailable.add(id.toLowerCase());
+        contradictions.push({
+          claim: sym,
+          kind: 'resolves',
+          available,
+          detail: `symbol "${sym}" is installed on this machine as: ${available.join(', ')}.`,
+        });
+      }
+    } catch {
+      // ignore single-search errors
+    }
+  }
+
+  return { contradictions };
+}
+
+export interface RecordedConstraintClaim {
+  key: string;
+  text: string;
+}
+
+/**
+ * Extract `record_constraint` tool-call arguments from a run's transcript so
+ * fabricated symbol-absence constraints recorded during a refused attempt
+ * (before rollback restored `.copperhead/constraints.json`) are re-probed too.
+ */
+export async function transcriptRecordedConstraints(transcriptDir: string): Promise<RecordedConstraintClaim[]> {
+  if (!transcriptDir) return [];
+  const p = path.join(transcriptDir, 'transcript.jsonl');
+  if (!existsSync(p)) return [];
+  let lines: string[];
+  try {
+    lines = (await readFile(p, 'utf8')).trim().split('\n');
+  } catch {
+    return [];
+  }
+  const byKey = new Map<string, string>();
+  for (const line of lines) {
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line) as {
+        type?: string;
+        data?: { name?: string; args?: Record<string, unknown> };
+      };
+      if (e.type !== 'tool' || e.data?.name !== 'record_constraint') continue;
+      const args = e.data.args ?? {};
+      const key = typeof args.key === 'string' ? args.key.trim() : '';
+      if (!key) continue;
+      const parts: string[] = [];
+      if (typeof args.value === 'string' && args.value.trim()) parts.push(args.value.trim());
+      if (Array.isArray(args.forbidden)) {
+        const forbidden = args.forbidden.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        if (forbidden.length) parts.push(`forbidden: ${forbidden.join(', ')}`);
+      }
+      if (parts.length) byKey.set(key, parts.join('; '));
+    } catch {
+      /* skip malformed line */
+    }
+  }
+  return [...byKey.entries()].map(([key, text]) => ({ key, text }));
+}
+
+/**
+ * Format deterministic symbol-availability contradictions for injection into
+ * the next attempt's recovery guidance (#197).
+ */
+export function formatSymbolContradictions(
+  contradictions: readonly SymbolContradiction[],
+  disprovedConstraintKeys: readonly string[] = [],
+): string {
+  if (!contradictions.length) return '';
+  const lines = [
+    'Machine-verified contradiction of the previous attempt\'s symbol-availability claim (deterministic re-probe against this host\'s installed KiCad symbol libraries):',
+    ...contradictions.map((c) => `- ${c.detail}`),
+    'Use these installed lib_ids (or query search_symbols and symbol_pins) instead of refusing on symbol or library availability.',
+  ];
+  if (disprovedConstraintKeys.length) {
+    lines.push(
+      `Remove or revise the contradicted constraint(s) (${disprovedConstraintKeys.join(', ')}) in .copperhead/constraints.json and their source document if restored from the previous draft.`,
     );
   }
   return lines.join('\n');

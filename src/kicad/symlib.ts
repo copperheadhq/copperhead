@@ -265,6 +265,42 @@ export async function listInstalledLibraries(dirs: string[]): Promise<Map<string
   return map;
 }
 
+/**
+ * Placeable top-level symbol names of an installed library nickname (matching
+ * exact nickname first, then case-insensitively so Linux and macOS agree when a
+ * claim varies library casing). Sub-unit children (`Name_<unit>_<style>`) are
+ * excluded. Returns null when no such library is installed or readable.
+ */
+export async function listLibrarySymbols(
+  lib: string,
+  dirs: string[],
+): Promise<{ lib: string; symbols: string[] } | null> {
+  if (!lib || lib.includes('/') || lib.includes('\\') || lib.includes('..')) return null;
+  const installed = await listInstalledLibraries(dirs);
+  let canonical = installed.has(lib) ? lib : null;
+  if (!canonical) {
+    const lower = lib.toLowerCase();
+    for (const key of installed.keys()) {
+      if (key.toLowerCase() === lower) {
+        canonical = key;
+        break;
+      }
+    }
+  }
+  if (!canonical) return null;
+  const file = installed.get(canonical)!;
+  const names = await libSymbolNames(file);
+  if (!names) return null;
+  const seen = new Set<string>();
+  const symbols: string[] = [];
+  for (const name of names) {
+    if (seen.has(name) || /_\d+_\d+$/.test(name)) continue;
+    seen.add(name);
+    symbols.push(name);
+  }
+  return { lib: canonical, symbols };
+}
+
 export interface CrossLibraryMatch {
   lib: string;
   /** The symbol name actually found (may differ from the query on a fuzzy hit,
