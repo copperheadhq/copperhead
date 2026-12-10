@@ -27,7 +27,7 @@ import { createRequire } from 'node:module';
 
 import { loadConfig, resolveModel, type ModelSource } from '../config.js';
 import { runCheck } from '../commands/check.js';
-import { syncVerify, syncResolve, formatSyncReport } from '../commands/sync.js';
+import { syncVerify, syncResolve, formatSyncReport, summariseViolations, type SyncViolationItem } from '../commands/sync.js';
 import { runInit, InitError } from '../memory/scaffold.js';
 import { SandboxError } from '../util/paths.js';
 import { runDoctor } from '../commands/doctor.js';
@@ -78,6 +78,14 @@ export const TOOL_SCHEMA_VERSIONS: Record<PipelineToolName, number> = {
 const note = (line: string): void => {
   process.stderr.write(`${line}\n`);
 };
+
+/** What to do about the items sync never auto-resolves, by kind. */
+function violationAdvice(violations: SyncViolationItem[]): string {
+  const advice: string[] = [];
+  if (violations.some((v) => v.kind === 'requirement-violation')) advice.push('Resolve them by hand or change the requirement.');
+  if (violations.some((v) => v.kind === 'schematic-missing')) advice.push('Restore the schematic or fix its path in .copperhead/config.json.');
+  return advice.join(' ');
+}
 
 /** A sealed failure envelope. `seal` redacts, so a key can never ride out. */
 export function failure(kind: ToolErrorKind, message: string): ToolResult {
@@ -459,8 +467,8 @@ export function createMcpServer(opts: ServerOptions): McpServer {
       if (report.violations.length) {
         return toMcp(
           verdict(
-            `${report.violations.length} requirement violation(s) found; these are never auto-resolved. ` +
-              `Resolve them by hand or change the requirement.\n\n${formatSyncReport(report)}`,
+            `${summariseViolations(report.violations)} found; these are never auto-resolved. ` +
+              `${violationAdvice(report.violations)}\n\n${formatSyncReport(report)}`,
             false,
           ),
         );
@@ -482,7 +490,7 @@ export function createMcpServer(opts: ServerOptions): McpServer {
           seal({
             ok: !fresh.violations.length,
             summary: fresh.violations.length
-              ? `${fresh.violations.length} requirement violation(s) found; these are never auto-resolved.`
+              ? `${summariseViolations(fresh.violations)} found; these are never auto-resolved.`
               : 'design state is consistent; nothing to resolve',
             viewHint: 'diagnostic',
             data: fresh,

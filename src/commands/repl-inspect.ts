@@ -11,7 +11,7 @@ import { loadConfig } from '../config.js';
 import { checkDrift } from '../memory/drift.js';
 import { loadConstraints } from '../memory/constraints.js';
 import { parseBomTable } from '../memory/bom-table.js';
-import { syncVerify, formatSyncReport } from './sync.js';
+import { syncVerify, formatSyncReport, summariseViolations } from './sync.js';
 import { listSymbols, listNets, pinNets } from '../kicad/sexp.js';
 import { openspecValidate } from '../openspec/cli.js';
 import { copper, dim, ok, warn, err } from '../agent/theme.js';
@@ -55,7 +55,7 @@ export async function formatSyncInspect(repoRoot: string): Promise<string> {
     !report.resolvable.length && !report.violations.length
       ? ok('  sync: clean')
       : report.violations.length
-        ? err(`  sync: ${report.violations.length} requirement violation(s), ${report.resolvable.length} resolvable`)
+        ? err(`  sync: ${summariseViolations(report.violations)}, ${report.resolvable.length} resolvable`)
         : warn(`  sync: ${report.resolvable.length} resolvable inconsistency(ies)`);
   return ['', copper('  Sync'), traceRule(12), '', headline, '', ...body.split('\n').map((l) => `  ${l}`), ''].join(
     '\n',
