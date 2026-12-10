@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
-import { runInit, InitError } from '../src/memory/scaffold.js';
+import { runInit, InitError, toConfigRel } from '../src/memory/scaffold.js';
 import { runCheck } from '../src/commands/check.js';
 import { checkDrift } from '../src/memory/drift.js';
 import { listSymbols } from '../src/kicad/sexp.js';
@@ -262,10 +262,42 @@ describe('config loading', () => {
       const config = await loadConfig(repo);
       expect(config.maxTurns).toBe(40);
       expect(config.maxRepairCycles).toBe(5);
-      expect(config.schematic).toBe(path.join('hardware', 'open-key.kicad_sch'));
-      expect(config.board).toBe(path.join('hardware', 'open-key.kicad_pcb'));
+      expect(config.schematic).toBe('hardware/open-key.kicad_sch');
+      expect(config.board).toBe('hardware/open-key.kicad_pcb');
+      // the committed file itself, not just what loadConfig makes of it
+      const raw = JSON.parse(await readFile(path.join(repo, '.copperhead', 'config.json'), 'utf8')) as { schematic: string; board: string };
+      expect([raw.schematic, raw.board]).toEqual(['hardware/open-key.kicad_sch', 'hardware/open-key.kicad_pcb']);
     } finally {
       await cleanup();
     }
+  });
+
+  it('reads a config that init wrote on Windows (backslashes) on any platform', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ schematic: 'hardware\\open-key.kicad_sch', board: 'hardware\\open-key.kicad_pcb', docs: 'docs/' }),
+        'utf8',
+      );
+      const config = await loadConfig(repo);
+      expect(config.schematic).toBe('hardware/open-key.kicad_sch');
+      expect(config.board).toBe('hardware/open-key.kicad_pcb');
+      expect(existsSync(path.join(repo, config.schematic!))).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // CI runs on Linux, where path.relative already yields forward slashes, so
+  // the init test above cannot catch a regression of the writer-side fix.
+  // Applying Windows path rules directly does, on every host.
+  it('writes config paths with forward slashes under Windows path rules', () => {
+    expect(toConfigRel('C:\\repo', 'C:\\repo\\hardware\\open-key.kicad_sch', path.win32)).toBe(
+      'hardware/open-key.kicad_sch',
+    );
+    expect(toConfigRel('C:\\repo', 'C:\\repo\\open-key.kicad_pcb', path.win32)).toBe('open-key.kicad_pcb');
+    expect(toConfigRel('/repo', '/repo/hardware/open-key.kicad_sch', path.posix)).toBe('hardware/open-key.kicad_sch');
   });
 });

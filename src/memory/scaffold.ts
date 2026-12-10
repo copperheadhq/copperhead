@@ -195,6 +195,16 @@ export interface InitOptions {
   installHooks?: boolean;
 }
 
+/**
+ * A repo-relative path as config.json stores it: forward slashes on every
+ * platform. config.json is committed, and a Windows `hardware\board.kicad_sch`
+ * names no file on Linux or macOS. `p` is injectable so a test can apply
+ * Windows path rules on any host.
+ */
+export function toConfigRel(repoRoot: string, abs: string, p: path.PlatformPath = path): string {
+  return p.relative(repoRoot, abs).split(p.sep).join('/');
+}
+
 export async function runInit(opts: InitOptions): Promise<InitResult> {
   const { repoRoot } = opts;
   // AC-4.2: the search root comes from an untrusted caller — a CLI flag, and
@@ -212,8 +222,8 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   }
 
   const config = await loadConfig(repoRoot);
-  config.schematic = path.relative(repoRoot, sch);
-  config.board = pcb ? path.relative(repoRoot, pcb) : null;
+  config.schematic = toConfigRel(repoRoot, sch);
+  config.board = pcb ? toConfigRel(repoRoot, pcb) : null;
 
   const symbols = await listSymbols(sch);
   const pins = await pinNets(sch);
