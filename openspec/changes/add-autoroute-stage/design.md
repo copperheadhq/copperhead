@@ -210,7 +210,7 @@ It is spec-gated, like `fill_zones` (AC-22.13). It is declared in `src/capabilit
 
 Within a run it routes only a finished placement (#590). A live `create` run showed why: the agent called `auto_route` while its placement still had 18 DRC findings, moved parts to fix them, and `move_footprint` moves a footprint and its pads, not the tracks routed to them. The tracks were left dangling or across pads of other nets, nothing could remove them, and a re-route over them was refused: KiCad gives a track the net of the pad it touches when it loads the board, so the shorting tracks came back from the import on another net and the splice did not find them. So:
 
-- `auto_route` refuses while the run's own edits have added DRC findings, judged against the board at the start of the run (silkscreen aside, which routing cannot touch). Findings the board had at the start still never block it.
+- `auto_route` refuses while the run's own edits have added DRC findings, judged against the board at the start of the run (silkscreen aside, which routing cannot touch, and findings inside a single library footprint, which move with it and which the agent cannot fix). Findings the board had at the start still never block it.
 - Copper added since the start of the run that now adds DRC findings of its own (the board with it has findings the board without it does not) is removed with the span writer, and the board is routed again without it. Copper on the board at the start of the run is never removed: the agent deletes that with `edit_file`, as the refusal says.
 - The splice names existing copper that came back on another net for what it is, rather than as copper the router changed.
 

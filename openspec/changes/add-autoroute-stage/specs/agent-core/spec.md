@@ -30,12 +30,12 @@ The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlo
 - **WHEN** the route would add a finding of a type, beyond what the board had just before routing
 - **THEN** the board's bytes are unchanged, and the result names the added finding
 
-#### Scenario: An unfinished placement is not routed (AC-24.26)
+#### Scenario: An unfinished placement is not routed (AC-24.31)
 
 - **WHEN** a run's edits have moved parts so that DRC reports findings the board did not have at the start of the run, and the run calls `auto_route`
 - **THEN** the router does not run, the board's bytes are unchanged, and the result names the added findings and asks for the placement to be finished first
 
-#### Scenario: Copper left behind by a move is routed again (AC-24.27)
+#### Scenario: Copper left behind by a move is routed again (AC-24.32)
 
 - **WHEN** a run routes the board with `auto_route`, then moves a part so that tracks routed to it dangle or short, then calls `auto_route` again
 - **THEN** the copper routed earlier in the run is removed, the board is routed again without it, the result has no dangling or shorting track, and copper the board had at the start of the run is kept

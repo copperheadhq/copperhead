@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeFills, dsnHash, newFindings } from '../src/routing-engine/route.js';
 import type { CheckReport } from '../src/kicad/report.js';
+import { placementAdded } from '../src/capabilities/route.js';
 
 type V = CheckReport['violations'][number];
 const dangling = (track: string, x: number, y: number): V => ({
@@ -84,5 +85,24 @@ describe('describeFills (design D4, review #545)', () => {
 
   it('still warns when no reason was carried', () => {
     expect(describeFills({ fillsRefreshed: false })).toContain('could not be refilled around the route (unavailable here)');
+  });
+});
+
+describe('placementAdded (#590, review of #591)', () => {
+  const v = (type: string, x: number, y: number) => ({ severity: 'error', type, description: type, items: [{ description: `Pad 1 of J1`, x, y }] });
+  const drc = (violations: ReturnType<typeof v>[], intrinsic: ReturnType<typeof v>[] = []): CheckReport => ({ ok: !violations.length, source: 'drc', violations, intrinsic, unrouted: 4 });
+
+  it('does not count a library footprint\'s own findings, which move with it', () => {
+    // J1's internal hole clearance, before and after J1 moved
+    expect(placementAdded(drc([], [v('hole_clearance', 110, 105)]), drc([], [v('hole_clearance', 104, 101)]))).toEqual([]);
+  });
+
+  it('counts what the placement added, silkscreen aside', () => {
+    const start = drc([v('silk_overlap', 1, 1)]);
+    expect(placementAdded(drc([v('silk_overlap', 1, 1), v('silk_overlap', 2, 2), v('courtyards_overlap', 3, 3)], [v('hole_clearance', 9, 9)]), start)).toEqual(['courtyards_overlap (1 vs 0)']);
+  });
+
+  it('never counts a finding the board had at the start', () => {
+    expect(placementAdded(drc([v('clearance', 5, 5)]), drc([v('clearance', 5, 5)]))).toEqual([]);
   });
 });

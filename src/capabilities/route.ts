@@ -78,7 +78,7 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
   // aside, which routing cannot touch) are the placement's to fix first (#590)
   if (start !== null && placed) {
     const atStart = start === current ? placed : await startDrcOf(ctx, boardPath, start);
-    const added = atStart ? newFindings(placed, atStart).filter((w) => !w.startsWith('silk_')) : [];
+    const added = atStart ? placementAdded(placed, atStart) : [];
     if (added.length) {
       const why = `this run's edits added DRC findings the board did not have at the start (${added.join(', ')})`;
       await recordRouterRun(runDir, { ...blank(availability.engine), outcome: 'blocked', detail: `${why}; the router did not run` });
@@ -172,4 +172,15 @@ async function drcOfText(boardPath: string, text: string): Promise<CheckReport |
 async function startDrcOf(ctx: RunContext, boardPath: string, start: string): Promise<CheckReport | null> {
   if (ctx.startDrc === undefined) ctx.startDrc = await drcOfText(boardPath, start);
   return ctx.startDrc;
+}
+
+/**
+ * The DRC findings a run's placement added against the board at the start of
+ * the run (#590): silkscreen aside, which routing cannot touch, and findings
+ * inside a single library footprint aside, which move with it and which the
+ * agent cannot fix (they are matched by position, so a moved footprint's
+ * would otherwise look new).
+ */
+export function placementAdded(placed: CheckReport, atStart: CheckReport): string[] {
+  return newFindings({ ...placed, intrinsic: [] }, { ...atStart, intrinsic: [] }).filter((w) => !w.startsWith('silk_'));
 }
