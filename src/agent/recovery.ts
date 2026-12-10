@@ -387,11 +387,13 @@ const SYMBOL_LOCATIVE_PHRASE =
 const LIBRARY_LOCATIVE_PHRASE =
   '(?:here|(?:in|from|on|inside|within)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+|either\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:symbol\\s+set|machine|host|system|install(?:ation)?)\\b)';
 
-const CLAIM_END_RE_SRC = '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))';
+const VERIFICATION_PAREN_RE_SRC = '(?:\\s*\\((?:verified|confirmed|checked|probed|searched)\\b[^()\\n]{0,100}\\))?';
+
+const CLAIM_END_RE_SRC = `${VERIFICATION_PAREN_RE_SRC}(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))`;
 
 const SYMBOL_SUFFIX_ALLOWED_TAIL = `(?:\\s+anywhere)?(?:\\s+${SYMBOL_LOCATIVE_PHRASE})?(?:\\s+either)?${CLAIM_END_RE_SRC}`;
 
-const LIBRARY_SUFFIX_ALLOWED_TAIL = `(?:\\s+anywhere)?(?:\\s+${LIBRARY_LOCATIVE_PHRASE})?(?:\\s+either)?${CLAIM_END_RE_SRC}`;
+const LIBRARY_SUFFIX_ALLOWED_TAIL = `(?:\\s+anywhere)?(?:\\s+${LIBRARY_LOCATIVE_PHRASE}(?:\\s*\\((?:wanted|needed|for)\\b[^()\\n]{0,100}\\))?)?(?:\\s+either)?${CLAIM_END_RE_SRC}`;
 
 const CLAUSE_PREFIX_ALLOWED_TAIL_RE = new RegExp(
   '^(?:' +
@@ -401,7 +403,7 @@ const CLAUSE_PREFIX_ALLOWED_TAIL_RE = new RegExp(
     `(?:\\s+${SYMBOL_LOCATIVE_PHRASE})?` +
     '(?:\\s+either)?' +
     ')' +
-    '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
+    `${VERIFICATION_PAREN_RE_SRC}(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))`,
   'i',
 );
 
@@ -412,7 +414,7 @@ const LIBRARY_PREFIX_ALLOWED_TAIL_RE = new RegExp(
     `(?:\\s+${LIBRARY_LOCATIVE_PHRASE})?` +
     '(?:\\s+either)?' +
     ')' +
-    '(?:\\s*\\([^()\\n]{0,120}\\))?(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
+    `${VERIFICATION_PAREN_RE_SRC}(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))`,
   'i',
 );
 
@@ -651,7 +653,10 @@ function parseBareLibraryBullet(clause: string): string[] {
   const withoutMarker = clause.replace(/^(?:[-*•]|\d+[.)])\s+/, '').trim();
   if (!withoutMarker) return [];
   const core = withoutMarker
-    .replace(/\s*\([^()\n]{0,120}\)\s*[.,;]?$/, '')
+    .replace(
+      /\s*\((?:verified|confirmed|checked|probed|searched|missing|absent|uninstalled|not\s+(?:installed|found|present|available)|wanted|needed|for)\b[^()\n]{0,100}\)\s*[.,;]?$/i,
+      '',
+    )
     .replace(
       /(?:\s*(?::|-)\s*(?:(?:is\s+|are\s+)?not\s+(?:installed|found|present|available)|(?:isn't|aren't)\s+(?:installed|found|present|available)|missing|absent|unavailable|uninstalled))?\s*[.,;]?$/i,
       '',

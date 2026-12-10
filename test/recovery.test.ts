@@ -353,6 +353,7 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
     await writeFile(path.join(symDir, 'Driver_LED.kicad_sym'), symLib('TPS61165DBV'), 'utf8');
     await writeFile(path.join(symDir, 'Device.kicad_sym'), symLib('R', 'C', 'R_Small_Derived', 'RotaryEncoder_Switch'), 'utf8');
     await writeFile(path.join(symDir, 'CopperAmp.kicad_sym'), symLib('OpAmp', 'OpAmpIN'), 'utf8');
+    await writeFile(path.join(symDir, 'CopperMCU.kicad_sym'), symLib('MCU8'), 'utf8');
     await writeFile(path.join(symDir, 'Custom-Parts.RF.kicad_sym'), symLib('LNA_Frontend'), 'utf8');
   });
 
@@ -620,15 +621,19 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       'Device:R does not exist in the library.',
       'Device:R does not exist on this machine.',
       'Device:R does not exist (probed)',
+      'Device:R does not exist (checked twice)',
     ]) {
       const res = await verifySymbolAvailabilityClaims(genuineDoesNotExist, { dirs: [symDir] });
       expect(res.contradictions, `expected contradiction for: ${genuineDoesNotExist}`).toHaveLength(1);
       expect(res.contradictions[0]).toMatchObject({ claim: 'Device:R', kind: 'resolves' });
     }
 
-    const plainLibBullets = await verifySymbolAvailabilityClaims('Missing libraries:\n- CopperAmp\n- Device', {
-      dirs: [symDir],
-    });
+    const plainLibBullets = await verifySymbolAvailabilityClaims(
+      'Missing libraries:\n- CopperAmp (verified absent)\n- Device',
+      {
+        dirs: [symDir],
+      },
+    );
     expect(plainLibBullets.contradictions.map((c) => `${c.kind}:${c.claim}`)).toEqual([
       'library-exists:CopperAmp',
       'library-exists:Device',
@@ -666,6 +671,11 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       'Missing symbol TLP9999QQ instead of R_Small_Derived',
       'Cannot find symbol for TLP9999QQ rather than TLV320AIC23BPW',
       'Missing libraries:\n- CopperAmp lacks a rail-to-rail part',
+      'Unavailable libraries:\n- CopperAmp (lacks a rail-to-rail part)',
+      'CopperMCU:MCU8 is unavailable (55 uA quiescent exceeds the 10 uA budget).',
+      'CopperMCU:MCU8 is missing (only 8 GPIO vs 24 required).',
+      'CopperMCU:MCU8 is not available (rated 18 V, need 36 V).',
+      'no CopperMCU:MCU8 (it draws 55 uA)',
       'symbols are installed for R_Small_Derived, but its 0.25 W rating is below the 1 W required',
       'The required symbols are present (R_Small_Derived) yet the part exceeds the 10 uA budget',
       'All required symbols are installed (R_Small_Derived)',
