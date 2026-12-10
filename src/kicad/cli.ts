@@ -220,11 +220,11 @@ function fallbackAfterMissing(): string {
 
 async function runKicad(args: string[], opts?: { reject?: boolean }): Promise<Awaited<ReturnType<typeof execa>>> {
   let bin = resolveKicadCli();
-  let res = await execa(bin, args, { reject: false });
+  let res = await execa(bin, args, { reject: false, timeout: 15000 });
   if (res.failed && isNotFoundError(res)) {
     if (bin === 'kicad-cli') {
       bin = fallbackAfterMissing();
-      res = await execa(bin, args, { reject: false });
+      res = await execa(bin, args, { reject: false, timeout: 15000 });
     } else {
       throw new KicadCliMissingError();
     }
@@ -306,7 +306,7 @@ async function runCheck(
   try {
     const res = await runKicad(
       [...sub, '--format', 'json', '--exit-code-violations', '--output', out, ...extraArgs, filePath],
-      { reject: false },
+      { reject: false, timeout: 15000 },
     );
     if (exitCodes && !exitCodes.includes(res.exitCode ?? -1)) {
       const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
@@ -359,7 +359,7 @@ export async function kicadLoadError(filePath: string): Promise<string | null> {
     ? ['sch', 'export', 'netlist', '--output', path.join(dir, 'probe.net'), filePath]
     : ['pcb', 'export', 'pos', '--output', path.join(dir, 'probe.pos'), filePath];
   try {
-    const res = await runKicad(args, { reject: false });
+    const res = await runKicad(args, { reject: false, timeout: 15000 });
     if (res.exitCode === 0) return null;
     return [res.stderr, res.stdout].filter(Boolean).join('\n').trim() || `kicad-cli exited ${res.exitCode}`;
   } finally {
@@ -384,7 +384,7 @@ export function hasZoneRefillFlags(helpText: string): boolean {
  * callers keep plain DRC. Cached per process; `resetKicadCliCache` clears it.
  */
 export function zoneRefillSupported(): Promise<boolean> {
-  cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false }).then(
+  cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false, timeout: 15000 }).then(
     (res) => hasZoneRefillFlags(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
     () => false,
   );
@@ -417,7 +417,7 @@ export function hasBoardResaveFlag(helpText: string): boolean {
  * (`pcb upgrade --force`). Cached per process; `resetKicadCliCache` clears it.
  */
 export function boardResaveSupported(): Promise<boolean> {
-  cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false }).then(
+  cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false, timeout: 15000 }).then(
     (res) => hasBoardResaveFlag(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
     () => false,
   );
@@ -432,7 +432,7 @@ export function boardResaveSupported(): Promise<boolean> {
  * kicad-cli's output when the board does not load or save.
  */
 export async function resaveBoard(scratchPath: string): Promise<void> {
-  const res = await runKicad(['pcb', 'upgrade', '--force', scratchPath], { reject: false });
+  const res = await runKicad(['pcb', 'upgrade', '--force', scratchPath], { reject: false, timeout: 15000 });
   if (res.exitCode !== 0) {
     const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
     throw new Error(`kicad-cli could not load and save the board: ${detail || `exit ${res.exitCode}`}`);
@@ -460,7 +460,7 @@ export async function exportNetlist(schPath: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-netlist-'));
   const out = path.join(dir, 'board.net');
   try {
-    const res = await runKicad(['sch', 'export', 'netlist', '--output', out, schPath], { reject: false });
+    const res = await runKicad(['sch', 'export', 'netlist', '--output', out, schPath], { reject: false, timeout: 15000 });
     if (res.exitCode !== 0 || !existsSync(out)) {
       const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
       throw new Error(`kicad-cli could not export the schematic netlist: ${detail || `exit ${res.exitCode}`}`);
