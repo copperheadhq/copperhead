@@ -23,23 +23,23 @@ After every stage attempt that does not complete the stage, `create` SHALL deter
 
 ### Requirement: Verified constraint conflict stops the stage
 
-Before a registered `constraint-conflict` blocker stops a stage, `create` SHALL re-probe any symbol or library absence claims in the blocker's `required` and `found` fields, its constraint registry entry, and any `record_constraint` call for that key in the attempt's transcript against the host's installed symbol libraries. A blocker whose absence premise is contradicted SHALL be demoted and SHALL NOT count as a verified blocker. When at least one verified blocker remains (`constraint-conflict`), `create` SHALL NOT call the recovery supervisor and SHALL NOT retry. It SHALL print a decision block that names, for each surviving verified blocker, the constraint key, its required value, the failing candidate, the attempt that found it and the document the constraint was recorded from; states the two ways forward (revise the constraint and the document it comes from, or name a compliant part in the brief or `docs/SUBSYSTEMS.md`); and says that re-running `create` resumes at this stage. The block SHALL be appended to the attempt's `summary.md`. The pipeline SHALL exit non-zero with the completed stages still committed.
+Before a registered `constraint-conflict` blocker stops a stage, `create` SHALL re-probe any subject-anchored symbol or library absence claims in `found` and in-attempt `record_constraint` text for blockers whose constraint key was newly recorded during the attempt (not pre-existing before the stage). Such a blocker whose absence premise is contradicted SHALL be demoted; pre-existing constraints SHALL NEVER be demoted. When at least one verified blocker remains (`constraint-conflict`), `create` SHALL NOT call the recovery supervisor and SHALL NOT retry, and SHALL print and append the decision block naming each surviving blocker and exit non-zero with completed stages committed.
 
 #### Scenario: Conflict stops without retry (AC-18.7)
 
 - **WHEN** part selection's first attempt refuses with a verified blocker on `protection.precharge_bypass` and `maxStageRetries` is 2
 - **THEN** no second attempt starts, no diagnosis call is made, the terminal shows the decision block naming the key, `>= 16 A`, the failing relay and attempt 1, and `create` exits non-zero with spec-seed and architecture still committed
 
-#### Scenario: Disproved symbol blocker is demoted while a genuine blocker still stops (AC-18.19)
+#### Scenario: Disproved newly recorded symbol blocker is demoted while pre-existing blockers still stop (AC-18.19)
 
-- **WHEN** an attempt refuses with a registered blocker claiming an installed symbol library is missing alongside a genuine registered blocker on `protection.precharge_bypass`
-- **THEN** the contradicted symbol blocker is dropped and only `protection.precharge_bypass` appears in the decision stop
+- **WHEN** an attempt records a new constraint claiming an installed symbol library is missing and refuses with that blocker alongside a pre-existing registered blocker on `protection.precharge_bypass`
+- **THEN** the newly recorded contradicted symbol blocker is dropped and only `protection.precharge_bypass` appears in the decision stop
 
 ## ADDED Requirements
 
 ### Requirement: Deterministic verification of symbol-availability refusals and aborts
 
-When an attempt's cause is `unverified-refusal`, or when a recovery supervisor `abort` verdict's reason states a symbol or library absence claim contradicted by the host's installed symbol libraries, `create` SHALL NOT stop on `abort` while `maxStageRetries` remain. Instead, `create` SHALL retry and prepend the machine-verified contradiction lines and any contradicted constraint keys to the next attempt's recovery guidance. Genuine absence claims and exhausted retry budgets SHALL still stop the stage.
+When an attempt's cause is `unverified-refusal`, or when a supervisor `abort` reason states a symbol or library absence claim contradicted by installed symbol libraries, `create` SHALL NOT stop on `abort` while `maxStageRetries` remain. Instead, `create` SHALL retry and prepend the machine-verified contradiction lines and any contradicted in-attempt constraint keys to recovery guidance. Genuine absence claims and exhausted retry budgets SHALL still stop the stage.
 
 #### Scenario: False missing-lib_id refusal overrides supervisor abort (AC-18.17)
 

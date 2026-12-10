@@ -23,13 +23,13 @@
 
 ## Decisions
 
-### D1: Probe absence clauses from claims only, never raw tool outputs
+### D1: Subject-anchored absence matching on bounded claim text, never raw tool outputs
 
-`verifySymbolAvailabilityClaims` splits claim text into clauses (breaking on newlines, sentence punctuation followed by whitespace, and contrastive conjunctions `but`, `while`, `whereas`, `although`, `though`, while propagating absence headers ending in `:` onto immediately following list items) and probes identifiers only inside clauses matching explicit absence cues. Containment phrases that affirm a library exists ("TLV320AIC3204 does not exist in the Audio library", "the Audio library lacks TLV320AIC3204") probe only the symbol, never accusing the caller of claiming the `Audio` library itself is uninstalled.
+`verifySymbolAvailabilityClaims` caps scanned input to 8 KB, splits claim text into clauses (breaking on newlines, sentence punctuation followed by whitespace, and contrastive conjunctions `but`, `while`, `whereas`, `although`, `though`, while propagating explicit missing-symbol/library headers ending in `:` onto immediately following list items), and probes identifiers in linear time only when the `Lib:Name` or library name itself is the subject or object of a symbol/library existence or installation negation (`does not exist`, `not installed`, `not found`, `missing` intransitively or `missing from/on library/machine`, `there is no <Lib> library`, `VERIFIED ABSENT:`). Electrical, feature, rating, and library-coverage predicates (`lacks 24 GPIO`, `is missing two UARTs`, `without 24 channels`, `unavailable in a 36 V rating`, `is not supported by the budget`, `Audio library is missing a rail-to-rail part`, `Audio library lacks TLV320AIC3204`) are excluded.
 
-### D2: Pure classification over pre-verified blockers and contradiction counts
+### D2: Pure classification over pre-verified blockers, protecting pre-existing constraints
 
-`verifyRefusalSymbolClaims` runs before `classifyAttempt` on `outcome === 'refused'`, checking each blocker (its `required`, `found`, registry entry, and in-run `record_constraint` text), any `record_constraint` calls recorded in the attempt's transcript, and `res.summary`. Blockers whose absence premise is contradicted are dropped from `verifiedBlockers`. `classifyAttempt` remains synchronous and pure, reading `blockers` and `contradictedSymbolClaims` in precedence order: `constraint-conflict`, `unverified-refusal`, `turn-budget-exhausted`, `other`.
+`create` snapshots the pre-stage constraint keys before running attempts of a stage. `verifyRefusalSymbolClaims` runs before `classifyAttempt` on `outcome === 'refused'`: pre-existing constraints (authored by the user or an earlier committed stage) are never demoted and never listed for removal. Only a blocker whose constraint key was newly recorded via `record_constraint` during the attempt and whose `found` or `record_constraint` text carries a contradicted symbol-absence premise is dropped from `verifiedBlockers`. `classifyAttempt` remains synchronous and pure, reading `blockers` and `contradictedSymbolClaims` in precedence order: `constraint-conflict`, `unverified-refusal`, `turn-budget-exhausted`, `other`.
 
 ### D3: Supervisor abort override with bounded retries
 
