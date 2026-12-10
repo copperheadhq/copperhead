@@ -262,7 +262,13 @@ copperhead [repl] ["<change request>"] [--model …] [--allow-dirty]
     resolve / create). An optional first request runs before the loop. Non-TTY
     without a request refuses and points at `copperhead do`. With no model
     configured anywhere, a TTY session offers an interactive picker (also
-    reachable later via /model). Session output mirrors to
+    reachable later via /model). `/model <id>` switches to a known id directly
+    (a picker choice, a `claude*`, `gpt-*`, `chatgpt-*`, `o<digit>*` or `ft:`
+    model, or a `codex:`, `claude-code:`, `cursor:` or `compat:` id) and refuses any other, keeping the
+    current model. `/check` does not report "all green" under an error-severity
+    legibility finding, which still does not gate the result. The startup banner
+    stays inside the terminal width, and the idle footer drops hints before it
+    cuts the quit key. Session output mirrors to
     `.copperhead/runs/repl-<ts>.log` with AC-4.1 redaction applied.
 
 copperhead demo [--tour] [--model …] [--dir <path>]
