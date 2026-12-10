@@ -76,6 +76,9 @@ export interface ReplOptions {
 
 const QUIT = new Set(['/quit', '/exit', '/q']);
 
+/** Spellings the shell accepts that the `/` menu has no row for. */
+const SLASH_ALIASES = ['/exit', '/q', '/h', '/?', '/cls'];
+
 /** Slash commands shown in `/` dropdown, `/help`, and tab completion. */
 export const SLASH_COMMANDS: SelectItem[] = [
   { value: '/demo', label: '/demo', description: 'what copperhead does + how to try it' },
@@ -319,6 +322,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   // no file then.
   const history: string[] = [];
   const HISTORY_CAP = 5000;
+  /** History lines before this one were cleared off the screen by `/clear`. */
+  let clearedAt = 0;
   const SGR_RE = /\x1b\[[0-9;]*m/g;
   let logFile: { write(chunk: string): unknown; end(): void } | null = null;
   let logFilePath: string | null = null;
@@ -335,12 +340,26 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       // Best-effort: the shell never fails because the log file cannot.
     }
   };
+  const capHistory = (): void => {
+    const excess = history.length - HISTORY_CAP;
+    if (excess <= 0) return;
+    history.splice(0, excess);
+    clearedAt = Math.max(0, clearedAt - excess);
+  };
+  /** Keep in history something that was printed straight to the terminal. */
+  const remember = (text: string): void => {
+    for (const line of text.split('\n')) {
+      history.push(line);
+      if (!opts.log) fileLine(line);
+    }
+    capHistory();
+  };
   const log = (l: string): void => {
     for (const line of String(l).split('\n')) {
       history.push(line);
       if (!opts.log) fileLine(line);
     }
-    if (history.length > HISTORY_CAP) history.splice(0, history.length - HISTORY_CAP);
+    capHistory();
     baseLog(l);
   };
   const input = opts.input ?? process.stdin;
@@ -460,6 +479,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     }
     if (cmd === '/clear' || cmd === '/cls') {
       (output as NodeJS.WritableStream).write('\x1b[2J\x1b[H');
+      clearedAt = history.length;
       for (const line of banner(opts)) log(line);
       return 'continue';
     }
@@ -469,6 +489,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       const chosen = await pickModel({
         output: output as NodeJS.WriteStream,
         keys: sessionKeys(),
+        // The dock's resize watcher repaints the whole screen first.
+        clearedOnResize: true,
       });
       if (chosen && chosen !== opts.model) {
         opts.model = chosen;
@@ -619,6 +641,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     return promptWithSlashHints({
       prompt: PROMPT,
       commands: SLASH_COMMANDS,
+      aliases: SLASH_ALIASES,
       output: output as NodeJS.WriteStream,
       dock,
       placeholder: `Try "${example}"`,
@@ -629,10 +652,31 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       meta: metaLine,
       echo: (line) => log(line),
       history: () => history,
+      screen: () => history.slice(clearedAt),
       readKey: () => keys.next(),
       drainPrintable: () => keys.drainPrintable(),
     });
   };
+
+  // A question asked mid-run is printed by readline, outside the history: hold
+  // resize redraws until it is answered, then record it so a redraw keeps it.
+  const { confirm, onBudgetExhausted } = opts;
+  if (confirm) {
+    opts.confirm = (question) =>
+      dock.holdResize(async () => {
+        const approved = await confirm(question);
+        remember(`${question} [y/N] ${approved ? 'y' : 'n'}`);
+        return approved;
+      });
+  }
+  if (onBudgetExhausted) {
+    opts.onBudgetExhausted = (stats) =>
+      dock.holdResize(async () => {
+        const extra = await onBudgetExhausted(stats);
+        remember(`turn budget question answered: ${extra > 0 ? `${extra} more turns` : 'stop'}`);
+        return extra;
+      });
+  }
 
   // Agent turns render through the dock too: durable lines into the content
   // region + history, the live observability row pinned inside the dock.
