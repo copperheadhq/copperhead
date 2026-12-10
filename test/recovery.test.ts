@@ -351,7 +351,7 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
     await writeFile(path.join(symDir, 'Audio.kicad_sym'), symLib('TLV320AIC23BPW', 'TLV320AIC3100'), 'utf8');
     await writeFile(path.join(symDir, 'Isolator.kicad_sym'), symLib('TLP127', 'TLP130', 'TLP131'), 'utf8');
     await writeFile(path.join(symDir, 'Driver_LED.kicad_sym'), symLib('TPS61165DBV'), 'utf8');
-    await writeFile(path.join(symDir, 'Device.kicad_sym'), symLib('R', 'C', 'RotaryEncoder_Switch'), 'utf8');
+    await writeFile(path.join(symDir, 'Device.kicad_sym'), symLib('R', 'C', 'R_Small_Derived', 'RotaryEncoder_Switch'), 'utf8');
     await writeFile(path.join(symDir, 'Custom-Parts.RF.kicad_sym'), symLib('LNA_Frontend'), 'utf8');
   });
 
@@ -595,6 +595,15 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
     expect(colonNotFound.contradictions).toHaveLength(1);
     expect(colonNotFound.contradictions[0]).toMatchObject({ claim: 'Device:R', kind: 'resolves' });
 
+    const bareContracted = await verifySymbolAvailabilityClaims('Symbols for R_Small_Derived aren\'t installed.', {
+      dirs: [symDir],
+    });
+    expect(bareContracted.contradictions).toHaveLength(1);
+    expect(bareContracted.contradictions[0]).toMatchObject({
+      claim: 'R_Small_Derived',
+      available: ['Device:R_Small_Derived'],
+    });
+
     const nonAbsencePhrasings = [
       'Audio:TLV320AIC23BPW lacks the 24 GPIO required',
       'Audio:TLV320AIC23BPW is missing two of the required UARTs',
@@ -611,6 +620,12 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       "Device:R isn't supported by the budget.",
       "Device:R isn't available in a 36 V rating.",
       'Device:R: lacks 24 GPIO',
+      'symbols are installed for R_Small_Derived, but its 0.25 W rating is below the 1 W required',
+      'The required symbols are present (R_Small_Derived) yet the part exceeds the 10 uA budget',
+      'All required symbols are installed (R_Small_Derived)',
+      'The R_Small_Derived symbol is installed, and TLP9999QQ symbol is not installed',
+      'Device:R is installed and present on this machine',
+      'The Audio library is installed, present, and found on this machine',
     ];
     for (const phrase of nonAbsencePhrasings) {
       const res = await verifySymbolAvailabilityClaims(phrase, { dirs: [symDir] });

@@ -707,11 +707,16 @@ function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence 
 
 const BARE_SYMBOL_CLAUSE_RE = new RegExp(
   [
-    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:is|are|isn't|aren't)\\s+(?:not\\s+)?(?:installed|found|present))\\b",
+    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:(?:is|are|was|were)\\s+not|isn't|aren't|wasn't|weren't)\\s+(?:installed|found|present))\\b",
     '\\b(?:there\\s+(?:is|are)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)',
   ].join('|'),
   'i',
 );
+
+const AFFIRMATIVE_BARE_BEFORE_RE =
+  /\b(?:is|are|was|were)\s+(?:installed|present|available|found)\s+(?:for|as|in)?\s*[([]?\s*$/i;
+const AFFIRMATIVE_BARE_AFTER_RE =
+  /^[)\]]?\s*(?:symbols?\s+)?(?:resolves?\b|(?:is|are|was|were)\s+(?:installed|present|available|found)\b)/i;
 
 /** Extract bare symbol identifiers in clauses that explicitly state symbols do not exist / are not installed. */
 function extractBareSymbolClaims(clause: string, claimedLibIds: ReadonlySet<string>): string[] {
@@ -730,6 +735,11 @@ function extractBareSymbolClaims(clause: string, claimedLibIds: ReadonlySet<stri
     if (/^[A-Za-z]{1,3}\d+[A-Za-z]?$/.test(raw) && raw.length <= 4) continue;
     if (/^\d+(?:\.\d+)?[A-Za-z]+$/.test(raw)) continue;
     if (LIBRARY_STOP_WORDS.has(raw.toLowerCase()) || alreadyNames.has(raw.toLowerCase())) continue;
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const before = stripped.slice(Math.max(0, start - 48), start);
+    const after = stripped.slice(end, Math.min(stripped.length, end + 48));
+    if (AFFIRMATIVE_BARE_BEFORE_RE.test(before) || AFFIRMATIVE_BARE_AFTER_RE.test(after)) continue;
     if (!out.includes(raw)) out.push(raw);
   }
   return out;
