@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
 import { draftSchematicPlacement } from '../src/kicad/draft/engine.js';
+import { draftSchematic } from '../src/kicad/draft/draft.js';
+import { checkLegibility } from '../src/kicad/legibility.js';
+import { pinNets } from '../src/kicad/sexp.js';
 
 /**
  * Wire endpoints moved for typographic reasons must still be electrically
@@ -160,5 +163,210 @@ describe('a nudged label drags its stub, so the stub must stay clear too', () =>
     });
     expect(report.mergedNets).toEqual([]);
     expect(contacts(model)).toEqual([]);
+  });
+});
+
+
+async function draftCleanAndCheckConnectivity(intent: SchematicIntent): Promise<{
+  model: ReturnType<typeof draftSchematicPlacement>['model'];
+  report: ReturnType<typeof draftSchematicPlacement>['report'];
+}> {
+  const { model, report } = await place(intent);
+  expect(report.mergedNets).toEqual([]);
+  expect(contacts(model)).toEqual([]);
+  expect(report.labelOverlapBudgetExceeded).toBe(false);
+  expect(report.labelsOverBodies).toBe(0);
+
+  const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-549-'));
+  try {
+    const groups = [...new Set(intent.parts.map((p) => p.group))];
+    await mkdir(path.join(repo, 'docs'), { recursive: true });
+    await writeFile(
+      path.join(repo, 'docs', 'SUBSYSTEMS.md'),
+      ['# Subsystems', ...groups.map((g) => `\n## ${g}\n\nBlock ${g}.`)].join('\n'),
+      'utf8',
+    );
+    await writeFile(path.join(repo, 'schematic.intent.json'), JSON.stringify(intent, null, 2), 'utf8');
+    const res = await draftSchematic({
+      repoRoot: repo,
+      schematic: 'board.kicad_sch',
+      docsDir: 'docs',
+      symbolDirs: [SYMLIB],
+    });
+    expect(res.ok, res.ok ? '' : res.message).toBe(true);
+    if (res.ok) {
+      const leg = await checkLegibility(res.schematicPath, { docsDir: path.join(repo, 'docs') });
+      expect(leg.findings.filter((f) => f.severity === 'error')).toEqual([]);
+      const drawn = new Map((await pinNets(res.schematicPath)).map((p) => [`${p.ref}.${p.pinNumber}`, p.net]));
+      for (const net of intent.nets) {
+        for (const ep of net.pins) expect(drawn.get(ep), ep).toBe(net.name);
+      }
+    }
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+  return { model, report };
+}
+
+describe('stacked and adjacent symbols never collide facing pin stubs (#549)', () => {
+  it('drafts back-to-back paralleled transistor pairs sharing gate and source without shorting SRC to OUT', async () => {
+    for (const srcKind of [undefined, 'power' as const]) {
+      await draftCleanAndCheckConnectivity({
+        version: 1,
+        hints: { date: '2026-12-03' },
+        noConnect: [],
+        parts: [
+          { ref: 'Q1', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+          { ref: 'Q2', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+          { ref: 'Q3', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+          { ref: 'Q4', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+          { ref: 'R1', libId: 'Device:R', value: '10', group: 'Switch' },
+          { ref: 'R2', libId: 'Device:R', value: '100k', group: 'Switch' },
+          { ref: 'J1', libId: 'CopperConn:Conn_01x03', value: 'IN', group: 'Switch' },
+          { ref: 'J2', libId: 'Connector_Generic:Conn_01x02', value: 'OUT', group: 'Switch' },
+        ],
+        nets: [
+          { name: 'VIN', pins: ['J1.1', 'Q1.C', 'Q2.C'] },
+          { name: 'DRV', pins: ['J1.2', 'R1.1'] },
+          { name: 'GND', pins: ['J1.3', 'J2.2'] },
+          { name: 'G', pins: ['R1.2', 'R2.1', 'Q1.B', 'Q2.B', 'Q3.B', 'Q4.B'] },
+          { name: 'SRC', ...(srcKind ? { kind: srcKind } : {}), pins: ['R2.2', 'Q1.E', 'Q2.E', 'Q3.E', 'Q4.E'] },
+          { name: 'OUT', pins: ['Q3.C', 'Q4.C', 'J2.1'] },
+        ],
+      });
+    }
+  });
+
+  it('drafts four paralleled transistors with a common drain and separate source ballast nets S1..S4', async () => {
+    await draftCleanAndCheckConnectivity({
+      version: 1,
+      hints: { date: '2026-12-03' },
+      noConnect: [],
+      parts: [
+        { ref: 'Q1', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+        { ref: 'Q2', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+        { ref: 'Q3', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+        { ref: 'Q4', libId: 'Device:Q_NPN', value: 'IPT012N08N5', group: 'Switch' },
+        { ref: 'R1', libId: 'Device:R', value: '0R1', group: 'Switch' },
+        { ref: 'R2', libId: 'Device:R', value: '0R1', group: 'Switch' },
+        { ref: 'R3', libId: 'Device:R', value: '0R1', group: 'Switch' },
+        { ref: 'R4', libId: 'Device:R', value: '0R1', group: 'Switch' },
+        { ref: 'RG', libId: 'Device:R', value: '10', group: 'Switch' },
+        { ref: 'J1', libId: 'CopperConn:Conn_01x03', value: 'IO', group: 'Switch' },
+      ],
+      nets: [
+        { name: 'OUT', pins: ['J1.1', 'Q1.C', 'Q2.C', 'Q3.C', 'Q4.C'] },
+        { name: 'DRV', pins: ['J1.2', 'RG.1'] },
+        { name: 'GND', pins: ['J1.3', 'R1.2', 'R2.2', 'R3.2', 'R4.2'] },
+        { name: 'G', pins: ['RG.2', 'Q1.B', 'Q2.B', 'Q3.B', 'Q4.B'] },
+        { name: 'S1', pins: ['Q1.E', 'R1.1'] },
+        { name: 'S2', pins: ['Q2.E', 'R2.1'] },
+        { name: 'S3', pins: ['Q3.E', 'R3.1'] },
+        { name: 'S4', pins: ['Q4.E', 'R4.1'] },
+      ],
+    });
+  });
+
+  it('keeps two inline transistors driven by same-side IC pins clear of each other vertically and horizontally', async () => {
+    await draftCleanAndCheckConnectivity({
+      version: 1,
+      hints: { date: '2026-12-03' },
+      noConnect: ['U1.3', 'U1.5', 'U1.6', 'U1.7'],
+      parts: [
+        { ref: 'U1', libId: 'CopperMCU:MCU8', value: 'DRV', group: 'Switch' },
+        { ref: 'C1', libId: 'Device:C', value: '100n', group: 'Switch' },
+        { ref: 'Q1', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q2', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'J1', libId: 'CopperConn:Conn_01x03', value: 'IO', group: 'Switch' },
+      ],
+      nets: [
+        { name: 'VCC', pins: ['U1.1', 'C1.1'] },
+        { name: 'GND', pins: ['U1.2', 'C1.2'] },
+        { name: 'G1', pins: ['U1.4', 'Q1.B'] },
+        { name: 'G2', pins: ['U1.8', 'Q2.B'] },
+        { name: 'VIN', pins: ['J1.1', 'Q1.C'] },
+        { name: 'SRC', pins: ['J1.2', 'Q1.E', 'Q2.E'] },
+        { name: 'OUT', pins: ['J1.3', 'Q2.C'] },
+      ],
+    });
+  });
+
+  it('spaces fan-in paralleled transistors driven from one IC pin (directly or via gate resistors)', async () => {
+    await draftCleanAndCheckConnectivity({
+      version: 1,
+      hints: { date: '2026-12-03' },
+      noConnect: ['U1.4', 'U1.5', 'U1.6', 'U1.7', 'U1.8'],
+      parts: [
+        { ref: 'U1', libId: 'CopperMCU:MCU8', value: 'DRV', group: 'Switch' },
+        { ref: 'C1', libId: 'Device:C', value: '100n', group: 'Switch' },
+        { ref: 'Q1', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q2', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q3', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q4', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+      ],
+      nets: [
+        { name: 'VCC', pins: ['U1.1', 'C1.1'] },
+        { name: 'GND', pins: ['U1.2', 'C1.2'] },
+        { name: 'G', pins: ['U1.3', 'Q1.B', 'Q2.B', 'Q3.B', 'Q4.B'] },
+        { name: 'VIN', pins: ['Q1.C', 'Q2.C'] },
+        { name: 'OUT', pins: ['Q3.C', 'Q4.C'] },
+        { name: 'SRC', pins: ['Q1.E', 'Q2.E', 'Q3.E', 'Q4.E'] },
+      ],
+    });
+
+    await draftCleanAndCheckConnectivity({
+      version: 1,
+      hints: { date: '2026-12-03' },
+      noConnect: ['U1.4', 'U1.5', 'U1.6', 'U1.7', 'U1.8'],
+      parts: [
+        { ref: 'U1', libId: 'CopperMCU:MCU8', value: 'DRV', group: 'Switch' },
+        { ref: 'C1', libId: 'Device:C', value: '100n', group: 'Switch' },
+        { ref: 'R1', libId: 'Device:R', value: '10', group: 'Switch' },
+        { ref: 'R2', libId: 'Device:R', value: '10', group: 'Switch' },
+        { ref: 'R3', libId: 'Device:R', value: '10', group: 'Switch' },
+        { ref: 'R4', libId: 'Device:R', value: '10', group: 'Switch' },
+        { ref: 'Q1', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q2', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q3', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+        { ref: 'Q4', libId: 'Device:Q_NPN', value: 'FET', group: 'Switch' },
+      ],
+      nets: [
+        { name: 'VCC', pins: ['U1.1', 'C1.1'] },
+        { name: 'GND', pins: ['U1.2', 'C1.2'] },
+        { name: 'DRV', pins: ['U1.3', 'R1.1', 'R2.1', 'R3.1', 'R4.1'] },
+        { name: 'G1', pins: ['R1.2', 'Q1.B'] },
+        { name: 'G2', pins: ['R2.2', 'Q2.B'] },
+        { name: 'G3', pins: ['R3.2', 'Q3.B'] },
+        { name: 'G4', pins: ['R4.2', 'Q4.B'] },
+        { name: 'VIN', pins: ['Q1.C', 'Q2.C'] },
+        { name: 'OUT', pins: ['Q3.C', 'Q4.C'] },
+        { name: 'SRC', pins: ['Q1.E', 'Q2.E', 'Q3.E', 'Q4.E'] },
+      ],
+    });
+  });
+
+  it('keeps horizontal facing pins on adjacent columns clear of 1-grid stub overlap', async () => {
+    await draftCleanAndCheckConnectivity({
+      version: 1,
+      hints: { date: '2026-12-03' },
+      noConnect: ['U2.1', 'U2.2', 'U4.1', 'U4.2', 'Y1.2', 'Y2.2', 'Y3.2', 'Y4.2'],
+      parts: [
+        { ref: 'U1', libId: 'CopperStack:HorizLeads', value: 'HL', group: 'Main' },
+        { ref: 'U2', libId: 'CopperStack:HorizLeads', value: 'HL', group: 'Main' },
+        { ref: 'U3', libId: 'CopperStack:HorizLeads', value: 'HL', group: 'Main' },
+        { ref: 'U4', libId: 'CopperStack:HorizLeads', value: 'HL', group: 'Main' },
+        { ref: 'Y1', libId: 'Device:Crystal', value: '16M', group: 'Main' },
+        { ref: 'Y2', libId: 'Device:Crystal', value: '16M', group: 'Main' },
+        { ref: 'Y3', libId: 'Device:Crystal', value: '16M', group: 'Main' },
+        { ref: 'Y4', libId: 'Device:Crystal', value: '16M', group: 'Main' },
+      ],
+      nets: [
+        { name: 'GND', pins: ['U1.3', 'U2.3', 'U3.3', 'U4.3'] },
+        { name: 'N1', pins: ['U1.1', 'Y1.1'] },
+        { name: 'N2', pins: ['U1.2', 'Y2.1'] },
+        { name: 'N3', pins: ['U3.1', 'Y3.1'] },
+        { name: 'N4', pins: ['U3.2', 'Y4.1'] },
+      ],
+    });
   });
 });
