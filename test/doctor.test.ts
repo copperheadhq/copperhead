@@ -9,7 +9,7 @@ import {
   routerCheck,
   type DoctorDeps,
 } from '../src/commands/doctor.js';
-import { KicadCliBadOverrideError, MIN_KICAD_MAJOR } from '../src/kicad/cli.js';
+import { KicadCliBadOverrideError, KicadCliMissingError, MIN_KICAD_MAJOR } from '../src/kicad/cli.js';
 import { tempFixtureRepo } from './helpers.js';
 
 // Deps that make every host-dependent probe deterministic.
@@ -116,6 +116,55 @@ describe('copperhead doctor', () => {
     } finally {
       await cleanup();
     }
+  });
+
+  // the exit-code, signal and override cases all fall short of "not found on PATH"
+  async function kicadDetail(thrown: unknown, env: NodeJS.ProcessEnv = {}) {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({
+        repoRoot: repo,
+        model: 'claude-code',
+        deps: deps({
+          env,
+          kicadVersion: async () => {
+            throw thrown;
+          },
+        }),
+      });
+      return r.checks.find((c) => c.name === 'kicad-cli')!;
+    } finally {
+      await cleanup();
+    }
+  }
+
+  it('names the exit code when kicad-cli fails with no output', async () => {
+    const kicad = await kicadDetail(Object.assign(new Error(''), { exitCode: 2 }));
+    expect(kicad.status).toBe('fail');
+    expect(kicad.detail).toBe('found, but "kicad-cli version" failed (exit 2): exit 2');
+  });
+
+  it('redacts a key in the failing kicad-cli output', async () => {
+    const kicad = await kicadDetail(Object.assign(new Error('bad key sk-abcdef123456'), { exitCode: 1 }));
+    expect(kicad.detail).not.toContain('sk-abcdef123456');
+  });
+
+  it('tells a kicad-cli killed by a signal apart from a missing one', async () => {
+    const kicad = await kicadDetail(Object.assign(new Error(''), { signal: 'SIGSEGV' }));
+    expect(kicad.status).toBe('fail');
+    expect(kicad.detail).not.toMatch(/not found on PATH/);
+    expect(kicad.detail).toContain('SIGSEGV');
+  });
+
+  it('blames COPPERHEAD_KICAD_CLI when it exists but cannot be run', async () => {
+    const kicad = await kicadDetail(new KicadCliMissingError(), { COPPERHEAD_KICAD_CLI: '/opt/kicad/bin' });
+    expect(kicad.detail).toBe('COPPERHEAD_KICAD_CLI is set to /opt/kicad/bin, but it could not be run');
+    expect(kicad.hint).toMatch(/unset COPPERHEAD_KICAD_CLI/);
+  });
+
+  it('still says not found on PATH when kicad-cli is missing and no override is set', async () => {
+    const kicad = await kicadDetail(new KicadCliMissingError());
+    expect(kicad.detail).toBe('not found on PATH');
   });
 
   it('fails when KiCad version is below 8 (e.g. KiCad 7.x)', async () => {
