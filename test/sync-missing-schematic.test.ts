@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { writeFile, rm } from 'node:fs/promises';
 import { runInit } from '../src/memory/scaffold.js';
-import { syncVerify, formatSyncReport, type SyncReport } from '../src/commands/sync.js';
+import { syncVerify, formatSyncReport, summariseViolations, type SyncReport } from '../src/commands/sync.js';
+import { formatSyncInspect } from '../src/commands/repl-inspect.js';
 import { tempFixtureRepo } from './helpers.js';
 
 /**
@@ -122,5 +123,31 @@ describe('how the missing schematic is presented', () => {
     const report = await syncWith('hardware/moved-board.kicad_sch');
     expect(report.resolvable).toEqual([]);
     expect(formatSyncReport(report)).not.toContain('deferred');
+  });
+});
+
+describe('the one-line count of what sync will not resolve', () => {
+  it('counts a missing schematic apart from requirement violations', () => {
+    const missing = { kind: 'schematic-missing' as const, description: '', governedBy: '' };
+    const requirement = { kind: 'requirement-violation' as const, description: '', governedBy: '' };
+    expect(summariseViolations([missing])).toBe('1 schematic missing');
+    expect(summariseViolations([requirement, missing])).toBe('1 requirement violation(s), 1 schematic missing');
+  });
+
+  it('is what the REPL /sync headline says', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ docs: 'docs/', schematic: 'hardware/moved-board.kicad_sch', board: null, budgets: {} }, null, 2),
+        'utf8',
+      );
+      const text = await formatSyncInspect(repo);
+      expect(text).toContain('1 schematic missing');
+      expect(text).not.toContain('requirement violation');
+    } finally {
+      await cleanup();
+    }
   });
 });

@@ -42,9 +42,9 @@ copperhead sync             # resolve drift
 | --- | --- |
 | `0` | Clean, or drift resolved successfully. |
 | `1` | The resolve phase failed. |
-| `2` | Requirement violations found. |
+| `2` | Requirement violations found, or the configured schematic is missing (AC-7.6). |
 
-Exit code 2 is the important one. A requirement violation means the as-built design contradicts a stated requirement, and copperhead will **never** auto-resolve that: the fix is an engineering decision, not a bookkeeping one. Drift, where the docs disagree with the files, is resolvable and gets resolved.
+Exit code 2 is the important one. A requirement violation means the as-built design contradicts a stated requirement, and copperhead will **never** auto-resolve that: the fix is an engineering decision, not a bookkeeping one. Drift, where the docs disagree with the files, is resolvable and gets resolved. A configured schematic that is not on disk also exits 2: it is reported as `[schematic-missing]` (with the path in the `--json` item's `schematic` field), and any resolvable items in the same report wait until the file is restored or the path fixed.
 
 ## Next
 

@@ -65,7 +65,7 @@ export async function syncVerify(repoRoot: string): Promise<SyncReport> {
   if (config.schematic && !schematicUsable) {
     violations.push({
       kind: 'schematic-missing',
-      description: `schematic configured at ${config.schematic} but the file is missing, so drift and constraint checks did not run`,
+      description: `schematic configured at ${config.schematic} but the file is missing, so schematic drift and forbidden-pin checks did not run`,
       governedBy: '.copperhead/config.json',
       schematic: config.schematic,
     });
@@ -184,6 +184,24 @@ export async function syncVerify(repoRoot: string): Promise<SyncReport> {
   }
 
   return { resolvable, violations };
+}
+
+/**
+ * Headline wording for the non-auto-resolved items (the REPL `/sync` line and
+ * the MCP `copperhead_sync` summary).
+ *
+ * A headline shows counts without the descriptions that follow it, so
+ * calling a missing file a "requirement violation" here has nothing to correct
+ * it. AC-7.3 uses that term for a design fact that breaks a budget or a spec,
+ * and the two are worth telling apart at a glance.
+ */
+export function summariseViolations(violations: SyncViolationItem[]): string {
+  const missing = violations.filter((v) => v.kind === 'schematic-missing').length;
+  const requirement = violations.length - missing;
+  const parts: string[] = [];
+  if (requirement) parts.push(`${requirement} requirement violation(s)`);
+  if (missing) parts.push(`${missing} schematic missing`);
+  return parts.join(', ');
 }
 
 export function formatSyncReport(report: SyncReport): string {

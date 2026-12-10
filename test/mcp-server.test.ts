@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
@@ -189,6 +190,23 @@ describe('copperhead_sync', () => {
     const env = envelopeOf(await client.callTool({ name: 'copperhead_sync', arguments: {} }));
     expect(env.data).toHaveProperty('resolvable');
     expect(env.data).toHaveProperty('violations');
+  });
+
+  it('does not call a missing schematic a requirement violation when asked to resolve', async () => {
+    const repo = await fixture();
+    await runInit({ repoRoot: repo });
+    await writeFile(
+      path.join(repo, '.copperhead', 'config.json'),
+      JSON.stringify({ docs: 'docs/', schematic: 'hardware/moved-board.kicad_sch', board: null, budgets: {} }, null, 2),
+      'utf8',
+    );
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const env = envelopeOf(await client.callTool({ name: 'copperhead_sync', arguments: { resolve: true } }));
+    expect(env.ok).toBe(false);
+    expect(env.summary).toMatch(/^1 schematic missing found/);
+    expect(env.summary).not.toContain('requirement violation');
+    expect(env.summary).toContain('fix its path in .copperhead/config.json');
   });
 });
 
