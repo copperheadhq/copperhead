@@ -571,7 +571,7 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
     }
   });
 
-  it('catches "there is no <Lib> library" while ignoring electrical, feature, rating, and library-coverage deficiencies', async () => {
+  it('catches "there is no <Lib> library" and contracted/colon absence forms while ignoring electrical, feature, rating, variant, and library-coverage deficiencies', async () => {
     const thereIsNo = await verifySymbolAvailabilityClaims('Refusing because there is no Audio library installed.', {
       dirs: [symDir],
     });
@@ -580,6 +580,20 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       claim: 'Audio',
       kind: 'library-exists',
     });
+
+    const bareNoLocative = await verifySymbolAvailabilityClaims(
+      'There is no Audio:TLV320AIC23BPW in stock libraries, and found no Isolator:TLP127 on this machine.',
+      { dirs: [symDir] },
+    );
+    expect(bareNoLocative.contradictions.map((c) => c.claim)).toEqual(['Audio:TLV320AIC23BPW', 'Isolator:TLP127']);
+
+    const contracted = await verifySymbolAvailabilityClaims("Device:R isn't installed.", { dirs: [symDir] });
+    expect(contracted.contradictions).toHaveLength(1);
+    expect(contracted.contradictions[0]).toMatchObject({ claim: 'Device:R', kind: 'resolves' });
+
+    const colonNotFound = await verifySymbolAvailabilityClaims('Device:R: not found', { dirs: [symDir] });
+    expect(colonNotFound.contradictions).toHaveLength(1);
+    expect(colonNotFound.contradictions[0]).toMatchObject({ claim: 'Device:R', kind: 'resolves' });
 
     const nonAbsencePhrasings = [
       'Audio:TLV320AIC23BPW lacks the 24 GPIO required',
@@ -590,6 +604,13 @@ describe('verifySymbolAvailabilityClaims (#197)', () => {
       'Driver_LED:TPS61165DBV is not supported by the sleep budget and a human must pick a part',
       'The Audio library is missing a rail-to-rail part',
       'Device:R missing derating margin',
+      'There is no Device:R variant with 0.1% tolerance.',
+      'Found no Audio:TLV320AIC23BPW variant under 10 uA.',
+      'No Audio:TLV320AIC23BPW grade meets 36 V.',
+      'No Audio library part meets 36 V.',
+      "Device:R isn't supported by the budget.",
+      "Device:R isn't available in a 36 V rating.",
+      'Device:R: lacks 24 GPIO',
     ];
     for (const phrase of nonAbsencePhrasings) {
       const res = await verifySymbolAvailabilityClaims(phrase, { dirs: [symDir] });

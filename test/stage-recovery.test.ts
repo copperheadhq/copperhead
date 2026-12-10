@@ -726,6 +726,7 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
     await writeFile(path.join(symDir, 'Audio.kicad_sym'), testLib('TLV320AIC23BPW', 'TLV320AIC3100'), 'utf8');
     await writeFile(path.join(symDir, 'Isolator.kicad_sym'), testLib('TLP127', 'TLP130', 'TLP131'), 'utf8');
     await writeFile(path.join(symDir, 'Device.kicad_sym'), testLib('R', 'C'), 'utf8');
+    await writeFile(path.join(symDir, 'CopperMCU.kicad_sym'), testLib('MCU8'), 'utf8');
 
     fpDir = await mkdtemp(path.join(tmpdir(), 'copperhead-stage-fps-'));
     await mkdir(path.join(fpDir, 'Resistor_SMD.pretty'), { recursive: true });
@@ -810,6 +811,12 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
         constraint: 'power.sleep_current_uA',
         required: '<= 25 uA',
         found: 'Regulator_Linear:AP2112K-3.3 quiescent current 55 uA is not supported by the budget',
+      },
+      {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep',
+        required: '<= 10 uA',
+        found: 'there is no CopperMCU:MCU8 variant under 10 uA',
       },
     ];
     const checked = await verifyRefusalSymbolClaims({
@@ -1131,6 +1138,73 @@ describe('symbol-availability verification in stage recovery (#197)', () => {
       expect(out).toContain('protection.precharge_bypass: required ≥ 16 A');
       expect(out).toContain('power.sleep_current_uA: required <= 25 uA');
       expect(out).not.toContain('env.audio_lib: required');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('preserves an in-attempt recorded constraint-conflict blocker when "there is no <Lib:Name> variant ..." states an electrical gap', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const dir1 = await runDir(repo, 'ps-variant-1');
+      await writeFile(
+        path.join(dir1, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'tool',
+          data: {
+            name: 'record_constraint',
+            args: {
+              key: 'power.sleep',
+              value: '<= 10 uA deep-sleep draw',
+              source: 'docs/SPEC.md',
+              affects: [],
+            },
+          },
+        }) + '\n',
+        'utf8',
+      );
+
+      const variantBlocker: RefusalBlocker = {
+        kind: 'constraint-conflict',
+        constraint: 'power.sleep',
+        required: '<= 10 uA',
+        found: 'there is no CopperMCU:MCU8 variant under 10 uA',
+      };
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([variantBlocker], {
+            transcriptDir: dir1,
+            summary: 'Found no CopperMCU:MCU8 variant under 10 uA.',
+          });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+
+      const lines: string[] = [];
+      const res = await runCreate({
+        repoRoot: repo,
+        briefPath,
+        model: 'gpt-5',
+        symbolDirs: [symDir],
+        log: (s) => lines.push(s),
+      });
+
+      expect(res.ok).toBe(false);
+      expect(partAttempts).toBe(1);
+      expect(mockDiagnose).not.toHaveBeenCalled();
+      expect(res.stop).toEqual({
+        stage: 'part-selection',
+        cause: 'constraint-conflict',
+        blockers: [variantBlocker],
+      });
+      const out = lines.join('\n');
+      expect(out).toContain('attempt 1 ended: constraint-conflict');
+      expect(out).toContain('power.sleep: required <= 10 uA; found there is no CopperMCU:MCU8 variant under 10 uA');
+      expect(out).not.toContain('unverified-refusal');
     } finally {
       await cleanup();
     }

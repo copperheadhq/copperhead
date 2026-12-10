@@ -356,15 +356,51 @@ const BOUNDED_LIB_ID_SPAN_RE = /[`"']?\b([A-Za-z0-9_][A-Za-z0-9_.-]{0,63}):([A-Z
 
 const LIST_GLUE_ONLY_RE = /^\s*(?:,\s*(?:and\s+|or\s+)?|\/|&|\band\b|\bor\b)\s*$/i;
 
-// Subject-anchored prefix immediately before a Lib:Name (or coordinated Lib:Name list).
-const SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
+// Header-style prefix ending in `:` immediately before a Lib:Name (or coordinated Lib:Name list).
+const HEADER_SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
   [
-    '\\bVERIFIED\\s+ABSENT\\s*:\\s*$',
-    '\\b(?:missing|absent|uninstalled|unresolvable|unresolved|unavailable|non-?existent)\\s+(?:kicad\\s+)?(?:symbols?|lib_ids?)(?:\\s+(?:in|on|from)\\s+this\\s+(?:machine|host|system))?\\s*:?\\s*(?:[([]\\s*)?$',
-    '(?:^|[:;,(-]\\s*)(?:missing|absent|uninstalled|unresolvable|unresolved)\\s*:\\s*$',
-    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\s+(?:the\\s+|any\\s+)?(?:(?:installed|kicad)\\s+)?(?:(?:symbols?|lib_ids?)\\s+(?:for\\s+|named\\s+)?)?(?:[([]\\s*)?$",
-    '\\b(?:there\\s+(?:is|are|was|were)\\s+no|no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?(?:(?:symbols?|lib_ids?)\\s*(?:for|named|called|matching|:)?\\s*)?(?:[([]\\s*)?$',
+    '\\bVERIFIED\\s+ABSENT\\s*:\\s*(?:[([]\\s*)?$',
+    '\\b(?:missing|absent|uninstalled|unresolvable|unresolved|unavailable|non-?existent)\\s+(?:kicad\\s+)?(?:symbols?|lib_ids?)(?:\\s+(?:in|on|from)\\s+this\\s+(?:machine|host|system))?\\s*:\\s*(?:[([]\\s*)?$',
+    '(?:^|[:;,(-]\\s*)(?:missing|absent|uninstalled|unresolvable|unresolved)\\s*:\\s*(?:[([]\\s*)?$',
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\s+(?:the\\s+|any\\s+)?(?:(?:installed|stock|kicad)\\s+)?(?:symbols?|lib_ids?)\\s*:\\s*(?:[([]\\s*)?$",
+    '\\b(?:there\\s+(?:is|are|was|were)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:(?:installed|matching|stock|kicad)\\s+){0,3}(?:symbols?|lib_ids?)\\s*:\\s*(?:[([]\\s*)?$',
   ].join('|'),
+  'i',
+);
+
+// Clause-style prefix directly before a Lib:Name (or coordinated Lib:Name list) with no `:`.
+// Requires the Lib:Name list to end the claim or be followed only by an explicit symbol/library/host
+// absence locative (`CLAUSE_PREFIX_ALLOWED_TAIL_RE`), never by a part/electrical qualifier such as
+// `variant`, `grade`, `with 0.1% tolerance`, `under 10 uA`, or `meets 36 V`.
+const CLAUSE_SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
+  [
+    '\\b(?:missing|absent|uninstalled|unresolvable|unresolved|unavailable|non-?existent)\\s+(?:kicad\\s+)?(?:symbols?|lib_ids?)\\s+(?:[([]\\s*)?$',
+    "\\b(?:cannot|can\\s*not|can't|could\\s+not|couldn't|unable\\s+to|failed\\s+to)\\s+(?:find|locate|resolve)\\s+(?:the\\s+|any\\s+)?(?:(?:installed|stock|kicad)\\s+)?(?:(?:symbols?|lib_ids?)(?:\\s+(?:for|named|called|matching))?\\s+)?(?:[([]\\s*)?$",
+    '\\b(?:there\\s+(?:is|are|was|were)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:(?:installed|matching|stock|kicad)\\s+){0,3}(?:(?:symbols?|lib_ids?)(?:\\s+(?:for|named|called|matching))?\\s+)?(?:[([]\\s*)?$',
+  ].join('|'),
+  'i',
+);
+
+const CLAUSE_PREFIX_ALLOWED_TAIL_RE = new RegExp(
+  '^(?:' +
+    '(?:\\s+(?:symbols?|lib_ids?))?' +
+    '(?:\\s+(?:installed|present|available|found))?' +
+    '(?:\\s+anywhere)?' +
+    '(?:\\s+(?:here|(?:in|from|on)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b))?' +
+    '(?:\\s+either)?' +
+    ')' +
+    '(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
+  'i',
+);
+
+const LIBRARY_PREFIX_ALLOWED_TAIL_RE = new RegExp(
+  '^(?:' +
+    '(?:\\s+(?:installed|present|available|found))?' +
+    '(?:\\s+anywhere)?' +
+    '(?:\\s+(?:here|(?:in|from|on)\\s+(?:the\\s+|any\\s+|this\\s+|our\\s+)?(?:(?:installed|stock|local|kicad|global)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b))?' +
+    '(?:\\s+either)?' +
+    ')' +
+    '(?:\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:so|because)\\b))',
   'i',
 );
 
@@ -372,13 +408,14 @@ const SYMBOL_ABSENCE_PREFIX_RE = new RegExp(
 // Transitive feature predicates ("is missing two UARTs", "lacks 24 GPIO", "without 24 channels",
 // "unavailable in a 36 V rating", "is not supported by the budget") are deliberately excluded.
 const SYMBOL_ABSENCE_SUFFIX_RE = new RegExp(
-  '^\\s*(?:' +
+  '^\\s*(?:(?::|-)\\s+)?(?:' +
     [
       "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+(?:exist|resolve)\\b",
       "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located|resolved)\\b",
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|resolvable|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b)|unresolvable\\b|unresolved\\b|uninstalled\\b|non-?existent\\b)',
+      "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed\\b|found\\b|present\\b|resolvable\\b|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b|available(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b)))",
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|resolvable|in\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:symbol\\s+)?librar(?:y|ies)\\b|on\\s+this\\s+(?:machine|host|system)\\b)|unresolvable\\b|unresolved\\b|uninstalled\\b|non-?existent\\b)',
       '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?absent(?:\\s+(?:from|in|on)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:[A-Za-z0-9_.-]+\\s+)?(?:(?:symbol\\s+)?librar(?:y|ies)|machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
     ].join('|') +
     ')',
   'i',
@@ -387,12 +424,13 @@ const SYMBOL_ABSENCE_SUFFIX_RE = new RegExp(
 // Intransitive library-absence predicate immediately following `<Lib> library/libraries` or `<Lib>.kicad_sym`.
 // Excludes "CopperAmp library is missing a rail-to-rail part" and "Audio library lacks X".
 const LIBRARY_ABSENCE_SUFFIX_RE = new RegExp(
-  '^\\s*(?:' +
+  '^\\s*(?:(?::|-)\\s+)?(?:' +
     [
       "(?:(?:does|do|did)\\s+not|(?:doesn't|don't|didn't))\\s+exist\\b",
       "(?:cannot|can\\s*not|can't|could\\s+not|couldn't)\\s+be\\s+(?:found|located)\\b",
+      "(?:isn't|aren't|wasn't|weren't)\\s+(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:installed\\b|found\\b|present\\b|on\\s+this\\s+(?:machine|host|system)\\b|available(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b)))",
       '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:not\\s+(?:installed|found|present|on\\s+this\\s+(?:machine|host|system)\\b)|uninstalled\\b|non-?existent\\b)',
-      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|absent|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+)*(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
+      '(?:(?:is|are|was|were)\\s+)?(?:still\\s+|both\\s+|all\\s+|entirely\\s+|completely\\s+)?(?:missing|absent|unavailable|not\\s+available)(?:\\s+(?:from|in|on)\\s+(?:the\\s+|any\\s+|this\\s+)?(?:(?:installed|stock|kicad)\\s+){0,3}(?:machine|host|system|install(?:ation)?)\\b|\\s*$|\\s*(?=[,.;:!?)}\\]]|\\b(?:and|or|so|because)\\b))',
     ].join('|') +
     ')',
   'i',
@@ -401,7 +439,7 @@ const LIBRARY_ABSENCE_SUFFIX_RE = new RegExp(
 // Prefix immediately before `<Lib list> [symbol] library/libraries` (e.g. "there is no Audio library",
 // "missing the Audio and Isolator libraries", "cannot find the Audio library").
 const LIBRARY_BEFORE_LIST_PREFIX_RE =
-  /(?:\bthere\s+(?:is|are|was|were)\s+no|\bno(?:\s+such)?|\bmissing|\babsent|\buninstalled|\b(?:cannot|can\s*not|can't|could\s+not|couldn't|unable\s+to|failed\s+to)\s+(?:find|locate))(?:\s+(?:the|any|either|both|installed|stock|kicad|entire|whole))*\s*$/i;
+  /(?:\bthere\s+(?:is|are|was|were)\s+no|\b(?:found\s+)?no(?:\s+such)?|\bmissing|\babsent|\buninstalled|\b(?:cannot|can\s*not|can't|could\s+not|couldn't|unable\s+to|failed\s+to)\s+(?:find|locate))(?:\s+(?:the|any|either|both|installed|stock|kicad|entire|whole)){0,4}\s*$/i;
 
 // Prefix immediately before `[symbol] library/libraries <Lib list>` (e.g. "missing symbol libraries: Audio, Isolator",
 // "no library named Audio").
@@ -514,7 +552,10 @@ function extractSubjectAnchoredLibIds(
   for (const g of groups) {
     const before = clause.slice(Math.max(0, g.start - 160), g.start);
     const after = clause.slice(g.end, Math.min(clause.length, g.end + 160)).replace(/^[)\]]+/, '');
-    if (SYMBOL_ABSENCE_PREFIX_RE.test(before) || SYMBOL_ABSENCE_SUFFIX_RE.test(after)) {
+    const matchedPrefix =
+      HEADER_SYMBOL_ABSENCE_PREFIX_RE.test(before) ||
+      (CLAUSE_SYMBOL_ABSENCE_PREFIX_RE.test(before) && CLAUSE_PREFIX_ALLOWED_TAIL_RE.test(after));
+    if (matchedPrefix || SYMBOL_ABSENCE_SUFFIX_RE.test(after)) {
       for (const { raw, lib, name } of g.items) out.push({ raw, lib, name });
     }
   }
@@ -606,8 +647,9 @@ function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence 
     const after = normalized.slice(end, Math.min(normalized.length, end + 160));
     if (
       inheritedLibraryAbsence ||
-      SYMBOL_ABSENCE_PREFIX_RE.test(before) ||
-      LIBRARY_BEFORE_LIST_PREFIX_RE.test(before) ||
+      HEADER_SYMBOL_ABSENCE_PREFIX_RE.test(before) ||
+      ((CLAUSE_SYMBOL_ABSENCE_PREFIX_RE.test(before) || LIBRARY_BEFORE_LIST_PREFIX_RE.test(before)) &&
+        LIBRARY_PREFIX_ALLOWED_TAIL_RE.test(after)) ||
       LIBRARY_ABSENCE_SUFFIX_RE.test(after)
     ) {
       const cleaned = cleanLibToken(rawLib);
@@ -633,7 +675,7 @@ function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence 
       if (
         !isPrepositionalLocation &&
         (inheritedLibraryAbsence ||
-          LIBRARY_BEFORE_LIST_PREFIX_RE.test(prefixBeforeList) ||
+          (LIBRARY_BEFORE_LIST_PREFIX_RE.test(prefixBeforeList) && LIBRARY_PREFIX_ALLOWED_TAIL_RE.test(after)) ||
           LIBRARY_ABSENCE_SUFFIX_RE.test(after))
       ) {
         for (const tok of beforeLibs) add(tok);
@@ -665,8 +707,8 @@ function extractClaimedMissingLibraries(clause: string, inheritedLibraryAbsence 
 
 const BARE_SYMBOL_CLAUSE_RE = new RegExp(
   [
-    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:is|are)\\s+not\\s+(?:installed|found|present))\\b",
-    '\\b(?:there\\s+(?:is|are)\\s+no|no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?symbols?\\b',
+    "\\bsymbols?\\b[^\\n.;!?]{0,100}\\b(?:(?:does|do|did)\\s+not\\s+exist|(?:doesn't|don't|didn't)\\s+exist|(?:is|are|isn't|aren't)\\s+(?:not\\s+)?(?:installed|found|present))\\b",
+    '\\b(?:there\\s+(?:is|are)\\s+no|(?:found\\s+)?no(?:\\s+such)?)\\s+(?:installed\\s+|matching\\s+)?symbols?\\b(?!\\s+(?:variant|grade|version|option|rating|package|footprint)s?\\b)',
   ].join('|'),
   'i',
 );
