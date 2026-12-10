@@ -6,18 +6,30 @@ import type { RunResult } from '../agent/loop.js';
 import type { RunStats } from '../agent/transcript.js';
 import type { RefusalBlocker } from '../agent/context.js';
 import type { ConstraintRegistry } from '../memory/constraints.js';
+import {
+  createFsSymbolLookup,
+  verifySymbolAvailabilityClaims,
+  type RecordedConstraintClaim,
+  type SymbolContradiction,
+  type SymbolLookup,
+  type VerifySymbolClaimsOptions,
+} from '../agent/recovery.js';
 
 /**
  * Why a stage attempt did not complete the stage (design D2). A pure function of
  * the run result, so the retry policy is testable without a provider: a verified
- * constraint conflict stops the stage for a human, a spent turn budget retries
- * with more turns, everything else goes to the recovery supervisor as before.
+ * constraint conflict stops the stage for a human, a refusal whose symbol or
+ * library absence claim is contradicted by the host retries with the machine
+ * contradiction (#197), a spent turn budget retries with more turns, everything
+ * else goes to the recovery supervisor as before.
  */
-export type AttemptCause = 'constraint-conflict' | 'turn-budget-exhausted' | 'other';
+export type AttemptCause = 'constraint-conflict' | 'unverified-refusal' | 'turn-budget-exhausted' | 'other';
 
 /** What `classifyAttempt` reads; `stats` is optional so a bare result still classifies. */
 export type ClassifiableRun = Pick<RunResult, 'outcome' | 'exitPath' | 'blockers'> & {
   stats?: Pick<RunStats, 'turnsUsed' | 'maxTurns' | 'budget'>;
+  /** Count of symbol/library absence claims on a refusal disproved by the host (#197). */
+  contradictedSymbolClaims?: number;
 };
 
 /**
@@ -43,9 +55,149 @@ function refusedNearBudget(res: ClassifiableRun): boolean {
 
 export function classifyAttempt(res: ClassifiableRun): AttemptCause {
   if (res.outcome === 'refused' && (res.blockers?.length ?? 0) > 0) return 'constraint-conflict';
+  if (res.outcome === 'refused' && (res.contradictedSymbolClaims ?? 0) > 0) return 'unverified-refusal';
   if (res.exitPath === 'turn-budget-exhausted') return 'turn-budget-exhausted';
   if (refusedNearBudget(res)) return 'turn-budget-exhausted';
   return 'other';
+}
+
+export interface RefusalSymbolVerification {
+  /** Blockers that survived deterministic symbol-availability verification. */
+  verifiedBlockers: RefusalBlocker[];
+  /** Blockers dropped because their symbol or library absence premise is false. */
+  disprovedBlockers: RefusalBlocker[];
+  /** Deduplicated machine-verified contradictions across summary, blockers, and recorded constraints. */
+  contradictions: SymbolContradiction[];
+  /** Constraint keys whose symbol-availability premise was contradicted. */
+  disprovedConstraintKeys: string[];
+}
+
+/**
+ * Deterministically verify a refused attempt's symbol and library availability
+ * claims across its summary, structured `blockers`, and `record_constraint`
+ * calls (#197). Any blocker whose own absence premise (or registered constraint
+ * value) is disproved by the host's libraries is demoted so a fabricated
+ * environmental constraint cannot force an AC-18 decision stop, while genuine
+ * electrical or budget blockers remain intact.
+ */
+export async function verifyRefusalSymbolClaims(input: {
+  summary: string;
+  blockers?: RefusalBlocker[];
+  registry?: ConstraintRegistry;
+  recordedConstraints?: RecordedConstraintClaim[];
+  verifyOpts?: VerifySymbolClaimsOptions;
+}): Promise<RefusalSymbolVerification> {
+  const rawBlockers = input.blockers ?? [];
+  if (input.verifyOpts?.lookup === null) {
+    return {
+      verifiedBlockers: [...rawBlockers],
+      disprovedBlockers: [],
+      contradictions: [],
+      disprovedConstraintKeys: [],
+    };
+  }
+
+  // Share one lazy filesystem lookup across summary, blockers, and recorded
+  // constraints so disk directories are scanned at most once, and not at all
+  // when no text contains an absence clause.
+  let cachedLookupPromise: Promise<SymbolLookup | null> | undefined;
+  const lazyLookup: SymbolLookup = {
+    async installedLibraries() {
+      cachedLookupPromise ??=
+        input.verifyOpts?.lookup !== undefined
+          ? Promise.resolve(input.verifyOpts.lookup)
+          : createFsSymbolLookup(input.verifyOpts?.dirs);
+      const l = await cachedLookupPromise;
+      return l ? l.installedLibraries() : new Map();
+    },
+    async resolveSymbol(libId) {
+      cachedLookupPromise ??=
+        input.verifyOpts?.lookup !== undefined
+          ? Promise.resolve(input.verifyOpts.lookup)
+          : createFsSymbolLookup(input.verifyOpts?.dirs);
+      const l = await cachedLookupPromise;
+      return l ? l.resolveSymbol(libId) : { status: 'no-library' };
+    },
+    async librarySymbols(lib) {
+      cachedLookupPromise ??=
+        input.verifyOpts?.lookup !== undefined
+          ? Promise.resolve(input.verifyOpts.lookup)
+          : createFsSymbolLookup(input.verifyOpts?.dirs);
+      const l = await cachedLookupPromise;
+      return l ? l.librarySymbols(lib) : null;
+    },
+    async searchSymbols(query, cap) {
+      cachedLookupPromise ??=
+        input.verifyOpts?.lookup !== undefined
+          ? Promise.resolve(input.verifyOpts.lookup)
+          : createFsSymbolLookup(input.verifyOpts?.dirs);
+      const l = await cachedLookupPromise;
+      return l ? l.searchSymbols(query, cap) : [];
+    },
+  };
+  const sharedOpts: VerifySymbolClaimsOptions = {
+    ...(input.verifyOpts?.cap !== undefined ? { cap: input.verifyOpts.cap } : {}),
+    lookup: lazyLookup,
+  };
+
+  const contradictions: SymbolContradiction[] = [];
+  const seenContradictions = new Set<string>();
+  const merge = (items: readonly SymbolContradiction[]): void => {
+    for (const c of items) {
+      const key = `${c.kind}:${c.claim.toLowerCase()}`;
+      if (!seenContradictions.has(key)) {
+        seenContradictions.add(key);
+        contradictions.push(c);
+      }
+    }
+  };
+
+  const recordedByKey = new Map<string, string>();
+  for (const rc of input.recordedConstraints ?? []) {
+    recordedByKey.set(rc.key, rc.text);
+  }
+
+  const verifiedBlockers: RefusalBlocker[] = [];
+  const disprovedBlockers: RefusalBlocker[] = [];
+  const disprovedKeys = new Set<string>();
+
+  for (const b of rawBlockers) {
+    const parts = [b.required, b.found];
+    if (input.registry && Object.hasOwn(input.registry, b.constraint)) {
+      const entry = input.registry[b.constraint];
+      if (typeof entry?.value === 'string' && entry.value) parts.push(entry.value);
+      if (entry?.forbidden?.length) parts.push(`forbidden: ${entry.forbidden.join(', ')}`);
+    }
+    const recordedText = recordedByKey.get(b.constraint);
+    if (recordedText) parts.push(recordedText);
+
+    const check = await verifySymbolAvailabilityClaims(parts.join('\n'), sharedOpts);
+    if (check.contradictions.length > 0) {
+      disprovedBlockers.push(b);
+      disprovedKeys.add(b.constraint);
+      merge(check.contradictions);
+    } else {
+      verifiedBlockers.push(b);
+    }
+  }
+
+  for (const rc of input.recordedConstraints ?? []) {
+    const check = await verifySymbolAvailabilityClaims(rc.text, sharedOpts);
+    if (check.contradictions.length > 0) {
+      disprovedKeys.add(rc.key);
+      merge(check.contradictions);
+    }
+  }
+
+  const summaryCheck = await verifySymbolAvailabilityClaims(input.summary, sharedOpts);
+  merge(summaryCheck.contradictions);
+
+  return {
+    verifiedBlockers,
+    disprovedBlockers,
+    contradictions,
+    disprovedConstraintKeys: [...disprovedKeys],
+  };
 }
 
 /**
