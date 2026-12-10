@@ -29,9 +29,9 @@ async function runWith(schematic: string | null, opts: { removeFile?: boolean } 
       JSON.stringify({ docs: 'docs/', schematic, board: null, budgets: {} }, null, 2),
       'utf8',
     );
-    if (opts.removeFile && schematic) {
-      await rm(path.join(repo, schematic), { force: true });
-    }
+    // no force: a fixture path that stopped existing must fail here, not quietly
+    // turn this into the never-existed case
+    if (opts.removeFile && schematic) await rm(path.join(repo, schematic));
     const log: string[] = [];
     const res = await runCheck(repo, (s) => log.push(s));
     return { res, log };
@@ -42,10 +42,14 @@ async function runWith(schematic: string | null, opts: { removeFile?: boolean } 
 
 describe('check with a configured but missing schematic', () => {
   it('does not report ok when the configured schematic is absent', async () => {
-    const { res } = await runWith('hardware/moved-board.kicad_sch');
+    const { res, log } = await runWith('hardware/moved-board.kicad_sch');
 
     expect(res.ok).toBe(false);
     expect(res.schematicMissing).toBe('hardware/moved-board.kicad_sch');
+    // every skip reason names the path (AC-2.6), legibility's included
+    expect(res.legibility.skipped.length).toBeGreaterThan(0);
+    expect(res.legibility.skipped.every((s) => s.reason.includes('hardware/moved-board.kicad_sch'))).toBe(true);
+    expect(log).toContain('legibility skipped (schematic configured at hardware/moved-board.kicad_sch but the file is missing)');
   }, 60_000);
 
   it('names the missing path instead of blaming the configuration', async () => {
@@ -73,6 +77,7 @@ describe('check with a configured but missing schematic', () => {
     expect(res.ok).toBe(true);
     expect(res.schematicMissing).toBeNull();
     expect(log).toContain('ERC skipped (no schematic configured; run copperhead init)');
+    expect(res.legibility.skipped.every((s) => s.reason === 'no schematic configured')).toBe(true);
   }, 60_000);
 
   it('distinguishes the two skips, which previously logged the same line', async () => {
