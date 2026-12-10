@@ -373,14 +373,14 @@ describe('cross-library discovery and refusal fact-checking (#195, #196, #197)',
         'utf8',
       );
       const hits = await searchInstalledSymbols('USB_C', [many]);
-      expect(hits).toHaveLength(5);
-      expect(hits).toEqual(expect.arrayContaining([
-        'Connector_USB:USB_C_Receptacle',
+      // all rank as prefix matches, so shorter names come first, then by name
+      expect(hits).toEqual([
+        'Connector_USB:USB_C_Mini',
         'Connector_USB:USB_C_Plug',
         'Connector_USB:USB_C_Micro',
-        'Connector_USB:USB_C_Mini',
         'Connector_USB:USB_C_Angled',
-      ]));
+        'Connector_USB:USB_C_Receptacle',
+      ]);
     } finally {
       await rm(many, { recursive: true, force: true }).catch(() => {});
     }
