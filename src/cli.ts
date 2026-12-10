@@ -394,7 +394,8 @@ program
           meta: { command: 'do', modelSource: source, version, kicadCliVersion: kicadVer },
         });
         if (program.opts().json) console.log(JSON.stringify(res, null, 2));
-        process.exit(res.outcome === 'failure' ? 1 : 0);
+        // a refusal or dry run whose rollback failed left the tree partial: not a clean exit
+        process.exit(res.outcome === 'failure' || res.rollbackError ? 1 : 0);
       } catch (err) {
         console.error((err as Error).message);
         process.exit(1);
