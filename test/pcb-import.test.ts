@@ -94,6 +94,25 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.outline[0]).toEqual({ x: 0, y: 0 });
   });
 
+  it.each([
+    [90, '27.071068 27.071068', '20 30'],
+    [-90, '27.071068 12.928932', '20 10'],
+    [180, '20 30', '10 20'],
+    [270, '12.928932 27.071068', '20 10'],
+    [-270, '12.928932 12.928932', '20 30'],
+  ])('closes a legacy %i° edge arc against adjoining lines', (sweep, mid, end) => {
+    const shape = (arc: string) => `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      ${arc}
+      (gr_line (start ${end}) (end 30 20) (layer Edge.Cuts))
+    )`;
+    const modern = shape(`(gr_arc (start 30 20) (mid ${mid}) (end ${end}) (layer Edge.Cuts))`);
+    const legacy = shape(`(gr_arc (start 20 20) (end 30 20) (angle ${sweep}) (layer Edge.Cuts))`);
+    const importedLegacy = imported(legacy).board;
+    expect(importedLegacy.outline).toEqual(imported(modern).board.outline);
+    expect(importedLegacy.lossy).not.toContain('edge cuts drawn as gr_arc without a midpoint are not imported');
+  });
+
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
