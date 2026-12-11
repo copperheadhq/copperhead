@@ -39,6 +39,11 @@ Re-running `init` SHALL exit 0 and change no hand-edited file; with modified doc
 - **WHEN** a BOM.md value is edited to disagree with the schematic (e.g. wrong resistor value) and the drift check runs
 - **THEN** it fails and names the doc, the claimed value, and the actual value
 
+#### Scenario: Pin table has no assignments (AC-2.8)
+- **WHEN** the schematic has pins and `PINOUT.md` has a table with `Refdes`, `Pin`, and `Net` columns but no rows with both a reference and a pin number
+- **THEN** `check_drift` returns one `PINOUT.md` mismatch reporting that the table has no pin assignments
+- **AND** a partial table with valid assignments can still pass
+
 #### Scenario: Clean state
 - **WHEN** docs and schematic agree
 - **THEN** `check_drift` returns an empty list
