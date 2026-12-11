@@ -41,3 +41,7 @@ listed in the board's `lossy` field.
 #### Scenario: Copper on no net is reported
 - **WHEN** a board has a trace on no net
 - **THEN** the trace is not imported, and the board's `lossy` field says so
+
+#### Scenario: A first fill gives an unambiguous zone a KiCad ID
+- **WHEN** a zone's only changes are derived fill state and a newly assigned KiCad ID, and the boards contain one matching imported zone on each side
+- **THEN** `pcb diff` reports no copper change for that zone
