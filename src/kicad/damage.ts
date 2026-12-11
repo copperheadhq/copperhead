@@ -9,7 +9,8 @@ import { listEnd } from './spans.js';
  * readers that print or compare a board.
  */
 export function damageOf(text: string): string | undefined {
-  const marker = /^(?:<{7}|>{7})(?: |$)/m.exec(text);
+  // Git writes seven characters, or more where .gitattributes sets conflict-marker-size.
+  const marker = /^(?:<{7,}|>{7,})(?: |$)/m.exec(text);
   if (marker) return `unresolved merge conflict marker at line ${text.slice(0, marker.index).split('\n').length}`;
   try {
     // The root list opens at the first non-space character and must close.

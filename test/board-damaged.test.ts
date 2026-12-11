@@ -7,7 +7,7 @@ import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
 import { pcbDiff, pcbTextconv } from '../src/commands/pcb.js';
 import { listEnd } from '../src/kicad/spans.js';
-import { boardText } from '../src/pcb-ir/index.js';
+import { boardText, importKicadBoard } from '../src/pcb-ir/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -88,6 +88,17 @@ describe('pcb textconv on a damaged board', () => {
     const line = text.split('\n').findIndex((l) => l.startsWith('<<<<<<<')) + 1;
     expect(line).toBeGreaterThan(1);
     expect(() => boardText(text)).toThrow(`marker at line ${line}`);
+  });
+
+  it('refuses markers git made longer with conflict-marker-size, and not a line of fewer than seven', () => {
+    const longer = conflicted(BOARD)
+      .replace('<<<<<<< HEAD', `${'<'.repeat(10)} HEAD`)
+      .replace('=======', '='.repeat(10))
+      .replace('>>>>>>> feature', `${'>'.repeat(10)} feature`);
+    expect(longer).toMatch(/^<{10} HEAD$/m);
+    expect(() => boardText(longer)).toThrow(/merge conflict marker at line \d+/);
+    expect(() => importKicadBoard(longer, { projectId: 'p', path: 'bad.kicad_pcb' })).toThrow(/merge conflict marker at line \d+/);
+    expect(() => boardText('(kicad_pcb (version 20240108)\n<<<<<< six is no marker\n)\n')).not.toThrow();
   });
 
   it('reads a board saved with Windows line endings, and still refuses a damaged one', () => {
