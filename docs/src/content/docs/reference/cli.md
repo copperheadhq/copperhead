@@ -198,6 +198,7 @@ Shows what the after side changes relative to the before side, as the placement 
 - **Each side** is a `.kicad_pcb` file, a board at a git revision written `<rev>:<path>`, or a layout input.
 - **The after side** may instead be a candidate produced against the before side. A candidate's block layouts are read from `--blocks`, or else from the candidate's own directory.
 - **Boards are imported first** into layout inputs, with identifiers derived from each part's schematic symbol path, or from its KiCad identifier for a part placed only on the board, so renumbering a part doesn't make it look removed and added. Both sides derive identifiers under one project, the first board's file name unless `--project` names another.
+- **A pad's layers count as a set.** KiCad lists them in a different order from version to version (an SMD pad that KiCad 8 writes as `F.Cu F.Paste F.Mask` is `F.Cu F.Mask F.Paste` when KiCad 10 saves it), so the import puts copper first and the other layers in name order, and a board saved by another version doesn't show its footprints as changed for that reason.
 - **Anything the import can't represent faithfully** is listed in the layout input's `lossy` field and printed on standard error as `note:` lines, so `--json` output stays a single placement diff record.
 
 It prints one line per changed part:
