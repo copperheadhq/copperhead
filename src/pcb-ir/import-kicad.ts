@@ -110,7 +110,7 @@ function ringOf(points: Pt[]): Array<{ x: number; y: number }> | undefined {
  * its order when hashed, so without this, reordering the edge cuts of the same
  * board would change its layout input.
  */
-function boardRing(points: Pt[]): Array<{ x: number; y: number }> | undefined {
+function boardRing(points: Pt[]): { ring: Array<{ x: number; y: number }>; twiceArea: bigint } | undefined {
   let ring = distinctPoints(points);
   if (ring.length < 3) return undefined;
   let twiceArea = 0n;
@@ -126,38 +126,77 @@ function boardRing(points: Pt[]): Array<{ x: number; y: number }> | undefined {
     const [kx, ky] = ring[k]!;
     if (x < kx || (x === kx && y < ky)) k = i;
   });
-  return [...ring.slice(k), ...ring.slice(0, k)].map(xy);
+  return { ring: [...ring.slice(k), ...ring.slice(0, k)].map(xy), twiceArea: twiceArea < 0n ? -twiceArea : twiceArea };
 }
 
-/** Points along an arc, no chord farther than `tolerance` from the curve. */
-function sampleArc(start: Pt, mid: Pt, end: Pt, tolerance: number): Pt[] {
+interface Edge {
+  start: Pt;
+  end: Pt;
+  arc?: { center: Pt; radius: number; side: 1 | -1 };
+}
+
+interface EdgePath {
+  points: Pt[];
+  edges: Edge[];
+}
+
+function polygonPath(points: Pt[]): EdgePath {
+  return { points, edges: points.map((start, i) => ({ start, end: points[(i + 1) % points.length]! })) };
+}
+
+/** Sample the exported arc, but keep its true geometry for topology checks. */
+function sampleArc(start: Pt, mid: Pt, end: Pt, tolerance: number): EdgePath {
   const c = arcCircle(start, mid, end);
-  if (!c) return [start, end];
+  if (!c) return { points: [start, end], edges: [{ start, end }] };
+  const direction = c.forward ? 1 : -1;
   const step = c.r > tolerance ? 2 * Math.acos(1 - tolerance / c.r) : Math.PI / 2;
   const n = Math.max(2, Math.ceil(c.sweep / step));
-  const out: Pt[] = [start];
+  const points: Pt[] = [start];
   for (let k = 1; k < n; k++) {
-    const a = c.a0 + (c.forward ? 1 : -1) * (c.sweep * k) / n;
-    out.push([Math.round(c.ux + c.r * Math.cos(a)), Math.round(c.uy + c.r * Math.sin(a))]);
+    const a = c.a0 + direction * (c.sweep * k) / n;
+    points.push([Math.round(c.ux + c.r * Math.cos(a)), Math.round(c.uy + c.r * Math.sin(a))]);
   }
-  out.push(end);
-  return out;
+  points.push(end);
+
+  // Split at vertical extrema. On each piece a horizontal ray has at most one
+  // intersection, on the side of the circle given by the piece's midpoint.
+  const breaks = [{ angle: 0, point: start }, { angle: c.sweep, point: end }];
+  const turn = 2 * Math.PI;
+  for (const side of [1, -1]) {
+    const extreme = side === 1 ? Math.PI / 2 : 3 * Math.PI / 2;
+    const angle = ((direction * (extreme - c.a0)) % turn + turn) % turn;
+    if (0 < angle && angle < c.sweep) breaks.push({ angle, point: [c.ux, c.uy + side * c.r] });
+  }
+  breaks.sort((a, b) => a.angle - b.angle);
+  const edges = breaks.slice(1).map((b, i): Edge => {
+    const a = breaks[i]!;
+    const midpoint = c.a0 + direction * (a.angle + b.angle) / 2;
+    return {
+      start: a.point,
+      end: b.point,
+      arc: { center: [c.ux, c.uy], radius: c.r, side: Math.cos(midpoint) < 0 ? -1 : 1 },
+    };
+  });
+  return { points, edges };
 }
 
-function polygonArea(ring: Pt[]): number {
-  let a = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i]!;
-    const [x2, y2] = ring[(i + 1) % ring.length]!;
-    a += x1 * y2 - x2 * y1;
+/** KiCad's valid closed Edge.Cuts rings do not intersect, so one vertex identifies a contained ring. */
+function insideRing({ x, y }: { x: number; y: number }, edges: Edge[]): boolean {
+  let inside = false;
+  for (const { start: [ax, ay], end: [bx, by], arc } of edges) {
+    if ((ay > y) === (by > y)) continue;
+    const crossing = arc
+      ? arc.center[0] + arc.side * Math.sqrt(Math.max(0, arc.radius ** 2 - (y - arc.center[1]) ** 2))
+      : ax + ((y - ay) * (bx - ax)) / (by - ay);
+    if (x < crossing) inside = !inside;
   }
-  return Math.abs(a / 2);
+  return inside;
 }
 
 /** Closed rings from edge-cut drawings, chained end to end. */
-function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: boolean; unsupported: string[] } {
-  const rings: Pt[][] = [];
-  const edges: Pt[][] = [];
+function edgeRings(root: List, tolerance: number): { rings: EdgePath[]; complete: boolean; unsupported: string[] } {
+  const rings: EdgePath[] = [];
+  const edges: EdgePath[] = [];
   const unsupported = new Set<string>();
   for (const node of root) {
     if (!isList(node) || typeof node[0] !== 'string' || !node[0].startsWith('gr_')) continue;
@@ -166,27 +205,30 @@ function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: bo
     if (kind === 'gr_rect') {
       const [x1, y1] = pt(child(node, 'start'));
       const [x2, y2] = pt(child(node, 'end'));
-      rings.push([
+      rings.push(polygonPath([
         [Math.min(x1, x2), Math.min(y1, y2)],
         [Math.max(x1, x2), Math.min(y1, y2)],
         [Math.max(x1, x2), Math.max(y1, y2)],
         [Math.min(x1, x2), Math.max(y1, y2)],
-      ]);
+      ]));
     } else if (kind === 'gr_poly') {
-      rings.push(children(child(node, 'pts') ?? [], 'xy').map(pt));
+      rings.push(polygonPath(children(child(node, 'pts') ?? [], 'xy').map(pt)));
     } else if (kind === 'gr_circle') {
       const c = pt(child(node, 'center'));
       const e = pt(child(node, 'end'));
       const r = Math.hypot(e[0] - c[0], e[1] - c[1]);
       const n = Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - tolerance / Math.max(r, tolerance)))));
-      rings.push(
-        Array.from({ length: n }, (_, k) => [
-          Math.round(c[0] + r * Math.cos((2 * Math.PI * k) / n)),
-          Math.round(c[1] + r * Math.sin((2 * Math.PI * k) / n)),
-        ]) as Pt[],
-      );
+      const points = Array.from({ length: n }, (_, k): Pt => [
+        Math.round(c[0] + r * Math.cos((2 * Math.PI * k) / n)),
+        Math.round(c[1] + r * Math.sin((2 * Math.PI * k) / n)),
+      ]);
+      const start: Pt = [c[0], c[1] - r];
+      const end: Pt = [c[0], c[1] + r];
+      rings.push({ points, edges: ([-1, 1] as const).map((side) => ({ start, end, arc: { center: c, radius: r, side } })) });
     } else if (kind === 'gr_line') {
-      edges.push([pt(child(node, 'start')), pt(child(node, 'end'))]);
+      const start = pt(child(node, 'start'));
+      const end = pt(child(node, 'end'));
+      edges.push({ points: [start, end], edges: [{ start, end }] });
     } else if (kind === 'gr_arc' && child(node, 'mid')) {
       edges.push(sampleArc(pt(child(node, 'start')), pt(child(node, 'mid')), pt(child(node, 'end')), tolerance));
     } else {
@@ -199,18 +241,21 @@ function edgeRings(root: List, tolerance: number): { rings: Pt[][]; complete: bo
   let complete = true;
   const pool = edges.slice();
   while (pool.length) {
-    const chain = pool.shift()!.slice();
+    const first = pool.shift()!;
+    const chain = first.points.slice();
+    const chainEdges = first.edges.slice();
     let closed = same(chain[0]!, chain[chain.length - 1]!);
     while (!closed) {
       const tail = chain[chain.length - 1]!;
-      const i = pool.findIndex((e) => same(e[0]!, tail) || same(e[e.length - 1]!, tail));
+      const i = pool.findIndex(({ points: p }) => same(p[0]!, tail) || same(p[p.length - 1]!, tail));
       if (i < 0) break;
       const e = pool.splice(i, 1)[0]!;
-      const next = same(e[0]!, tail) ? e : e.slice().reverse();
+      const next = same(e.points[0]!, tail) ? e.points : e.points.slice().reverse();
       chain.push(...next.slice(1));
+      chainEdges.push(...e.edges);
       closed = same(chain[0]!, chain[chain.length - 1]!);
     }
-    if (closed) rings.push(chain.slice(0, -1));
+    if (closed) rings.push({ points: chain.slice(0, -1), edges: chainEdges });
     else complete = false;
   }
   return { rings, complete, unsupported: [...unsupported].sort() };
@@ -580,18 +625,25 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
     } as Zone;
   });
 
-  // The board outline: the largest edge-cut ring, and the others as cutouts.
+  // RFC 11 has one board outline. Keep the largest ring and the cutouts it encloses.
   const { rings, complete, unsupported } = edgeRings(root, tolerance);
   if (!complete) notes.add('edge cuts that do not close into rings are not imported');
   if (unsupported.length) notes.add(`edge cuts drawn as ${unsupported.join(', ')} are not imported`);
-  rings.sort((a, b) => polygonArea(b) - polygonArea(a));
-  const outline = rings[0] ? boardRing(rings[0]) : undefined;
-  if (!outline) throw new Error(`${options.path}: no closed board outline on Edge.Cuts`);
-  const cutouts = rings
+  const outlines = rings.flatMap(({ points, edges }) => {
+    const canonicalRing = boardRing(points);
+    return canonicalRing ? [{ ...canonicalRing, edges }] : [];
+  });
+  outlines.sort((a, b) => {
+    if (a.twiceArea !== b.twiceArea) return a.twiceArea > b.twiceArea ? -1 : 1;
+    return a.ring[0]!.x - b.ring[0]!.x || a.ring[0]!.y - b.ring[0]!.y;
+  });
+  const outer = outlines[0];
+  if (!outer) throw new Error(`${options.path}: no closed board outline on Edge.Cuts`);
+  const cutouts = outlines
     .slice(1)
-    .map((r) => boardRing(r))
-    .filter((r): r is NonNullable<typeof r> => !!r)
-    .map((r) => ({ outline: r as never }));
+    .filter(({ ring }) => insideRing(ring[0]!, outer.edges))
+    .map(({ ring }) => ({ outline: ring as never }));
+  if (cutouts.length < outlines.length - 1) notes.add('additional disconnected board outlines are not imported');
   const thickness = atom(child(child(root, 'general') ?? [], 'thickness'), 1);
 
   return {
@@ -603,7 +655,7 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
     packs: [],
     board: {
       unit: 'nm',
-      outline: outline as never,
+      outline: outer.ring as never,
       ...(cutouts.length && { cutouts }),
       ...(thickness && { thickness: mmQuantity(thickness)! }),
       arc_tolerance: tolerance,

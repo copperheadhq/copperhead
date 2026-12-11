@@ -94,6 +94,53 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.outline[0]).toEqual({ x: 0, y: 0 });
   });
 
+  it('keeps an enclosed cutout but reports a separate board outline as lossy', () => {
+    const outer = board.slice(board.indexOf('\t(gr_rect'), board.indexOf('\t(segment'));
+    const cutout = '\t(gr_rect (start 5 5) (end 7 7) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))\n';
+    const separateBoard = cutout.replace('(start 5 5) (end 7 7)', '(start 40 0) (end 70 20)');
+    const outlines = imported(board.replace(outer, separateBoard + outer + cutout)).board;
+
+    expect(outlines.outline).toEqual(li.board.outline);
+    expect(outlines.cutouts).toEqual(imported(board.replace(outer, outer + cutout)).board.cutouts);
+    expect(outlines.cutouts).toHaveLength(1);
+    expect(outlines.lossy).toContain('additional disconnected board outlines are not imported');
+  });
+
+  it.each([
+    '(gr_circle (center 0 0) (end 10 0) (layer Edge.Cuts))',
+    '(gr_arc (start 10 0) (mid 0 10) (end -10 0) (layer Edge.Cuts))\n' +
+      '(gr_line (start -10 0) (end 10 0) (layer Edge.Cuts))',
+    '(gr_arc (start -10 0) (mid 0 10) (end 10 0) (layer Edge.Cuts))\n' +
+      '(gr_line (start -10 0) (end 10 0) (layer Edge.Cuts))',
+  ])('keeps a cutout near a curved board edge despite coarse outline sampling', (outer) => {
+    const shape = `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      ${outer}
+      (gr_rect (start -9 3) (end -8 4) (layer Edge.Cuts))
+    )`;
+    const result = importKicadBoard(shape, { projectId: 'curved', path: 'curved.kicad_pcb', arcTolerance: 1_000_000 });
+
+    expect(result.board.cutouts).toHaveLength(1);
+    expect(result.board.lossy).not.toContain('additional disconnected board outlines are not imported');
+  });
+
+  it('reports an outline inside an outward recess as disconnected', () => {
+    const shape = `(kicad_pcb
+      (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+      (gr_arc (start -10 0) (mid 0 10) (end 10 0) (layer Edge.Cuts))
+      (gr_line (start 10 0) (end 15 0) (layer Edge.Cuts))
+      (gr_line (start 15 0) (end 15 20) (layer Edge.Cuts))
+      (gr_line (start 15 20) (end -15 20) (layer Edge.Cuts))
+      (gr_line (start -15 20) (end -15 0) (layer Edge.Cuts))
+      (gr_line (start -15 0) (end -10 0) (layer Edge.Cuts))
+      (gr_rect (start -9 3) (end -8 4) (layer Edge.Cuts))
+    )`;
+    const result = importKicadBoard(shape, { projectId: 'recess', path: 'recess.kicad_pcb', arcTolerance: 1_000_000 });
+
+    expect(result.board.cutouts).toBeUndefined();
+    expect(result.board.lossy).toContain('additional disconnected board outlines are not imported');
+  });
+
   it('knows routing by its KiCad identifier, or else by its content, never by file order', () => {
     const lines = board.split('\n');
     const s1 = lines.find((l) => l.startsWith('\t(segment (start 19.225 7)'))!;
