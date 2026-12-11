@@ -561,6 +561,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-20.5** The text view of the RFC's published diff equals the example in RFC 11 Section 14.4, line for line.
 - **AC-20.6** `pcb textconv` prints one fact per line; moving one footprint changes exactly one line, reordering footprints in the file changes none, a changed trace width or via changes its net's line, and a circular edge cut reports its full extent.
 - **AC-20.7** `pcb diff` and `pcb textconv` make no LLM, network, or kicad-cli call, and write nothing.
+- **AC-20.8** `pcb textconv` and `pcb diff` refuse a board that is cut off (its parentheses do not balance) or holds unresolved merge conflict markers, on either side of a diff and at a git revision too: they exit 1, print no listing or comparison, and name the file or `<rev>:<path>` and the cause, instead of working from the part that parsed.
 
 ### AC-21 · KiCad board import (change: add-pcb-import)
 
