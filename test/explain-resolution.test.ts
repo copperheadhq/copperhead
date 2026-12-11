@@ -126,4 +126,16 @@ describe('explainQuery resolution order', () => {
     expect(res.hit.sharedWith).toEqual(['9']);
     expect(formatExplain(res)).toContain('also U1 pin(s) 9 (same name, same net)');
   });
+
+  it('does not infer that two same-named pins share a net when both nets are unknown', async () => {
+    reader.symbols = [sym('U1')];
+    reader.pins = [pin('U1', '6', 'NC', null), pin('U1', '7', 'NC', null)];
+
+    const res = await explainQuery(repo, 'U1.NC');
+    expect(res).toMatchObject({ ok: false, error: 'U1 pins 6, 7 are named NC: use U1.<number>' });
+    expect(await explainQuery(repo, 'U1.7')).toMatchObject({
+      ok: true,
+      hit: { kind: 'pin', number: '7', net: null },
+    });
+  });
 });
