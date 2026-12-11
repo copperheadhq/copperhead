@@ -22,7 +22,7 @@
 - **THEN** it exits non-zero with a clear message and no stack trace
 
 ### Requirement: `init` is idempotent and protects hand edits
-Re-running `init` SHALL exit 0 and change no hand-edited file; with modified docs and no `--force`, it SHALL refuse and list what it would overwrite.
+Re-running `init` SHALL exit 0 and change no hand-edited file; with modified docs and no `--force`, it SHALL refuse and list what it would overwrite. A doc that differs from what `init` wrote only in its line endings SHALL NOT count as modified.
 
 #### Scenario: Idempotent re-run (AC-1.4)
 - **WHEN** `init` runs twice on the same unchanged repo
@@ -31,6 +31,12 @@ Re-running `init` SHALL exit 0 and change no hand-edited file; with modified doc
 #### Scenario: Refusal without --force (AC-1.4)
 - **WHEN** a generated doc has been hand-edited and `init` runs without `--force`
 - **THEN** it refuses and lists the files it would overwrite
+
+#### Scenario: Line endings are not an edit (AC-1.4)
+- **WHEN** the generated docs have been checked out with CRLF line endings (git's `core.autocrlf` on Windows) and `init` runs without `--force`
+- **THEN** it exits 0 and refuses nothing
+- **AND WHEN** one of those docs also holds a hand edit
+- **THEN** only that doc is refused
 
 ### Requirement: Drift check
 `check_drift` SHALL compare the BOM.md and PINOUT.md tables against the parsed schematic and report each mismatch as `{ doc, claim, actual }`; any `do` run that changes a value referenced by a doc MUST update that doc in the same run.
