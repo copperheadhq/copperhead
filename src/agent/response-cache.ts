@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn } from './types.js';
 
@@ -78,10 +78,17 @@ export class CachingProvider implements Provider {
     if (existsSync(file)) {
       try {
         const cached = JSON.parse(await readFile(file, 'utf8')) as Turn;
-        this.hits++;
-        this.log?.(`llm-cache: replayed a cached response (hit #${this.hits}, no tokens spent)`);
-        // Report zero usage: replaying a cached turn costs nothing.
-        return { ...cached, usage: { inputTokens: 0, outputTokens: 0 } };
+        // Older Claude Code providers could return this synthetic SDK error as
+        // a turn. Preserve real replies that quote the prefix and other providers' entries.
+        if (this.name === 'claude-code' && cached.text?.startsWith('API Error:') && cached.toolCalls?.length === 0
+          && cached.usage?.inputTokens === 0 && cached.usage?.outputTokens === 0) {
+          await rm(file, { force: true });
+        } else {
+          this.hits++;
+          this.log?.(`llm-cache: replayed a cached response (hit #${this.hits}, no tokens spent)`);
+          // Report zero usage: replaying a cached turn costs nothing.
+          return { ...cached, usage: { inputTokens: 0, outputTokens: 0 } };
+        }
       } catch {
         // corrupt/partial cache file — fall through and regenerate
       }

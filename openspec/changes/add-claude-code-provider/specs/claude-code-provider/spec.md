@@ -67,6 +67,18 @@ When the model's reply does not contain a parseable tool-call JSON object, the p
 #### Scenario: Unparseable tool block
 - **WHEN** a `claude-code` turn returns text that is not a valid tool-call JSON object
 - **THEN** `chat()` returns a `Turn` with that text and an empty `toolCalls` array, and does not throw
+
+### Requirement: SDK failure results are provider errors
+The provider SHALL reject a result marked `is_error` regardless of its subtype or subprocess exit status. It SHALL exclude assistant error blocks from model output. On a successful turn, it SHALL retain partial assistant text reported with `max_output_tokens`.
+
+#### Scenario: Synthetic API error on a clean SDK exit
+- **WHEN** the SDK yields a synthetic assistant API error and a result marked `is_error`, and its stream ends cleanly
+- **THEN** the provider reports a provider failure with the SDK error detail and the response cache writes no turn
+
+#### Scenario: A previously cached synthetic error is encountered
+- **WHEN** a Claude Code cache entry has an `API Error:` prefix, zero token usage, and no tool calls
+- **THEN** the cache discards that entry and requests the turn from the provider
+
 ### Requirement: Fabricated tool results are discarded
 When the model's reply continues past its tool calls in the harness's own transcript format (a line holding only `[result of <tool>]` or `[user]`), the provider SHALL treat everything from that line on as fabricated: it SHALL dispatch only the tool calls before it, SHALL NOT return the discarded text as assistant content, and SHALL return a notice naming the number of discarded blocks and tool calls, which the loop sends to the model after the real tool results. The discarded text SHALL be recorded in the transcript. A skill's sub-run SHALL send the same notice and record the same event. A marker inside a JSON string value, or not alone on its line, SHALL NOT cut the reply.
 
