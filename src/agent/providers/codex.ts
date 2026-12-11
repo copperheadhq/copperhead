@@ -73,6 +73,14 @@ export class CodexProvider implements Provider {
     this.client = options.client;
   }
 
+  /** Return a fresh CodexProvider with its own thread and message cursor for a nested sub-run. */
+  isolated(): Provider {
+    return new CodexProvider({
+      ...(this.model ? { model: this.model } : {}),
+      client: this.client,
+    });
+  }
+
   async chat(messages: Msg[], tools: ToolSchema[], _opts: ChatOpts = {}): Promise<Turn> {
     const generation = this.generation;
     const aborter = new AbortController();

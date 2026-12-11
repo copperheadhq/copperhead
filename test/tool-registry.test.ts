@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { execa } from 'execa';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { availableTools, dispatchTool, dispatchToolResult, registry, runSkillSubRun } from '../src/agent/tools.js';
 import { flatten } from '../src/agent/envelope.js';
-import { defineSkill } from '../src/capabilities/define.js';
+import { defineSkill, type CatalogTool } from '../src/capabilities/define.js';
 import { ToolRegistry } from '../src/agent/registry.js';
 import {
   runSkill,
@@ -17,7 +18,11 @@ import {
   formatSkillEnvelope,
 } from '../src/commands/skill.js';
 import { parseToolCalls } from '../src/agent/providers/tool-protocol.js';
-import type { Msg, Provider, Turn } from '../src/agent/types.js';
+import { CodexProvider } from '../src/agent/providers/codex.js';
+import { ClaudeCodeProvider } from '../src/agent/providers/claude-code.js';
+import { CursorProvider } from '../src/agent/providers/cursor.js';
+import { CachingProvider } from '../src/agent/response-cache.js';
+import type { Msg, Provider, ToolSchema, Turn } from '../src/agent/types.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { loadConfig } from '../src/config.js';
 import { Transcript } from '../src/agent/transcript.js';
@@ -77,6 +82,36 @@ const reportTurn = (): Turn => ({
   usage: { inputTokens: 1, outputTokens: 1 },
 });
 
+/** Temporarily stub `run_erc` and `run_drc` so skill tests run deterministically without `kicad-cli`. */
+async function withStubbedChecks<T>(
+  fn: () => Promise<T>,
+  overrides: { erc?: CatalogTool['handler']; drc?: CatalogTool['handler'] } = {},
+): Promise<T> {
+  const erc = registry.get('run_erc');
+  const drc = registry.get('run_drc');
+  if (erc?.kind !== 'tool' || drc?.kind !== 'tool') throw new Error('missing check tools');
+  const origErc = erc.handler;
+  const origDrc = drc.handler;
+  try {
+    erc.handler =
+      overrides.erc ??
+      (async (runCtx) => {
+        runCtx.lastErc = { ok: true, source: 'erc', violations: [] };
+        return { ok: true, summary: 'ERC: clean', viewHint: 'diagnostic' };
+      });
+    drc.handler =
+      overrides.drc ??
+      (async (runCtx) => {
+        runCtx.lastDrc = { ok: true, source: 'drc', violations: [] };
+        return { ok: true, summary: 'DRC: clean', viewHint: 'diagnostic' };
+      });
+    return await fn();
+  } finally {
+    erc.handler = origErc;
+    drc.handler = origDrc;
+  }
+}
+
 describe('tool-registry catalog', () => {
   it('exposes a positive protocol version and rejects duplicate names', () => {
     expect(registry.protocolVersion).toBeGreaterThanOrEqual(1);
@@ -99,23 +134,112 @@ describe('tool-registry catalog', () => {
     }
   });
 
-  it('unknown name is unavailable; dispatch of generate_report is a skill', async () => {
+  it('unknown name is unavailable; dispatch of generate_report runs its own checks even after parent checks', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        const miss = await dispatchToolResult(ctx, 'not_a_tool', {});
+        expect(miss.error?.kind).toBe('unavailable');
+        const skill = registry.get('generate_report');
+        expect(skill?.kind).toBe('skill');
+        ctx.lastErc = { ok: true, source: 'erc', violations: [] };
+        ctx.lastDrc = { ok: true, source: 'drc', violations: [] };
+        ctx.lastDrift = 'drift: clean';
+        const provider = new ScriptedProvider([reportTurn()]);
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, {
+          provider,
+        });
+        expect(env.ok).toBe(true);
+        expect(provider.calls).toBe(1);
+        expect(env.detail).toContain('run_erc:');
+        expect(env.detail).toContain('run_drc:');
+        expect(env.detail).toContain('check_drift:');
+        expect(env.detail).toContain('list_nets:');
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
+  it('generate_report stays incomplete when a required check returns a typed error, even with parent results set', async () => {
+    await withStubbedChecks(
+      async () => {
+        const { repo, cleanup } = await tempFixtureRepo();
+        try {
+          await runInit({ repoRoot: repo });
+          const ctx = await makeCtx(repo);
+          ctx.lastErc = { ok: true, source: 'erc', violations: [] };
+          ctx.lastDrc = { ok: true, source: 'drc', violations: [] };
+          ctx.lastDrift = 'drift: clean';
+          const provider = new ScriptedProvider([reportTurn()]);
+          const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider });
+          expect(env.ok).toBe(false);
+          expect(env.summary).toBe('design report incomplete');
+          expect(provider.calls).toBe(8);
+          expect(env.detail).toContain('run_erc:');
+          expect(env.detail).toContain('kicad-cli crashed');
+        } finally {
+          await cleanup();
+        }
+      },
+      {
+        erc: async () => {
+          throw new Error('kicad-cli crashed');
+        },
+      },
+    );
+  });
+
+  it('generate_report completes in one turn when checks return ok: false without a typed error', async () => {
+    await withStubbedChecks(
+      async () => {
+        const { repo, cleanup } = await tempFixtureRepo();
+        try {
+          await runInit({ repoRoot: repo });
+          const ctx = await makeCtx(repo);
+          const provider = new ScriptedProvider([reportTurn(), reportTurn()]);
+          const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider });
+          expect(env.ok).toBe(true);
+          expect(env.summary).toBe('design report');
+          expect(provider.calls).toBe(1);
+          expect(env.detail).toContain('ERC: 2 violation(s)');
+          expect(env.detail).toContain('DRC: 1 violation(s)');
+        } finally {
+          await cleanup();
+        }
+      },
+      {
+        erc: async (runCtx) => {
+          runCtx.lastErc = { ok: false, source: 'erc', violations: [] };
+          return { ok: false, summary: 'ERC: 2 violation(s)', detail: 'unconnected pin', viewHint: 'diagnostic' };
+        },
+        drc: async (runCtx) => {
+          runCtx.lastDrc = { ok: false, source: 'drc', violations: [] };
+          return { ok: false, summary: 'DRC: 1 violation(s)', detail: 'clearance', viewHint: 'diagnostic' };
+        },
+      },
+    );
+  });
+
+  it('a skill whose own isComplete is already satisfied skips provider calls', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
       await runInit({ repoRoot: repo });
       const ctx = await makeCtx(repo);
-      const miss = await dispatchToolResult(ctx, 'not_a_tool', {});
-      expect(miss.error?.kind).toBe('unavailable');
-      const skill = registry.get('generate_report');
-      expect(skill?.kind).toBe('skill');
-      ctx.lastErc = { ok: true, source: 'erc', violations: [] };
-      ctx.lastDrc = { ok: true, source: 'drc', violations: [] };
-      ctx.lastDrift = 'drift: clean';
-      const provider = new ScriptedProvider([reportTurn()]);
-      const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, {
-        provider,
+      const skill = defineSkill({
+        schema: { name: 'already_done', description: 'test', parameters: { type: 'object', properties: {} } },
+        version: 1,
+        viewHint: 'diagnostic',
+        tools: ['list_nets'],
+        maxTurns: 2,
+        prompt: () => '',
+        isComplete: () => true,
       });
-      expect(env.detail ?? env.summary).toBeTruthy();
+      const provider = new ScriptedProvider([]);
+      const env = await runSkillSubRun({ ctx, skill, args: {}, provider });
+      expect(env.ok).toBe(true);
       expect(provider.calls).toBe(0);
     } finally {
       await cleanup();
@@ -257,6 +381,7 @@ describe('tool-registry catalog', () => {
       // findings is non-empty but every entry is 'no-library', the unverifiable
       // bucket. verifySchematicSymbols documents that absence of a library is
       // never a mismatch, so the tool must not report failure for "0 issue(s)".
+      if (!ctx.config.schematic) throw new Error('expected schematic path');
       await writeFile(
         path.join(repo, ctx.config.schematic),
         '(kicad_sch (version 20231120) (generator "test") (lib_symbols (symbol "NoSuchLib9x:Widget" ' +
@@ -647,6 +772,327 @@ describe('tool-registry catalog', () => {
     } finally {
       await cleanup();
     }
+  });
+
+  it('runSkillSubRun isolates CodexProvider thread and messageCursor from the outer loop (even via CachingProvider)', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'copperhead-skill-codex-cache-'));
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        const threadPrompts: Array<{ threadIndex: number; workingDirectory: string; prompt: string }> = [];
+        const threadDirs: string[] = [];
+        let threadCount = 0;
+
+        const codex = new CodexProvider({
+          client: {
+            startThread(options) {
+              const idx = threadCount++;
+              const wd = options?.workingDirectory ?? '';
+              threadDirs.push(wd);
+              return {
+                async run(prompt) {
+                  threadPrompts.push({ threadIndex: idx, workingDirectory: wd, prompt });
+                  if (idx === 0 && threadPrompts.filter((p) => p.threadIndex === 0).length === 1) {
+                    return {
+                      finalResponse: JSON.stringify({
+                        text: '',
+                        toolCalls: [{ id: 'outer-1', name: 'generate_report', arguments: '{"scope":"all"}' }],
+                      }),
+                      usage: { input_tokens: 1, output_tokens: 1 },
+                    };
+                  }
+                  if (idx === 1) {
+                    return {
+                      finalResponse: JSON.stringify({
+                        text: '',
+                        toolCalls: [
+                          { id: 'inner-1', name: 'run_erc', arguments: '{}' },
+                          { id: 'inner-2', name: 'run_drc', arguments: '{}' },
+                          { id: 'inner-3', name: 'check_drift', arguments: '{}' },
+                        ],
+                      }),
+                      usage: { input_tokens: 1, output_tokens: 1 },
+                    };
+                  }
+                  return {
+                    finalResponse: JSON.stringify({ text: 'outer done', toolCalls: [] }),
+                    usage: { input_tokens: 1, output_tokens: 1 },
+                  };
+                },
+              };
+            },
+          },
+        });
+        const cached = new CachingProvider(codex, cacheDir);
+        const outerTools: ToolSchema[] = availableTools(ctx).map((e) => e.schema);
+        const outerMessages: Msg[] = [
+          { role: 'system', content: 'OUTER_SYSTEM_PROMPT' },
+          { role: 'user', content: 'OUTER_USER_REQUEST' },
+        ];
+
+        // Outer turn 1: advances codex.messageCursor to 2.
+        const turn1 = await cached.chat(outerMessages, outerTools);
+        expect(turn1.toolCalls.map((c) => c.name)).toEqual(['generate_report']);
+
+        // Nested skill sub-run: must receive full skill system/user prompt on a fresh thread
+        // and clean up its own temp workingDirectory afterward.
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: cached });
+        expect(env.ok).toBe(true);
+        expect(threadCount).toBe(2);
+        expect(threadDirs[1]).not.toBe(threadDirs[0]);
+        await expect(access(threadDirs[1]!)).rejects.toThrow();
+        const innerPrompt = threadPrompts.find((p) => p.threadIndex === 1)!.prompt;
+        expect(innerPrompt).toContain('Copperhead system message (JSON)');
+        expect(innerPrompt).toContain('read-only design report');
+
+        // Replay sub-run via CachingProvider: increments shared hit counter on outer wrapper.
+        const envCached = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: cached });
+        expect(envCached.ok).toBe(true);
+        expect(cached.cacheHits).toBe(1);
+        expect(threadCount).toBe(2);
+
+        // Outer turn 2: thread 0 resumes with only the new tool result (must NOT replay OUTER_USER_REQUEST).
+        outerMessages.push(
+          { role: 'assistant', content: turn1.text, toolCalls: turn1.toolCalls },
+          { role: 'tool', toolCallId: 'outer-1', content: flatten(env) },
+        );
+        const turn2 = await cached.chat(outerMessages, outerTools);
+        expect(turn2.text).toBe('outer done');
+        const outerTurn2Prompt = threadPrompts.filter((p) => p.threadIndex === 0)[1]!.prompt;
+        expect(outerTurn2Prompt).toContain('"callId":"outer-1"');
+        expect(outerTurn2Prompt).not.toContain('OUTER_USER_REQUEST');
+
+        await cached.close();
+        await expect(access(threadDirs[0]!)).rejects.toThrow();
+      } finally {
+        await rm(cacheDir, { recursive: true, force: true });
+        await cleanup();
+      }
+    });
+  });
+
+  it('runSkillSubRun isolates session-resumed ClaudeCodeProvider and CursorProvider', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        const outerTools: ToolSchema[] = availableTools(ctx).map((e) => e.schema);
+
+        // ClaudeCodeProvider with sessionResume = true
+        const ccCalls: Array<{ prompt: string; resume?: string }> = [];
+        const cc = new ClaudeCodeProvider(
+          undefined,
+          (args) => {
+            ccCalls.push({
+              prompt: args.prompt,
+              ...(args.options?.resume ? { resume: args.options.resume } : {}),
+            });
+            const idx = ccCalls.length;
+            const reply =
+              idx === 2
+                ? [
+                  '```json',
+                  '{"tool":"run_erc","args":{}}',
+                  '```',
+                  '```json',
+                  '{"tool":"run_drc","args":{}}',
+                  '```',
+                  '```json',
+                  '{"tool":"check_drift","args":{}}',
+                  '```',
+                ].join('\n')
+                : 'outer reply';
+            return (async function* () {
+              yield { type: 'system', session_id: idx === 2 ? 'cc-child' : 'cc-parent' };
+              yield { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } };
+              yield { type: 'result', usage: { input_tokens: 1, output_tokens: 1 } };
+            })();
+          },
+          undefined,
+          true,
+        );
+        const ccMsgs: Msg[] = [
+          { role: 'system', content: 'OUTER_SYS' },
+          { role: 'user', content: 'OUTER_REQ' },
+        ];
+        await cc.chat(ccMsgs, outerTools);
+        const ccEnv = await dispatchToolResult(ctx, 'generate_report', {}, { provider: cc });
+        expect(ccEnv.ok).toBe(true);
+        ccMsgs.push(
+          { role: 'assistant', content: 'outer reply', toolCalls: [] },
+          { role: 'user', content: 'OUTER_FOLLOWUP' },
+        );
+        await cc.chat(ccMsgs, outerTools);
+        expect(ccCalls[0]!.resume).toBeUndefined();
+        expect(ccCalls[1]!.resume).toBeUndefined();
+        expect(ccCalls[1]!.prompt).toContain('Execute this skill');
+        expect(ccCalls[2]!.resume).toBe('cc-parent');
+        expect(ccCalls[2]!.prompt).toContain('OUTER_FOLLOWUP');
+        expect(ccCalls[2]!.prompt).not.toContain('OUTER_REQ');
+        await cc.close();
+
+        // CursorProvider with sessionResume = true
+        const curCalls: Array<{ prompt: string; resume?: string }> = [];
+        const cur = new CursorProvider(
+          undefined,
+          async (args) => {
+            curCalls.push({ prompt: args.prompt, ...(args.resume ? { resume: args.resume } : {}) });
+            const idx = curCalls.length;
+            const text =
+              idx === 2
+                ? [
+                  '```json',
+                  '{"tool":"run_erc","args":{}}',
+                  '```',
+                  '```json',
+                  '{"tool":"run_drc","args":{}}',
+                  '```',
+                  '```json',
+                  '{"tool":"check_drift","args":{}}',
+                  '```',
+                ].join('\n')
+                : 'outer reply';
+            return { text, sessionId: idx === 2 ? 'cur-child' : 'cur-parent', usage: { inputTokens: 1, outputTokens: 1 } };
+          },
+          true,
+        );
+        const curMsgs: Msg[] = [
+          { role: 'system', content: 'OUTER_SYS' },
+          { role: 'user', content: 'OUTER_REQ' },
+        ];
+        await cur.chat(curMsgs, outerTools);
+        const curEnv = await dispatchToolResult(ctx, 'generate_report', {}, { provider: cur });
+        expect(curEnv.ok).toBe(true);
+        curMsgs.push(
+          { role: 'assistant', content: 'outer reply', toolCalls: [] },
+          { role: 'user', content: 'OUTER_FOLLOWUP' },
+        );
+        await cur.chat(curMsgs, outerTools);
+        expect(curCalls[0]!.resume).toBeUndefined();
+        expect(curCalls[1]!.resume).toBeUndefined();
+        expect(curCalls[1]!.prompt).toContain('Execute this skill');
+        expect(curCalls[2]!.resume).toBe('cur-parent');
+        expect(curCalls[2]!.prompt).toContain('OUTER_FOLLOWUP');
+        expect(curCalls[2]!.prompt).not.toContain('OUTER_REQ');
+        await cur.close();
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
+  it('CachingProvider around a stateless provider reuses the same instance without closing it', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'copperhead-skill-stateless-cache-'));
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        let chats = 0;
+        let closes = 0;
+        const inner: Provider = {
+          name: 'stateless',
+          async chat() {
+            chats++;
+            return reportTurn();
+          },
+          async close() {
+            closes++;
+          },
+        };
+        const cached = new CachingProvider(inner, cacheDir);
+        expect(cached.isolated()).toBe(cached);
+
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: cached });
+        expect(env.ok).toBe(true);
+        expect(chats).toBe(1);
+        expect(closes).toBe(0);
+      } finally {
+        await rm(cacheDir, { recursive: true, force: true });
+        await cleanup();
+      }
+    });
+  });
+
+  it('a hung isolated child closes only the child provider on timeout', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      const ctx = await makeCtx(repo);
+      ctx.config.turnTimeoutMs = 10;
+      let parentCloses = 0;
+      let childCloses = 0;
+      let childCalls = 0;
+      const parent: Provider = {
+        name: 'isolated-parent',
+        async chat() {
+          throw new Error('parent chat must not be called');
+        },
+        async close() {
+          parentCloses++;
+        },
+        isolated() {
+          return {
+            name: 'isolated-child',
+            async chat() {
+              childCalls++;
+              return new Promise<Turn>(() => {});
+            },
+            async close() {
+              childCloses++;
+            },
+          };
+        },
+      };
+      const env = await dispatchToolResult(ctx, 'generate_report', {}, { provider: parent });
+      expect(env.ok).toBe(false);
+      expect(env.error?.kind).toBe('exception');
+      expect(flatten(env)).toContain('turn exceeded');
+      expect(childCalls).toBe(4);
+      // 4 watchdog timeout aborts + 1 final subProvider teardown in finally
+      expect(childCloses).toBe(5);
+      expect(parentCloses).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('an isolated child whose close() rejects still returns the completed skill envelope', async () => {
+    await withStubbedChecks(async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        await runInit({ repoRoot: repo });
+        const ctx = await makeCtx(repo);
+        let childCloseCalls = 0;
+        const parent: Provider = {
+          name: 'isolated-parent',
+          async chat() {
+            throw new Error('parent chat must not be called');
+          },
+          isolated() {
+            return {
+              name: 'isolated-child',
+              async chat() {
+                return reportTurn();
+              },
+              async close() {
+                childCloseCalls++;
+                throw new Error('cleanup failed');
+              },
+            };
+          },
+        };
+        const env = await dispatchToolResult(ctx, 'generate_report', { scope: 'all' }, { provider: parent });
+        expect(env.ok).toBe(true);
+        expect(env.summary).toBe('design report');
+        expect(childCloseCalls).toBe(1);
+      } finally {
+        await cleanup();
+      }
+    });
   });
 });
 
