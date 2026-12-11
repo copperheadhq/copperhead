@@ -275,7 +275,7 @@ describe('fill_zones', { timeout: 300_000 }, () => {
     expect(ctx.filesTouched.has(BOARD)).toBe(true);
     ctx.lastErc = { ok: true, source: 'erc', violations: [] };
     expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'refilled' })).toContain(
-      'DRC has not passed since the last board edit',
+      'DRC has not passed since the last board or design-rules edit',
     );
     expect(await dispatchTool(ctx, 'run_drc', {})).toContain('DRC: clean');
     expect(await dispatchTool(ctx, 'fill_zones', {})).toBe('the pour fills are already current; the board was not changed');
@@ -456,7 +456,7 @@ describe('a read-only skill never writes fills', { timeout: 300_000 }, () => {
     expect(ctx.lastDrc).toBeNull();
     expect(ctx.ledger.openObligations.map((o) => o.kind)).toContain('drc');
     expect(await dispatchTool(ctx, 'finish', { outcome: 'done', summary: 'drew a pour' })).toContain(
-      'DRC has not passed since the last board edit',
+      'DRC has not passed since the last board or design-rules edit',
     );
     expect(ctx.reportDrc?.ok).toBe(true);
     expect(report).toContain('only that DRC counts toward finishing');
