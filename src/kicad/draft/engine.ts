@@ -1,4 +1,4 @@
-import type { Bounds } from '../sexp.js';
+import { pinAbsolute, type Bounds } from '../sexp.js';
 import { knum, CAPTION_SIZE, type PlacementModel, type EmitSymbol, type EmitLabel, type LabelShape } from '../emit.js';
 import { strokeTextExtent, strokeTextHeight, wrapTwoLines } from '../strokefont.js';
 import { powerSymbolSource, pwrFlagSource, type ResolvedSymbol, type DraftPin } from './symsource.js';
@@ -505,20 +505,17 @@ interface Placed {
   cellH: number; // units
   /** Placement rotation, degrees CCW in symbol space (KiCad's `(at x y rot)`); `sym` is already rotated. */
   rot: number;
-  /** KiCad `(mirror y)`: the symbol flipped left-for-right before rotation (a
-   * transistor whose base must face the pin that drives it); `(mirror x)`:
-   * flipped top-to-bottom (a connector turned over to avoid a crossing).
-   * `sym` is already mirrored. */
+  /** KiCad `(mirror x|y)`: rotation is applied first, then the mirror acts on
+   * the schematic axis (`x` flips top-to-bottom, `y` flips left-for-right);
+   * `sym` is already rotated and mirrored. */
   mirror?: 'x' | 'y';
 }
 
-/** `sym` mirrored left-for-right (KiCad's `(mirror y)`), then turned by `rot`. */
-const transformSym = (sym: ResolvedSymbol, rot: number, mirror?: 'y'): ResolvedSymbol => {
-  if (!mirror) return rotatedSym(sym, rot);
-  const pins = sym.pins.map((p) => ({ ...p, x: -p.x, angle: (((180 - p.angle) % 360) + 360) % 360 }));
-  const b = sym.body ? bodyBoundsOf(sym) : null;
-  const body = b ? { minX: -b.maxX, maxX: -b.minX, minY: b.minY, maxY: b.maxY } : null;
-  return rotatedSym({ ...sym, pins, body }, rot);
+/** `sym` turned by `rot`, then mirrored across the schematic axis (`x` or `y`),
+ * matching KiCad's `SCH_SYMBOL::SetOrientation` and `pinAbsolute`. */
+export const transformSym = (sym: ResolvedSymbol, rot: number, mirror?: 'x' | 'y'): ResolvedSymbol => {
+  const rs = rotatedSym(sym, rot);
+  return mirror ? flipped(rs, mirror) : rs;
 };
 
 /**
@@ -1190,13 +1187,8 @@ function unsettledParts(model: PlacementModel, validated: ValidatedIntent): Set<
     if (!src || src.isPower) continue;
     const pins = (sym.unit && src.units?.find((u) => u.unit === sym.unit)?.pins) || src.pins;
     for (const pin of pins) {
-      let px = pin.x;
-      let py = pin.y;
-      if (sym.mirror === 'y') px = -px;
-      if (sym.mirror === 'x') py = -py;
-      const r = ((sym.at.rot % 360) + 360) % 360;
-      const [rx, ry] = r === 90 ? [-py, px] : r === 180 ? [-px, -py] : r === 270 ? [py, -px] : [px, py];
-      if (unsettledFrom(sym.at.x + rx, sym.at.y - ry)) {
+      const abs = pinAbsolute(sym.at, sym.mirror ?? null, pin);
+      if (unsettledFrom(abs.x, abs.y)) {
         out.add(sym.ref);
         break;
       }
@@ -1213,15 +1205,10 @@ function upsideDown(draft: { model: PlacementModel; report: SchematicDraftReport
   if (!sym || !src || src.pins.length !== 2) return false;
   const cls = new Map(draft.report.netClasses.map((n) => [n.name, n.class]));
   const netOf = (num: string): string | undefined => validated.intent.nets.find((n) => n.pins.includes(`${ref}.${num}`))?.name;
-  const r = ((sym.at.rot % 360) + 360) % 360;
   // drawn height of each pin, schematic y down: smaller is higher
   const ys = src.pins.map((pin) => {
-    let px = pin.x;
-    let py = pin.y;
-    if (sym.mirror === 'y') px = -px;
-    if (sym.mirror === 'x') py = -py;
-    const ry = r === 90 ? px : r === 180 ? -py : r === 270 ? -px : py;
-    return { y: sym.at.y - ry, cls: cls.get(netOf(pin.number) ?? '') };
+    const { y } = pinAbsolute(sym.at, sym.mirror ?? null, pin);
+    return { y, cls: cls.get(netOf(pin.number) ?? '') };
   });
   const [a, b] = ys as [(typeof ys)[number], (typeof ys)[number]];
   if (Math.abs(a.y - b.y) < 1e-6) return false; // lying horizontal
@@ -1276,7 +1263,7 @@ function wireCrossings(model: PlacementModel): { x: number; y: number }[] {
   return out;
 }
 
-function draftFitted(validated: ValidatedIntent, projectName: string, today: string, flips: ReadonlyMap<string, Orient>, labelled: ReadonlySet<string> = new Set()): { model: PlacementModel; report: SchematicDraftReport } {
+export function draftFitted(validated: ValidatedIntent, projectName: string, today: string, flips: ReadonlyMap<string, Orient>, labelled: ReadonlySet<string> = new Set()): { model: PlacementModel; report: SchematicDraftReport } {
   const reserves = new Map<string, { left: number; right: number }>();
   let frameSlack = 0;
   let wrapGap = 0;
@@ -1510,6 +1497,14 @@ function draftOnce(
     });
   });
   const instByKey = new Map(instances.map((i) => [i.key, i]));
+  const effectiveMirror = (inst: Instance, mirrored?: 'x' | 'y'): 'x' | 'y' | undefined =>
+    mirrored === 'y' && !inst.flip ? 'y' : inst.flip;
+  /** The symbol as KiCad draws it for `(rot, mirror)`: rotate first, then mirror in schematic space. */
+  const drawnSym = (key: string, rot: number, mirrored?: 'x' | 'y'): ResolvedSymbol => {
+    const inst = instByKey.get(key)!;
+    const base = inst.flip ? flipped(inst.sym, inst.flip) : inst.sym;
+    return transformSym(base, rot, effectiveMirror(inst, mirrored));
+  };
   /** The pin that controls a transistor (base or gate), or null for anything else. */
   const controlPinOf = (key: string): DraftPin | null => {
     const inst = instByKey.get(key);
@@ -1939,7 +1934,7 @@ function draftOnce(
         const pins = instByKey.get(key)?.sym.pins ?? [];
         if (pins.length !== 2 && !isTestPoint(key)) return null;
         for (const rot of [0, 90, 180, 270]) {
-          const rs = rotatedSym(instByKey.get(key)!.sym, rot);
+          const rs = drawnSym(key, rot);
           const near = rs.pins.find((p) => p.number === nearPin);
           if (!near) return null;
           const on = outward(near);
@@ -1978,7 +1973,7 @@ function draftOnce(
         }
         const l = leadsOf(key)!;
         if (isTestPoint(key)) {
-          const rs = rotatedSym(instByKey.get(key)!.sym, rot);
+          const rs = drawnSym(key, rot);
           const pin = rs.pins[0]!;
           const b = bodyBoundsOf(rs);
           const o = outward(pin);
@@ -2028,7 +2023,7 @@ function draftOnce(
           const inst = instByKey.get(key)!;
           // turned to hang: the body's extent across the axis and its span along it
           const rotH = orientFor(key, nearPins[chain.indexOf(key)]!, { dx: 0, dy: -dir }) ?? 0;
-          const rs = rotatedSym(inst.sym, rotH);
+          const rs = drawnSym(key, rotH);
           const b = bodyBoundsOf(rs);
           h += spanOf(key, rotH) + HANG_GAP;
           // a hung part is narrow: its body, the reference and value
@@ -3285,10 +3280,8 @@ function draftOnce(
       const placeCell = (key: string, ox: number, oy: number, rot = 0, mirrored?: 'x' | 'y'): Placed => {
         const inst = instByKey.get(key)!;
         const dims = cellDims.get(key)!;
-        // a flipped instance's symbol is flipped already; only a left-for-right
-        // mirror is applied here, and a flip is carried to the drawn symbol
-        const sym = transformSym(inst.sym, rot, mirrored === 'y' ? 'y' : undefined);
-        const mirror = mirrored === 'y' && !inst.flip ? 'y' : inst.flip;
+        const mirror = effectiveMirror(inst, mirrored);
+        const sym = drawnSym(key, rot, mirrored);
         const b = bodyBoundsOf(sym);
         return {
           part: inst.part,
@@ -3330,7 +3323,7 @@ function draftOnce(
             break;
           }
           cursor = cursor + il.dx * c.gap; // the next near lead
-          const rs = transformSym(instByKey.get(c.key)!.sym, rot, mirror);
+          const rs = drawnSym(c.key, rot, mirror);
           const near = rs.pins.find((pn) => pn.number === c.nearPin)!;
           const ox = grid(Math.round((cursor - near.x) / U));
           const oy = grid(Math.round((s.y + near.y) / U));
@@ -3403,7 +3396,7 @@ function draftOnce(
             // turned so the near lead faces the row (up for a hang that
             // drops, down for one that rises) and the far lead points away
             const rot = orientFor(key, nearPins[i]!, { dx: 0, dy: -hg.dir }) ?? 0;
-            const rs = rotatedSym(instByKey.get(key)!.sym, rot);
+            const rs = drawnSym(key, rot);
             const near = rs.pins.find((pn) => pn.number === nearPins[i])!;
             const farLead = rs.pins.find((pn) => pn.number !== nearPins[i]) ?? near;
             const span = spanOf(key, rot);
@@ -3461,7 +3454,7 @@ function draftOnce(
         const inEnd = { x: inAt.x + oi.dx * STUB * U, y: inAt.y };
         const outEnd = { x: outAt.x + oo.dx * STUB * U, y: outAt.y };
         const rot = orientFor(br.key, br.inLead, { dx: oi.dx, dy: 0 }) ?? 0;
-        const rs = rotatedSym(instByKey.get(br.key)!.sym, rot);
+        const rs = drawnSym(br.key, rot);
         const near = rs.pins.find((p) => p.number === br.inLead)!;
         const far = rs.pins.find((p) => p.number !== br.inLead)!;
         const midX = grid(Math.round((inEnd.x + outEnd.x) / 2 / U));
