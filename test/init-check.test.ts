@@ -98,7 +98,8 @@ describe('copperhead check (AC-2)', () => {
         fills: { stale: false, staleAccountsFor: 0, staleZones: [], unfilled: [] },
       });
       expect(res.drift.ok).toBe(true);
-      expect(Object.keys(res).sort()).toEqual(['constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec']);
+      expect(Object.keys(res).sort()).toEqual(['boardMissing', 'constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec']);
+      expect(res.boardMissing).toBeNull();
       expect(res.legibility.counts.error).toBe(0);
     } finally {
       await cleanup();
