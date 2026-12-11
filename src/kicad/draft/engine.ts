@@ -224,14 +224,16 @@ const PAPERS: { name: string; w: number; h: number }[] = [
   { name: 'A1', w: 841, h: 594 },
   { name: 'A0', w: 1189, h: 841 },
 ];
-const FRAME = 10;
+/** Inset of KiCad's inner frame line from the paper edge. The outer line is at
+ * 10 mm; the 2 mm between the two hold the column numbers and row letters. */
+const FRAME = 12;
 /** KiCad's default title block: a rectangle from (110, 34) to (2, 2) mm off the
- * frame's bottom-right corner, the same size on every paper. Taken as 30 mm
- * high and narrowed to half the page on small sheets, it let group boxes end
- * inside the block on A5 and A4. */
-const TITLE_STRIP = 34;
-/** The title block's width along the bottom edge, as the checker measures it. */
-const TITLE_BLOCK_W = 110;
+ * outer frame's bottom-right corner, the same size on every paper, so it rises
+ * 32 mm above the inner line. Narrowed to half the page on small sheets, it let
+ * group boxes end inside the block on A5 and A4. */
+const TITLE_STRIP = 32;
+/** The title block's width along the inner bottom line, as the checker measures it. */
+const TITLE_BLOCK_W = 108;
 /** Max pin-to-pin gap, grid units, for chaining a passive bank on one trunk
  * (#233): wide enough for two-pin parts sitting in adjacent COLUMNS (cell
  * width plus the channel, ~23 units), tight enough that a trunk never spans
@@ -4123,8 +4125,13 @@ function draftOnce(
       const w = wrapTo(usableW(p));
       const fw = fitsFrame(p, w.w, w.h, wrappedRects(w.deltas));
       if (fw.ok) return { paper: p, wrap: { ...w, kind: 'rows' }, intoStrip: fw.intoStrip };
-      // rows of mismatched heights may miss where columns of like widths fit
-      for (const budgetH of [usableH(p), usableH(p) + TITLE_STRIP - 4 * U]) {
+      // rows of mismatched heights may miss where columns of like widths fit.
+      // Each budget yields only its narrowest split, which the title block's
+      // corner can veto, so the heights between the two limits are probed too.
+      const deepest = usableH(p) + TITLE_STRIP - 4 * U;
+      const columnBudgets = [usableH(p)];
+      for (let b = usableH(p) + 2 * U; b < deepest; b += 2 * U) columnBudgets.push(b);
+      for (const budgetH of [...columnBudgets, deepest]) {
         const c = wrapColumns(budgetH);
         const fc = fitsFrame(p, c.w, c.h, wrappedRects(c.deltas));
         if (fc.ok) return { paper: p, wrap: c, intoStrip: fc.intoStrip };
