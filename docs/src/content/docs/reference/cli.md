@@ -89,7 +89,11 @@ copperhead init [--path <dir>] [--force] [--no-hooks]
 | `--force` | Overwrite generated docs that have been hand-edited. |
 | `--no-hooks` | Skip installing the git pre-commit hook. |
 
-Reports each file as `created`, `unchanged`, or `REFUSED`. Exits 1 if anything was refused, 0 otherwise.
+`init` checks that KiCad can load the selected schematic before writing docs, config, or hooks. If the schematic cannot load, `init` names it and exits 1, including with `--force`. Use `check` to review ERC and DRC findings after initialization.
+
+During this check, KiCad can create its project-local `.kicad_prl` file if it is missing.
+
+When the schematic loads, `init` reports each file as `created`, `unchanged`, or `REFUSED`. It exits 1 if any file was refused.
 
 ## `copperhead do`
 
@@ -162,7 +166,7 @@ copperhead --json explain R2.1
 
 Looks up a refdes, net, or pin in the schematic and the design docs. A refdes prints value, footprint, library id, sheet, and every pin with its net. A net prints the pins attached to it. A pin (`U1.GPIO14` or `R2.1`) prints the connected net. Unique pin names (`GPIO14`) resolve without a refdes. Matching BOM.md / PINOUT.md rows and other doc mentions are included when those files exist.
 
-Makes **no LLM calls and no network requests**. Does not require `kicad-cli` (it reads the schematic the same way `init` does).
+Makes **no LLM calls and no network requests**. Reads the schematic directly without requiring `kicad-cli`.
 
 | Exit code | Meaning |
 | --- | --- |
