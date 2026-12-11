@@ -42,6 +42,8 @@ rules of RFC 3 version 1.6, Section 4.2.
       - outline rings are normalized
       - copper on no net is listed in `lossy`
       - `pcb diff` prints the `lossy` notes on standard error
+      - a board that is cut off or holds unresolved merge conflict markers is
+        refused, naming the file and the cause
 
 ## 4. Next
 

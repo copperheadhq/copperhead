@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { damageOf } from '../kicad/damage.js';
 import { child, children, isList, parseSexp, type SexpNode } from '../kicad/sexp.js';
 import { childSpans } from '../kicad/spans.js';
 import { contentHash } from './canonical.js';
@@ -385,6 +386,8 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
   const roots = parseSexp(source);
   const root = roots.find((n): n is List => isList(n) && n[0] === 'kicad_pcb');
   if (!root) throw new Error(`${options.path}: not a KiCad board: no kicad_pcb root`);
+  const damage = damageOf(source);
+  if (damage) throw new Error(`${options.path}: not a KiCad board (${damage})`);
   const ids = new Identifiers(options.projectId);
   const tolerance = options.arcTolerance ?? 1000;
   const notes = new Set<string>();

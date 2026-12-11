@@ -199,6 +199,7 @@ Shows what the after side changes relative to the before side, as the placement 
 - **The after side** may instead be a candidate produced against the before side. A candidate's block layouts are read from `--blocks`, or else from the candidate's own directory.
 - **Boards are imported first** into layout inputs, with identifiers derived from each part's schematic symbol path, or from its KiCad identifier for a part placed only on the board, so renumbering a part doesn't make it look removed and added. Both sides derive identifiers under one project, the first board's file name unless `--project` names another.
 - **Anything the import can't represent faithfully** is listed in the layout input's `lossy` field and printed on standard error as `note:` lines, so `--json` output stays a single placement diff record.
+- **A board that is cut off or damaged is refused**: if a board's parentheses don't balance, or it holds unresolved merge conflict markers, the command exits `1` and names the file and the cause instead of comparing the part that parsed.
 
 It prints one line per changed part:
 
@@ -229,7 +230,7 @@ Prints a board one fact per line, with fields in a fixed order:
 - one line per net's routed copper, with a digest of its geometry, widths, and drills
 - one line per zone
 
-Moving one footprint changes one line, and reordering the file changes none. A changed trace width or a moved via still changes its net's line. Use it as git's diff driver:
+Moving one footprint changes one line, and reordering the file changes none. A changed trace width or a moved via still changes its net's line. A board that is cut off (its parentheses don't balance) or holds unresolved merge conflict markers is refused: the command exits `1`, prints nothing on standard output, and names the file and the cause on standard error. Use it as git's diff driver:
 
 ```bash
 echo '*.kicad_pcb diff=copperhead-pcb' >> .gitattributes
