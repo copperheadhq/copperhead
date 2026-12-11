@@ -303,6 +303,11 @@ copperhead check          (alias: copperhead verify)
     Run ERC + DRC + doc-drift check; exit non-zero on violations.
     No LLM calls. Usable as CI step / pre-commit hook.
 
+copperhead doctor [--model <model>]
+    Probe the environment and report project configuration without making
+    LLM calls or changing the project. A missing configured PCB produces
+    a non-blocking project warning naming its path.
+
 copperhead sync [--dry-run]
     Verify the entire design state for inconsistencies — doc tables vs
     schematic, constraints.json vs docs and openspec specs, PINOUT.md vs

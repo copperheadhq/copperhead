@@ -437,11 +437,16 @@ function projectCheck(config: Awaited<ReturnType<typeof loadConfig>>, repoRoot: 
       detail: 'no .copperhead/config.json (run `copperhead init` to scaffold)',
     };
   }
-  return {
-    name: 'project',
-    status: 'info',
-    detail: `schematic ${config.schematic ?? 'not wired'} · board ${config.board ?? 'not wired'}`,
-  };
+  const detail = `schematic ${config.schematic ?? 'not wired'} · board ${config.board ?? 'not wired'}`;
+  if (config.board && !existsSync(path.join(repoRoot, config.board))) {
+    return {
+      name: 'project',
+      status: 'warn',
+      detail: `${detail} (file missing)`,
+      hint: 'restore the PCB file or update the "board" path in .copperhead/config.json.',
+    };
+  }
+  return { name: 'project', status: 'info', detail };
 }
 
 export interface RunDoctorOptions {
