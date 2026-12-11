@@ -17,6 +17,10 @@
 - **WHEN** the query is `GPIO14` and only U1 has that pin name
 - **THEN** the hit kind is `pin` and the ref is `U1`
 
+#### Scenario: Matching is independent of the system locale
+- **WHEN** the query is `gpio14` under English or Turkish system locales
+- **THEN** both resolve the same pin named `GPIO14`
+
 #### Scenario: Dotted net name
 - **WHEN** the query is `VDD1.8`, no part is named `VDD1`, and a net is named `VDD1.8`
 - **THEN** the hit kind is `net` and the name is `VDD1.8`
