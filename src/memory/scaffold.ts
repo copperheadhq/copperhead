@@ -15,7 +15,10 @@ export interface InitResult {
   refused: string[];
 }
 
-const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
+// A doc that git checked out with CRLF line endings (core.autocrlf on Windows) is the doc init wrote:
+// hash it and compare it with LF endings, which is how init writes it.
+const lf = (s: string): string => s.replace(/\r\n/g, '\n');
+const sha = (s: string): string => createHash('sha256').update(lf(s)).digest('hex');
 
 async function findKicadFiles(searchRoot: string): Promise<{ sch: string | null; pcb: string | null }> {
   let sch: string | null = null;
@@ -252,7 +255,7 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
     }
     const current = await readFile(p, 'utf8');
     if (hashes[name] === sha(current)) {
-      if (current === content) {
+      if (lf(current) === content) {
         result.skipped.push(rel);
       } else if (opts.force) {
         await writeFile(p, content, 'utf8');
