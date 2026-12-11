@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": null,
+  "providers": {
+    "openai": {
+      "status": "not_run",
+      "model": "gpt-5",
+      "lastRunAt": null,
+      "lastGreenAt": null,
+      "flakeRate": 0
+    },
+    "anthropic": {
+      "status": "not_run",
+      "model": "claude",
+      "lastRunAt": null,
+      "lastGreenAt": null,
+      "flakeRate": 0
+    }
+  },
+  "criteria": {
+    "AC-3.1": {
+      "title": "net rename propagates, ERC clean, one commit, surgical diff (AC-3.7)",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null,
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-3.2": {
+      "title": "constraint reasoning moves key input to non-strapping RTC pin",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-3.3": {
+      "title": "add second RGB LED with unique refdes, valid footprint, UNVERIFIED BOM row",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-3.4": {
+      "title": "budget-violating pullup is refused, citing the budget",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null,
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-3.5": {
+      "title": "repair loop fixes ERC violation within maxRepairCycles",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null,
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-3.6": {
+      "title": "structurally forced failure rolls back to a byte-identical tree",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null,
+          "note": "awaiting first nightly CI run (prior manual pass observed on gpt-5-nano)"
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    },
+    "AC-4.1": {
+      "title": "no API key material anywhere in the tree after a real run",
+      "providers": {
+        "openai": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        },
+        "anthropic": {
+          "status": "not_run",
+          "lastRunAt": null,
+          "lastGreenAt": null,
+          "runs": 0,
+          "retries": 0,
+          "flakes": 0,
+          "evidenceDir": null
+        }
+      }
+    }
+  }
+}
