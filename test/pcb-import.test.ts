@@ -218,6 +218,31 @@ describe('diffing two boards', () => {
     expect(res.text.split('\n')[0]).toMatch(/: 1 changed$/);
     expect(res.notes).toContain('the fabrication profile is not in the board file');
   });
+
+  it('does not count the order a pad lists its layers in as a change', async () => {
+    // KiCad 8 writes an SMD pad's layers as F.Cu F.Paste F.Mask, KiCad 10 as F.Cu F.Mask F.Paste
+    const resaved = board.replaceAll('(layers "F.Cu" "F.Paste" "F.Mask")', '(layers "F.Cu" "F.Mask" "F.Paste")');
+    expect(resaved).not.toBe(board);
+    const keys = (li: LayoutInput) =>
+      Object.values(li.components)
+        .map((c) => `${c.refdes} ${c.footprint}`)
+        .sort();
+    expect(keys(imported(resaved))).toEqual(keys(imported(board)));
+
+    const dir = mkdtempSync(path.join(tmpdir(), 'pcb-diff-'));
+    writeFileSync(path.join(dir, 'old.kicad_pcb'), board);
+    writeFileSync(path.join(dir, 'new.kicad_pcb'), resaved);
+    const res = await pcbDiff(path.join(dir, 'old.kicad_pcb'), path.join(dir, 'new.kicad_pcb'));
+    expect(res.diff.components).toEqual([]);
+    expect(res.text.split('\n')[0]).toMatch(/: 0 changed$/);
+  });
+
+  it('still counts a pad that gains or loses a layer as a changed footprint', () => {
+    const noPaste = board.replaceAll('(layers "F.Cu" "F.Paste" "F.Mask")', '(layers "F.Cu" "F.Mask")');
+    const d = placementDiff(imported(board), { input: imported(noPaste) });
+    expect(d.components.length).toBeGreaterThan(0);
+    for (const r of d.components) expect(r.changes).toContain('footprint');
+  });
 });
 
 function contentHashOfBytes(text: string): string {

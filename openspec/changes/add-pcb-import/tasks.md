@@ -42,6 +42,7 @@ rules of RFC 3 version 1.6, Section 4.2.
       - outline rings are normalized
       - copper on no net is listed in `lossy`
       - `pcb diff` prints the `lossy` notes on standard error
+- [x] 3.4 A pad's layers are listed in one order, whatever order the file lists them in (AC-21.3), with a test that fails without it
 
 ## 4. Next
 

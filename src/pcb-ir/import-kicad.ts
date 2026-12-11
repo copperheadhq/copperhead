@@ -285,7 +285,10 @@ function footprintDefinition(fp: List, notes: Set<string>): Footprint {
       notes.add('pad copper of roundrect, trapezoid, chamfered, and custom pads is imported as its bounding rectangle');
     }
     const ring = ringOf(padCopper(shape, pos, rot, w, h))!;
-    const padLayers = (child(p, 'layers') ?? []).slice(1).filter((x): x is string => typeof x === 'string');
+    // KiCad lists a pad's layers in a different order from version to version (8: F.Cu F.Paste F.Mask, 10: F.Cu F.Mask F.Paste),
+    // and the order of the file must not decide a footprint's key: copper first, as listed, then the other layers by name.
+    const listed = (child(p, 'layers') ?? []).slice(1).filter((x): x is string => typeof x === 'string');
+    const padLayers = [...listed.filter((l) => l.endsWith('.Cu')), ...listed.filter((l) => !l.endsWith('.Cu')).sort()];
     if (!padLayers.length) throw new Error(`pad ${atom(p, 1) ?? '?'} of ${atom(fp, 1) ?? '?'} names no layer`);
     return {
       number: atom(p, 1) ?? '',
