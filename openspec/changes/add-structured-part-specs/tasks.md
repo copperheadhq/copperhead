@@ -1,0 +1,59 @@
+# add-structured-part-specs: Tasks
+
+Status (2026-12-09): groups 1–4 (first pass) are implemented on branch `feat/structured-part-specs`, not yet merged; their boxes record that work. Groups 5–9 (identity hardening from the part-identity research, design D8–D19) are planned and not started.
+
+## 1. Data model
+
+- [x] 1.1 `units.ts`: `parseQuantity`, `parsePercent`, `parsePpm`, `sameQuantity`; per-unit prefixes, RKM, fractions, unit-omission rule; verify with `test/parts-units.test.ts` (tables, refusals, 5000-string fuzz)
+- [x] 1.2 `categories.ts`: the registry, inference, prefix fit, `parseField`; verify with `test/parts-categories.test.ts` looping every category and field
+- [x] 1.3 `manifest.ts`: version 2 keys, type-only shape checks, version 1 untouched; verify in `test/parts-v2-manifest.test.ts`
+- [x] 1.4 `data.ts`: `checkPartData` errors and gaps; the stage-3 validator adds the errors (`test/parts-manifest.test.ts`)
+
+## 2. Render and export
+
+- [x] 2.1 `render.ts`: version 2 columns; version 1 byte-identical
+- [x] 2.2 `rows.ts`: manifest → export rows, equal to reading the render for every supplier and mode
+- [x] 2.3 `commands/export.ts`: manifest source, BOM.md fallback with note, invalid-manifest refusal, error/gap gate, `--allow-incomplete`, structured `--json`; `emitCreateJlcpcbBom` never throws; verify in `test/parts-v2-export.test.ts`
+- [x] 2.4 `bom-table.ts`: an escaped `\|` stays in its cell (`test/bom-table.test.ts`)
+
+## 3. Commands
+
+- [x] 3.1 `import.ts` + `parts import`: refdes expansion, spec reading without guessing, CSV self-check, backups, `--dry-run`, `--force`; verify in `test/parts-import.test.ts`
+- [x] 3.2 `parts check`, `parts render`; CLI exit codes end to end in `test/parts-cli.test.ts`
+
+## 4. Spec and docs
+
+- [x] 4.1 SPEC.md: §3 CLI surface, AC-19.10, AC-19.15–AC-19.20
+- [x] 4.2 README export section (and the stale "drift reads by position" note); docs site CLI reference
+- [x] 4.3 `openspec validate add-structured-part-specs` (valid; advisory long-requirement warnings only)
+
+## 5. Registry and field kinds (second pass, design D3, D4, D9, D10)
+
+- [ ] 5.1 `units.ts`: `int`, `range` (closed only; `..`, `~`, `to`, `℃`, Unicode minus) and `conditioned` (`value @ cond, cond`; per-slot kinds: quantity, percent, `T1/T2` pair, waveform enum); refusal messages give the exact rewrite; extend the unit-string table and the fuzz in `test/parts-units.test.ts`
+- [ ] 5.2 `categories.ts`: the appendix registry (new categories thermistor, varistor, relay, optocoupler, buzzer, module; discriminators; `when` and `oneOf`; per-field substitution rule); `RV` and `X` infer nothing; `test/parts-categories.test.ts` loops every category × discriminator value × field
+- [ ] 5.3 `manifest.ts`: shape checks for `tempRange`, `qualifications`, `msl`, `rohs`, `dnp`, `lifecycle`, supplier `packaging`, alternate `specs`/`tempRange`/`qualifications`, top-level `requirements` and `$schema`; version 1 untouched (`test/parts-v2-manifest.test.ts`)
+
+## 6. Consistency rules (D11–D16)
+
+- [ ] 6.1 `compare.ts`: pure three-valued comparator over registry rules (eq, atLeast, atMost, contains, enumEq, substitutes allowlist; conditions must be equal; missing gives unknown); table-driven matrix per rule in `test/parts-compare.test.ts`, including "unknown never counts as match"
+- [ ] 6.2 `manufacturers.ts`: alias and acquisition table, canonical key, output keeps the written name; `mpnKey` (NFKC, no internal whitespace, uppercase, no lookalike folding) and the lookalike warning
+- [ ] 6.3 `data.ts`: conditioned-without-condition and placeholder errors; discriminator gaps; `requirements` gate; alternate comparison errors; same-maker alternate does not close the gap; cross-entry agreement and one-LCSC-two-MPN errors; lifecycle error/warning; warnings tier in `PartDataReport`; verify in `test/parts-manifest.test.ts` and a new `test/parts-consistency.test.ts`
+- [ ] 6.4 `import.ts`: never writes a conditioned field bare (lists it instead); reads `tempRange` from a column when one field can hold it; import self-check still proves CSVs unchanged
+
+## 7. Schematic agreement (D18)
+
+- [ ] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` and the symbol's property fields; read-only; fixture with each flag
+- [ ] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pad count and passive case comparisons for version 2 manifests; absent symbol fields are not drift; verify in `test/drift.test.ts`
+
+## 8. Export, schema and determinism (D8, D17, D19)
+
+- [ ] 8.1 `rows.ts`/`bom-export.ts`: `dnp` entries carry data but order nothing; quantity only from fitted refdes; `--json` lines with refdes, alternates' per-field comparisons, `manifestSha256`; golden CSVs unchanged for every existing fixture
+- [ ] 8.2 `schema.ts` + `schemas/parts-intent.v2.schema.json`: generated from the registry; `parts schema` prints it; test fails when the committed file differs from the generated one
+- [ ] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); version 2 render names the hash; test that reordered keys and whitespace keep the hash
+
+## 9. Spec, prompts and docs
+
+- [ ] 9.1 SPEC.md: AC-19.21 (field kinds, conditioned ratings), AC-19.22 (discriminators and the registry appendix), AC-19.23 (requirements block), AC-19.24 (comparator, alternates), AC-19.25 (cross-entry agreement, MPN keys, manufacturers), AC-19.26 (schematic agreement), AC-19.27 (schema, determinism, hash); revise AC-19.15–AC-19.18 for the new keys and categories
+- [ ] 9.2 Stage-3 `draft_bom` prompt and tool description: the conditioned form, discriminators and `requirements`, so the agent writes complete entries the first time
+- [ ] 9.3 README and docs site: the manifest field reference generated from the registry; `parts schema`
+- [ ] 9.4 `openspec validate add-structured-part-specs`; `npm test`, typecheck, lint
