@@ -167,7 +167,7 @@ Makes **no LLM calls and no network requests**. Does not require `kicad-cli` (it
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The query resolved. |
-| `1` | Unknown query, missing schematic, or a read error. Nearby names are suggested when they exist. |
+| `1` | Unknown query, missing schematic, or a read error, which includes a schematic that is cut off or holds unresolved merge conflict markers. Nearby names are suggested when they exist. |
 
 With `--json`, prints `{ ok: true, hit }` or `{ ok: false, error, suggestions }`. `hit.kind` is `part`, `net`, or `pin`.
 

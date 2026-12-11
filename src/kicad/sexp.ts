@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { listEnd } from './spans.js';
 
 /**
  * Minimal READ-ONLY s-expression tooling for .kicad_sch files. This module
@@ -112,6 +113,29 @@ interface ParsedSheet {
   root: SexpNode[];
 }
 
+/**
+ * `parseSexp` is forgiving: it closes whatever is still open when the text
+ * ends and keeps stray atoms, so a schematic cut off part way, one that lost a
+ * closing parenthesis, or one with unresolved git conflict markers reads as a
+ * smaller or doubled design. KiCad refuses all three, and so does the reader,
+ * so `explain`, `score` and `init` never answer from half a file.
+ */
+function assertNoConflictMarkers(text: string, file: string): void {
+  const marker = /^(?:<{7}|>{7})(?: |$)/m.exec(text);
+  if (!marker) return;
+  const line = text.slice(0, marker.index).split('\n').length;
+  throw new Error(`not a KiCad s-expression file: ${file} (unresolved merge conflict marker at line ${line})`);
+}
+
+/** The root list opens at the first non-space character and must close. */
+function assertListCloses(text: string, file: string): void {
+  try {
+    listEnd(text, text.search(/\S/));
+  } catch {
+    throw new Error(`not a KiCad s-expression file: ${file} (unbalanced parentheses: the file is cut off or damaged)`);
+  }
+}
+
 async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
   const seen = new Set<string>();
   const out: ParsedSheet[] = [];
@@ -120,10 +144,12 @@ async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
     if (seen.has(abs)) return;
     seen.add(abs);
     const text = await readFile(abs, 'utf8');
+    assertNoConflictMarkers(text, file);
     const root = parseSexp(text)[0];
     if (root === undefined || !isList(root)) {
       throw new Error(`not a KiCad s-expression file: ${file}`);
     }
+    assertListCloses(text, file);
     out.push({ filePath: abs, sheetName, root });
     for (const sheet of children(root, 'sheet')) {
       const sub = property(sheet, 'Sheetfile') ?? property(sheet, 'Sheet file');
