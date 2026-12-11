@@ -123,13 +123,14 @@ describe('importing a KiCad board into a layout input', () => {
     expect(li.board.lossy).not.toContain('traces and vias on no net are not imported');
   });
 
-  it('keeps a zone fill out of the zone, so a refill changes nothing', () => {
+  it.each(['\n', '\r\n'])('keeps a zone fill out of the zone with %j line endings', (lineEnding) => {
     const fill = '\t\t(filled_polygon (layer "B.Cu") (pts (xy 0.5 0.5) (xy 29.5 0.5) (xy 29.5 19.5)))\n';
     const anchor = '\t\t(polygon\n\t\t\t(pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20))\n\t\t)\n';
     expect(board).toContain(anchor);
-    const refilled = imported(board.replace(anchor, anchor + fill));
-    expect(refilled.routing.zones).toEqual(li.routing.zones);
-    expect(placementDiff(li, { input: refilled }).copper).toBeUndefined();
+    const before = imported(board.replaceAll('\n', lineEnding));
+    const refilled = imported(board.replace(anchor, anchor + fill).replaceAll('\n', lineEnding));
+    expect(refilled.routing.zones).toEqual(before.routing.zones);
+    expect(placementDiff(before, { input: refilled }).copper).toBeUndefined();
   });
 
   it('keeps a zone without a KiCad identifier the same zone across a refill', () => {
@@ -193,14 +194,21 @@ describe('diffing two boards', () => {
   it('compares a board with itself at an earlier git revision', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'pcb-diff-'));
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    const boardPath = path.join(dir, 'board.kicad_pcb');
+    const lf = board.replace(/\r\n/g, '\n');
     git('init', '-q');
-    writeFileSync(path.join(dir, 'board.kicad_pcb'), board);
-    git('add', '-A');
+    writeFileSync(boardPath, lf);
+    git('-c', 'core.autocrlf=false', 'add', '-A');
     git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
-    writeFileSync(path.join(dir, 'board.kicad_pcb'), moveR1(board));
     const cwd = process.cwd();
     process.chdir(dir);
     try {
+      writeFileSync(boardPath, lf.replace(/\n/g, '\r\n'));
+      const unchanged = await pcbDiff('HEAD:board.kicad_pcb', 'board.kicad_pcb');
+      expect(unchanged.diff.components).toEqual([]);
+      expect(unchanged.diff.copper).toBeUndefined();
+
+      writeFileSync(boardPath, moveR1(lf));
       const res = await pcbDiff('HEAD:board.kicad_pcb', 'board.kicad_pcb');
       expect(res.text.split('\n')[0]).toMatch(/^diff [0-9a-f]{8} -> input [0-9a-f]{8}: 1 changed$/);
       expect(res.diff.components[0]!.refdes).toBe('R1');
