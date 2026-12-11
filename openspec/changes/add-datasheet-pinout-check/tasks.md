@@ -21,5 +21,5 @@
 
 ## 5. Spec and verification
 
-- [ ] 5.1 Add AC-23 (datasheet pinout check) to `openspec/specs/SPEC.md`, one bullet per requirement above; verify `openspec validate add-datasheet-pinout-check` passes.
+- [ ] 5.1 Add AC-24 (datasheet pinout check; AC-23 is reserved by add-part-verification) to `openspec/specs/SPEC.md`, one bullet per requirement above; verify `openspec validate add-datasheet-pinout-check` passes.
 - [ ] 5.2 Run `npm run typecheck`, `npm run build` and `npm test`; all pass except tests that fail the same way on main for environmental reasons (no kicad-cli or no installed libraries), named in the PR.

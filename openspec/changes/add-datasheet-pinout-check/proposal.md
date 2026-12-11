@@ -26,6 +26,6 @@ _None._
 
 - **Code**: `src/kicad/parts/manifest.ts` (the `pinout` shape and its parse findings), new `src/kicad/parts/pinout.ts` (citation and role checks, variant suggestion), `src/kicad/parts/validate.ts` (calls it per entry; `ValidateOptions` gains the repo root, and `SymbolResolverLike` gains a listing of a library's symbol names), `src/kicad/draft/symsource.ts` (`SymbolSource` implements the listing from its existing library cache), `src/kicad/parts/stage.ts` (passes the repo root to the validator), `src/agent/tools.ts` (`draft_bom` description documents the record), `src/commands/create.ts` (stage-3 prompt line).
 - **Tests**: `test/parts-pinout.test.ts` with the crystal cases from #472 and the GND23/GND24 swap, on the stub resolvers the manifest tests already use, extended with the library listing; existing manifest tests unchanged.
-- **Docs**: SPEC.md gains AC-23.
+- **Docs**: SPEC.md gains AC-24 (AC-23 is reserved by add-part-verification).
 - **Unchanged contracts**: everything is local file reads, so `check`/`verify` stay LLM-free and network-free; spec gating, the verification gate, the obligations ledger and secrets handling are untouched; no KiCad file is written; no new dependency.
 - **Relation to other changes**: complements `add-part-research-tools`, whose `fetch_datasheet` cache (`.copperhead/datasheets/` with `.pdf.txt` beside each PDF) is the expected citation target, but does not depend on it: a datasheet committed by hand with its text works the same.
