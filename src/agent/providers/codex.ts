@@ -18,7 +18,10 @@ type CodexThreadOptions = Pick<
 type CodexTurnOptions = Pick<TurnOptions, 'outputSchema' | 'signal'>;
 
 interface CodexTurnLike {
+  /** The SDK sets this to the last agent message only, overwriting earlier ones. */
   finalResponse: string;
+  /** Every item of the turn, agent messages among them, in order (#604). */
+  items?: ReadonlyArray<{ type: string; text?: string }>;
   usage: CodexUsage | null;
 }
 
@@ -101,15 +104,15 @@ export class CodexProvider implements Provider {
       this.assertCurrent(generation);
       attempts.push(result);
 
-      let parsed: ReturnType<typeof parseStructuredTurn>;
+      let parsed: ReturnType<typeof parseTurn>;
       try {
-        parsed = parseStructuredTurn(result.finalResponse, toolCatalog);
+        parsed = parseTurn(result, toolCatalog);
       } catch (err) {
         const validationError = (err as Error).message;
         result = await this.runThread(thread, renderCorrectionPrompt(tools, validationError), schema, aborter.signal);
         this.assertCurrent(generation);
         attempts.push(result);
-        parsed = parseStructuredTurn(result.finalResponse, toolCatalog);
+        parsed = parseTurn(result, toolCatalog);
       }
 
       // The input remains unseen until Copperhead accepts a structured turn.
@@ -272,6 +275,44 @@ function turnSchema(tools: ToolSchema[]): Record<string, unknown> {
     required: ['text', 'toolCalls'],
     additionalProperties: false,
   };
+}
+
+/**
+ * One copperhead turn from every agent message Codex sent in it (#604). Codex
+ * can answer in more than one message: the first calling `propose_change`, the
+ * next only saying the proposal was sent. The SDK's `finalResponse` keeps just
+ * the last, so reading it alone drops the calls before it, and the model goes on
+ * as if they ran. The last message must be a structured turn, as before; an
+ * earlier one that is not is commentary and is skipped, and one that is gets the
+ * same checks, so a bad call in it is corrected rather than dropped. Calls are
+ * merged in order, the first with each id kept.
+ */
+function parseTurn(result: CodexTurnLike, toolCatalog: Map<string, ToolSchema>): { text: string; toolCalls: ToolCall[] } {
+  const replies = (result.items ?? []).flatMap((item) =>
+    item.type === 'agent_message' && typeof item.text === 'string' ? [item.text] : [],
+  );
+  if (!replies.length) replies.push(result.finalResponse);
+  const turns = replies.flatMap((raw, index) =>
+    index < replies.length - 1 && !isStructuredTurn(raw) ? [] : [parseStructuredTurn(raw, toolCatalog)],
+  );
+  const seen = new Set<string>();
+  return {
+    text: turns
+      .map((turn) => turn.text.trim())
+      .filter(Boolean)
+      .join('\n\n'),
+    toolCalls: turns.flatMap((turn) => turn.toolCalls).filter((call) => !seen.has(call.id) && seen.add(call.id)),
+  };
+}
+
+/** Whether an agent message is shaped as a structured turn (else it is commentary). */
+function isStructuredTurn(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return isRecord(parsed) && typeof parsed.text === 'string' && Array.isArray(parsed.toolCalls);
+  } catch {
+    return false;
+  }
 }
 
 function parseStructuredTurn(raw: string, toolCatalog: Map<string, ToolSchema>): { text: string; toolCalls: ToolCall[] } {
