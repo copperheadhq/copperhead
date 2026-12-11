@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   runDoctor,
@@ -450,6 +450,42 @@ describe('copperhead doctor', () => {
       expect(project.status).toBe('info');
       expect(project.detail).toContain('blinky.kicad_sch');
       expect(project.detail).toContain('not wired');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('warns about a renamed configured PCB while preserving project readiness', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const schematic = 'hardware/open-key.kicad_sch';
+      const board = 'hardware/open-key.kicad_pcb';
+      const configFile = path.join(repo, '.copperhead', 'config.json');
+      await mkdir(path.dirname(configFile), { recursive: true });
+      await writeFile(configFile, JSON.stringify({ schematic, board }));
+      const inspect = () => runDoctor({ repoRoot: repo, model: 'codex', deps: deps() });
+
+      const intact = await inspect();
+      expect(intact.ok).toBe(true);
+      expect(intact.checks.find((c) => c.name === 'project')?.status).toBe('info');
+
+      await rename(path.join(repo, board), path.join(repo, 'hardware', 'renamed.kicad_pcb'));
+      const stale = await inspect();
+      expect(stale.ok).toBe(true);
+      expect(stale.checks.find((c) => c.name === 'project')).toMatchObject({
+        status: 'warn',
+        detail: `schematic ${schematic} · board ${board} (file missing)`,
+        hint: expect.stringContaining('.copperhead/config.json'),
+      });
+      expect(formatDoctor(stale, 120).join('\n')).toMatch(/\[warn\]\s+project.*open-key\.kicad_pcb/);
+
+      await writeFile(configFile, JSON.stringify({ schematic, board: null }));
+      const schematicOnly = await inspect();
+      expect(schematicOnly.ok).toBe(true);
+      expect(schematicOnly.checks.find((c) => c.name === 'project')).toMatchObject({
+        status: 'info',
+        detail: `schematic ${schematic} · board not wired`,
+      });
     } finally {
       await cleanup();
     }
