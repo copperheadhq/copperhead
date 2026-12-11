@@ -23,6 +23,7 @@ import { DEFAULT_BOARDS, DEFAULT_SPARES } from './kicad/bom-export.js';
 import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
+import { fireHook, loadHooks } from './util/hooks.js';
 import { loadEnvFile } from './util/env.js';
 import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProviderFactory } from './util/cli-args.js';
 
@@ -375,11 +376,17 @@ program
       opts: { model?: string; maxTurns?: string; allowDirty?: boolean; dryRun?: boolean; interactive?: boolean },
     ) => {
       const repo = repoOf(program.opts());
+      let hooks;
       try {
         const kicadVer = await kicadCliVersion();
         const config = await loadConfig(repo);
         const { model, source } = resolveModel(opts.model, config);
         const continuePrompt = budgetContinuePrompt();
+
+        // Fire turnStart hook
+        hooks = await loadHooks(repo);
+        fireHook(hooks, 'turnStart', repo, { request });
+
         const res = await runAgentLoop({
           repoRoot: repo,
           request,
@@ -393,9 +400,15 @@ program
           renderer: rendererOf(),
           meta: { command: 'do', modelSource: source, version, kicadCliVersion: kicadVer },
         });
+
+        // Fire turnEnd hook with verification outcome
+        const verifyOutcome = res.outcome === 'success' ? 'passed' : res.outcome === 'refused' ? 'failed' : 'failed';
+        fireHook(hooks, 'turnEnd', repo, { request, turns: res.stats.turnsUsed, verifyOutcome });
+
         if (program.opts().json) console.log(JSON.stringify(res, null, 2));
         process.exit(res.outcome === 'failure' ? 1 : 0);
       } catch (err) {
+        fireHook(hooks, 'turnEnd', repo, { request, turns: 1, verifyOutcome: 'failed' });
         console.error((err as Error).message);
         process.exit(1);
       }
