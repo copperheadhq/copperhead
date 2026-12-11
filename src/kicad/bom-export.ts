@@ -1,4 +1,4 @@
-import { parseMarkdownTableGroups, isOffBoardCell, isNoPartCell, type TableRow } from '../memory/bom-table.js';
+import { parseMarkdownTableGroups, isOffBoardCell, isNoPartCell, isPlaceholderCell, type TableRow } from '../memory/bom-table.js';
 
 /**
  * Supplier-format BOM export (capability supplier-bom-export). Deterministic,
@@ -66,13 +66,6 @@ const HEADER_ALIASES: Record<string, keyof Pick<BomRow, 'refdes' | 'value' | 'fo
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-// MPN cells that mean "no orderable part number yet". `UNVERIFIED` is the
-// init/scaffold placeholder (src/memory/scaffold.ts writes it into the MPN
-// column for every extracted symbol); the rest are common human shorthand.
-const MPN_PLACEHOLDERS = new Set(['', 'unverified', 'tbd', 'todo', 'tbc', 'na', 'none', '-', '—', '?']);
-
-const isMpnPlaceholder = (mpn: string): boolean => MPN_PLACEHOLDERS.has(mpn.trim().toLowerCase());
-
 const UNVERIFIED_RE = /\bUNVERIFIED\b/i;
 
 /**
@@ -80,7 +73,40 @@ const UNVERIFIED_RE = /\bUNVERIFIED\b/i;
  * annotation. The manifest renderer writes `RC0603FR-0710KL (UNVERIFIED)`, and
  * a supplier matches on `RC0603FR-0710KL`; the flag travels on `unverified`.
  */
-const orderableMpn = (cell: string): string => cell.replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/\s+/g, ' ').trim();
+const orderableMpn = (cell: string): string =>
+  markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * A BOM.md cell's text without markdown decoration: a link reads as its text
+ * (`[C25804](https://...)` is `C25804`), backticks are dropped, and emphasis
+ * wrapping the whole cell (`**X**`, `*X*`, `__X__`) is unwrapped. BOM.md is
+ * hand- or model-written, and a decorated part number is the same part: it must
+ * group, compare and reach a supplier file as the plain number, or one part
+ * splits into lines and draws "different MPNs" warnings against itself.
+ */
+const markdownText = (cell: string): string => {
+  let s = cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/`/g, '').trim();
+  for (let m; (m = /^(\*\*|__|\*|_)(.+)\1$/.exec(s)); ) s = m[2]!.trim();
+  return s;
+};
+
+/**
+ * The LCSC number in an LCSC cell, as JLCPCB matches it: markdown emphasis
+ * (backticks, `*`), spacing and a verification annotation dropped, uppercased
+ * (`c25804` and `` `C25804` `` are both `C25804`). A placeholder ("-", "N/A",
+ * "TBD", ...) is no LCSC number: it must not reach the upload as a part number
+ * or join unrelated rows on one line (#535).
+ */
+const lcscNumber = (cell: string): string => {
+  const text = markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '');
+  const s = text.replace(/[`*\s]/g, '').toUpperCase();
+  if (isPlaceholderCell(s)) return '';
+  // An LCSC number is "C" and digits. A cell holding exactly one, beside a note
+  // ("C25804 (basic)") or as a link's text, is that number; anything else is
+  // kept as written, so it shows in the file rather than being guessed at.
+  const found = new Set([...text.matchAll(/\bC\d+\b/gi)].map((m) => m[0].toUpperCase()));
+  return found.size === 1 ? [...found][0]! : s;
+};
 
 /**
  * Parse BOM.md into rows by column header, tolerating extra/reordered columns.
@@ -123,12 +149,12 @@ export function parseBom(md: string): BomRow[] {
       rows.push({
         refdes,
         value: at(row, 'value'),
-        footprint: offBoard ? '' : footprintCell,
+        footprint: offBoard ? '' : markdownText(footprintCell),
         mpn,
         manufacturer: at(row, 'manufacturer'),
-        lcsc: at(row, 'lcsc'),
+        lcsc: lcscNumber(at(row, 'lcsc')),
         unverified: row.cells.some((c) => UNVERIFIED_RE.test(c)),
-        hasMpn: !isMpnPlaceholder(mpn),
+        hasMpn: !isPlaceholderCell(mpn),
         offBoard,
         noPart,
       });
@@ -216,10 +242,13 @@ interface Line {
 
 /**
  * Split rows into included/excluded by the ordering rules (requirement
- * "Unorderable rows are excluded and reported"): MPN-less rows are always
- * excluded; UNVERIFIED rows are excluded unless `includeUnverified`, and even
- * then only when they carry a real MPN. A board feature (no part to buy) is
- * on no order; an off-board part is bought but never placed, so it stays on a
+ * "Unorderable rows are excluded and reported"): rows without an orderable
+ * part number are always excluded; UNVERIFIED rows are excluded unless
+ * `includeUnverified`, and even then only when they carry one. For a
+ * distributor cart the part number is the MPN; for the JLCPCB assembly BOM an
+ * LCSC number is one too (JLCPCB places by it), so a row with an LCSC number
+ * and no MPN stays on that BOM. A board feature (no part to buy) is on no
+ * order; an off-board part is bought but never placed, so it stays on a
  * distributor cart and off the assembly BOM.
  */
 function partition(
@@ -234,7 +263,7 @@ function partition(
       excluded.push({ row, reason: 'board feature' });
     } else if (row.offBoard && supplier === 'jlcpcb') {
       excluded.push({ row, reason: 'off-board' });
-    } else if (!row.hasMpn) {
+    } else if (!row.hasMpn && !(supplier === 'jlcpcb' && row.lcsc)) {
       excluded.push({ row, reason: 'no MPN' });
     } else if (row.unverified && !includeUnverified) {
       excluded.push({ row, reason: 'UNVERIFIED' });
@@ -246,15 +275,8 @@ function partition(
 }
 
 function groupBy(rows: BomRow[], key: (r: BomRow) => string): Line[] {
-  const map = new Map<string, BomRow[]>();
-  for (const r of rows) {
-    const k = key(r);
-    const arr = map.get(k);
-    if (arr) arr.push(r);
-    else map.set(k, [r]);
-  }
   const lines: Line[] = [];
-  for (const groupRows of map.values()) {
+  for (const groupRows of collect(rows, key).values()) {
     const sorted = [...groupRows].sort((a, b) => naturalCompare(a.refdes, b.refdes));
     // Groups are never empty (a key exists because a row produced it).
     lines.push({ rows: sorted, head: sorted[0]!, designators: sorted.map((r) => r.refdes) });
@@ -285,7 +307,8 @@ function buildWarnings(
   if (includeUnverified) {
     for (const row of included) {
       if (row.unverified) {
-        warnings.push(`INCLUDED but UNVERIFIED (--include-unverified): ${row.refdes} (${row.mpn}) — confirm before ordering`);
+        const part = row.hasMpn ? row.mpn : `LCSC ${row.lcsc}`;
+        warnings.push(`INCLUDED but UNVERIFIED (--include-unverified): ${row.refdes} (${part}) — confirm before ordering`);
       }
     }
   }
@@ -299,20 +322,128 @@ function buildWarnings(
         'NOTE: --boards/--spares are ignored for jlcpcb — quantity is set from the board count you enter at JLCPCB upload',
       );
     }
-    const blank = included.filter((r) => !r.lcsc).map((r) => r.refdes);
+    // Name the MPN beside each designator: the JLCPCB file has no MPN column,
+    // so two blank-LCSC lines with the same Comment and Footprint are otherwise
+    // indistinguishable to whoever matches them by hand (#535).
+    const blank = included.filter((r) => !r.lcsc).map(describe);
     if (blank.length) {
       warnings.push(
         `NOTE: no LCSC part # for ${blank.join(', ')} — JLCPCB accepts the upload but needs manual matching for these`,
+      );
+    }
+    // Placed by LCSC number alone: fine for JLCPCB, but no distributor cart can
+    // order these, so say so before the user builds one.
+    const lcscOnly = included.filter((r) => !r.hasMpn).map((r) => `${r.refdes} (LCSC ${r.lcsc})`);
+    if (lcscOnly.length) {
+      warnings.push(
+        `NOTE: no MPN for ${lcscOnly.join(', ')} — placed by LCSC number; the digikey and mouser exports exclude ${lcscOnly.length === 1 ? 'it' : 'them'} until BOM.md names an MPN`,
+      );
+    }
+    warnings.push(...lcscConsistencyWarnings(included.filter((r) => r.hasMpn)));
+  } else {
+    warnings.push(...manufacturerWarnings(included));
+  }
+  return warnings;
+}
+
+const describe = (r: BomRow): string => `${r.refdes} (${r.mpn})`;
+
+/**
+ * A cart line carries one Manufacturer, taken from its first row. When rows
+ * merged on one MPN name different manufacturers, the others would be dropped
+ * without a word, so name them. A blank cell does not disagree.
+ */
+function manufacturerWarnings(included: BomRow[]): string[] {
+  const warnings: string[] = [];
+  for (const rows of collect(included, mpnKey).values()) {
+    const named = rows.filter((r) => r.manufacturer.trim());
+    if (new Set(named.map((r) => r.manufacturer.trim().toUpperCase())).size > 1) {
+      warnings.push(
+        `WARNING: MPN ${rows[0]!.mpn} has different manufacturers: ${named
+          .map((r) => `${r.refdes} (${r.manufacturer.trim()})`)
+          .join(', ')} — the cart line carries one; check BOM.md`,
       );
     }
   }
   return warnings;
 }
 
+/**
+ * An MPN as a part identity. Distributors match MPNs case-insensitively, so
+ * `PART-6V3` and `part-6v3` are one part: every place that groups or compares
+ * rows by MPN (JLCPCB lines without an LCSC number, DigiKey and Mouser cart
+ * lines, the MPN/LCSC consistency warnings) uses this one key.
+ */
+const mpnKey = (r: BomRow): string => r.mpn.toUpperCase();
+
+/** Collect rows under a key, keeping first-seen order (deterministic output). */
+function collect(rows: BomRow[], key: (r: BomRow) => string): Map<string, BomRow[]> {
+  const map = new Map<string, BomRow[]>();
+  for (const r of rows) {
+    const k = key(r);
+    const arr = map.get(k);
+    if (arr) arr.push(r);
+    else map.set(k, [r]);
+  }
+  return map;
+}
+
+/**
+ * BOM.md disagreements between the MPN and LCSC columns. The MPN is the part;
+ * the LCSC number is JLCPCB's catalog number for it, so the two must map one to
+ * one. The export never repairs BOM.md (it is the source of truth), it says
+ * where BOM.md contradicts itself or leaves out a number it already has:
+ *
+ * - one LCSC number on different MPNs: JLCPCB places that one part on every
+ *   designator, so at least one row names the wrong part;
+ * - one MPN under different LCSC numbers: the same part is ordered twice;
+ * - one MPN with an LCSC number on some rows only: the blank rows go to manual
+ *   matching although BOM.md already holds their number.
+ *
+ * MPNs compare through `mpnKey`, as the grouping does; LCSC numbers are
+ * already normalized by `lcscNumber`, so `c111` and `` `C111` `` are `C111`.
+ * Only rows with an MPN take part: a row placed by LCSC number alone has no
+ * MPN to agree or disagree with.
+ */
+function lcscConsistencyWarnings(included: BomRow[]): string[] {
+  const warnings: string[] = [];
+  const withLcsc = included.filter((r) => r.lcsc);
+
+  for (const [lcsc, rows] of collect(withLcsc, (r) => r.lcsc)) {
+    if (new Set(rows.map(mpnKey)).size > 1) {
+      warnings.push(
+        `WARNING: LCSC ${lcsc} is given for different MPNs: ${rows.map(describe).join(', ')} — JLCPCB will place one part on all of them; check BOM.md`,
+      );
+    }
+  }
+
+  for (const rows of collect(included, mpnKey).values()) {
+    const known = [...new Set(rows.filter((r) => r.lcsc).map((r) => r.lcsc))];
+    if (known.length > 1) {
+      warnings.push(
+        `WARNING: MPN ${rows[0]!.mpn} has different LCSC numbers: ${rows
+          .filter((r) => r.lcsc)
+          .map((r) => `${r.refdes} (${r.lcsc})`)
+          .join(', ')} — check BOM.md`,
+      );
+    } else if (known.length === 1) {
+      const missing = rows.filter((r) => !r.lcsc).map((r) => r.refdes);
+      const source = rows.find((r) => r.lcsc)!;
+      if (missing.length) {
+        warnings.push(
+          `NOTE: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} the same MPN as ${source.refdes} (${source.mpn}), which has LCSC ${known[0]} — add it to BOM.md to skip manual matching`,
+        );
+      }
+    }
+  }
+  return warnings;
+}
+
 function emitJlcpcb(lines: Line[]): string {
-  // JLCPCB assembly-service BOM: one line per Comment+Footprint+LCSC, designators
-  // grouped. Quantity is derived by JLCPCB from the designator count × the board
-  // count entered at upload, so there is no quantity column here (design/proposal).
+  // JLCPCB assembly-service BOM: one line per Comment+Footprint+LCSC (or
+  // Comment+Footprint+MPN when the LCSC number is blank), designators grouped.
+  // Quantity is derived by JLCPCB from the designator count × the board count
+  // entered at upload, so there is no quantity column here (design/proposal).
   const header = 'Comment,Designator,Footprint,LCSC Part #';
   const body = lines.map((l) =>
     csvRow([l.head.value, l.designators.join(','), l.head.footprint, l.head.lcsc]),
@@ -326,7 +457,9 @@ function emitCart(lines: Line[], opts: ExportOptions, mpnHeader: string): string
   const header = `${mpnHeader},Manufacturer,Quantity,Customer Reference`;
   const body = lines.map((l) => {
     const qty = orderQuantity(l.designators.length, opts.boards, opts.spares, isPassiveFootprint(l.head.footprint));
-    return csvRow([l.head.mpn, l.head.manufacturer, String(qty), l.designators.join(',')]);
+    // A blank Manufacturer on the first row must not hide one a later row names.
+    const manufacturer = l.rows.find((r) => r.manufacturer.trim())?.manufacturer ?? '';
+    return csvRow([l.head.mpn, manufacturer, String(qty), l.designators.join(',')]);
   });
   return [header, ...body].join('\n') + '\n';
 }
@@ -339,8 +472,14 @@ export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOpti
   const { included, excluded } = partition(rows, supplier, opts.includeUnverified);
   const lines =
     supplier === 'jlcpcb'
-      ? groupBy(included, (r) => `${r.value} ${r.footprint} ${r.lcsc}`)
-      : groupBy(included, (r) => r.mpn);
+      ? // With an LCSC number, that number is the part JLCPCB places. Without one,
+        // Comment+Footprint alone is not a part identity (a 6.3 V and a 50 V
+        // 10uF 0805 share both), so the MPN keeps different parts apart (#535).
+        // NUL separators cannot occur in a BOM.md cell, so keys never collide.
+        groupBy(included, (r) =>
+          r.lcsc ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${mpnKey(r)}`,
+        )
+      : groupBy(included, mpnKey);
 
   let csv: string;
   if (supplier === 'jlcpcb') csv = emitJlcpcb(lines);
