@@ -1316,7 +1316,7 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
     // frame (usb-atmega-node's IO Headers on A3). Any box past the frame
     // shrinks the usable frame by the overflow and the sheet is drafted again.
     const paper = PAPERS.find((p) => p.name === report.sheetFit.paper);
-    if (paper) {
+    if (paper && report.sheetFit.compaction !== 'overflow') {
       const over = Math.max(0, ...rects.flatMap((r) => [FRAME - r.x1, r.x2 - (paper.w - FRAME), FRAME - r.y1, r.y2 - (paper.h - FRAME)]));
       if (over > 0.01) {
         frameSlack += over + U;
@@ -2696,7 +2696,7 @@ function draftOnce(
         ? Math.max(Math.ceil(cellArea / searchBand), Math.ceil(squareSide / 2))
         : bandBudgetW === Infinity
           ? squareSide
-          : Math.max(Math.ceil(cellArea / bandBudgetW), Math.ceil(squareSide / 2));
+          : Math.max(Math.ceil(cellArea / Math.max(1, bandBudgetW)), Math.ceil(squareSide / 2));
       const balanceH = Math.max(anchorH, targetH);
 
       /** Split `col` into the fewest equal-height chunks that each fit
@@ -2774,10 +2774,12 @@ function draftOnce(
         // against the band the columns actually get (the budget less the
         // group's own label reserves), not the raw budget
         const ceiling = Math.max(balanceH, ...columns.map(colH));
-        for (let h = balanceH; h <= ceiling; h += 2) {
-          if (widthAt(h) <= searchBand) {
-            chosenH = h;
-            break;
+        if (Number.isFinite(balanceH) && Number.isFinite(ceiling)) {
+          for (let h = balanceH; h <= ceiling; h += 2) {
+            if (widthAt(h) <= searchBand) {
+              chosenH = h;
+              break;
+            }
           }
         }
         if (widthAt(chosenH) > searchBand) chosenH = shapeToAspect ? balanceH : ceiling;
@@ -4162,13 +4164,17 @@ function draftOnce(
   /** Closest miss per sheet a budgeted attempt could not fit, for the notes. */
   const budgetMisses: string[] = [];
   const tryPaperBudgeted = (p: (typeof PAPERS)[number]): { fit: SheetFit; bands: Map<string, number> } | null => {
+    if (usableW(p) <= 0 || usableH(p) <= 0) return null;
     let best: { w: number; h: number } | null = null;
     // finer fractions re-row a tall group's columns until the groups are
     // short enough for two or three rows of them to stack on the sheet
     for (const [frac, div] of [1, 0.7, 0.5, 0.4, 0.35, 0.3, 0.25].flatMap((fr) => [1, 2, 2.5, 3].map((d) => [fr, d] as const))) {
       // band budgets of a half and a third of the sheet fold a wide flat
       // group (five button blocks in a row) toward the width of a column
-      const b = placeAllGroups(Math.floor(usableW(p) / div / U), Math.floor((usableH(p) * frac) / U));
+      const bandBudget = Math.floor(usableW(p) / div / U);
+      const colBudget = Math.floor((usableH(p) * frac) / U);
+      if (bandBudget <= 0 || colBudget <= 0) continue;
+      const b = placeAllGroups(bandBudget, colBudget);
       const f = fitsOn(p);
       if (groupRects.length > 1) {
         const w = wrapTo(usableW(p));
@@ -4210,7 +4216,7 @@ function draftOnce(
     if (!fit) {
       compaction = 'overflow';
       const largest = candidates[candidates.length - 1]!;
-      bands = placeAllGroups(Math.floor(usableW(largest) / U), Math.floor(usableH(largest) / U));
+      bands = placeAllGroups(Math.max(1, Math.floor(usableW(largest) / U)), Math.max(1, Math.floor(usableH(largest) / U)));
       fit = { paper: largest, wrap: groupRects.length > 1 ? wrapTo(usableW(largest)) : null };
       notes.push(
         `content does not fit the ${hinted ? 'hinted' : 'largest standard'} sheet (${largest.name}) even with groups and columns wrapped; the drawing will overflow the frame`,
