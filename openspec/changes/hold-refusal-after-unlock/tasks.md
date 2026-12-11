@@ -8,7 +8,7 @@
 ## 2. Verification
 
 - [x] 2.1 Tests (`test/observability.test.ts`, `#606` block): the live reply (propose, validate, refuse) is held back and the next reply's refusal ends the run, which fails on `main`; a reply that unlocked nothing refuses at once; a `done` after a same-reply unlock is dispatched
-- [ ] 2.2 Live: the #594 sandbox's stage 6 on `codex:gpt-5.6-luna`, with #605
+- [x] 2.2 Live: the #594 sandbox's stage 6 on `codex:gpt-5.6-luna`, with #605: stages 6 to 8 complete, all checks green
 
 ## 3. Spec
 
