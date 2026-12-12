@@ -29,6 +29,7 @@
 
 - [x] 3.1 Implement sandboxed file tools: read_file (ranged), write_file (new files only; refuses .kicad_* overwrite), edit_file (exact unique anchored replace with actionable non-unique errors), search (ripgrep via execa)
 - [x] 3.2 Implement path sandbox: resolve + reject anything escaping repo root; unit test with `../../etc/hosts` (AC-4.2)
+- [x] 3.2b Follow symbolic links the way the operating system does before the repo-root check, and keep `search` from following them; regression tests for a link out, a dangling link, `..` after a link, a chain of 41 links and a path too long to check (AC-4.2)
 - [x] 3.3 Implement transcript writer (.copperhead/runs/<ts>/ JSONL) with write-time secret redaction of `sk-[A-Za-z0-9_-]+`; unit test redaction (AC-4.1)
 - [x] 3.4 Implement git guard: dirty-tree refusal, `--allow-dirty` with `git stash create` snapshot, restore-to-snapshot helper; unit tests (AC-3.8, AC-3.6 precondition)
 - [x] 3.5 Implement human-readable run summary: write `summary.md` beside transcript.jsonl on every run end (request, change id, plan, files touched, ERC/DRC results, decisions, token usage), same redaction pass as the transcript
