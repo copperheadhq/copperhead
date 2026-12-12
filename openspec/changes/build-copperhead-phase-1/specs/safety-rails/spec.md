@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Path sandboxing
-All file tools SHALL resolve paths relative to the repo root and reject any path escaping it; no network tools exist in Phase 1.
+All file tools SHALL resolve paths relative to the repo root and reject any path escaping it, also through a symbolic link; no network tools exist in Phase 1.
 
 #### Scenario: Traversal rejected (AC-4.2)
 - **WHEN** a tool call targets a path outside the repo root (e.g. `../../etc/hosts`)
 - **THEN** the call is rejected with an error and no file outside the repo is read or written
+
+#### Scenario: Symbolic link out of the repo rejected (AC-4.2)
+- **WHEN** a tool call targets a path that passes through a symbolic link leading outside the repo root: a link to a folder or file outside, a link to a file that does not exist yet, a link whose target has `..` after another link, a chain of more than 40 links, or a path that cannot be checked (a loop of links, a path too long for the system, a folder that cannot be read)
+- **THEN** the call is rejected with an error and no file outside the repo is read, written or changed, and `search` does not follow symbolic links
 
 ### Requirement: Git-state preconditions and rollback
 `do` and `repl` SHALL refuse to start on a dirty git tree unless `--allow-dirty` is passed, whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked-but-not-ignored files that `git stash create` cannot capture; on unrecoverable failure the working tree SHALL be restored to the pre-run snapshot, tracked and untracked alike.
