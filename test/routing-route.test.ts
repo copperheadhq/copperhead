@@ -464,6 +464,16 @@ describe('runProcess timeout (AC-24.8)', () => {
   });
 });
 
+describe('runProcess timeout limit', () => {
+  it('does not stop a program at once when router.timeoutSec is past what a timer can hold', async () => {
+    if (process.platform === 'win32') return;
+    // 3,000,000 s is 3e9 ms: Node's timers hold at most 2^31 - 1, and fire at once past it
+    const r = await runProcess('sleep', ['1'], { timeoutMs: 3_000_000 * 1000 });
+    expect(r.timedOut).toBeUndefined();
+    expect(r.exitCode).toBe(0);
+  });
+});
+
 describe('check on an unrouted board (AC-24.27)', () => {
   it('reports the unrouted count and leaves the board alone', async () => {
     const { dir, pcb, cleanup } = await project();

@@ -11,6 +11,7 @@
  * `Freerouting v<version>`. The Java a release needs is read from the jar
  * itself (its class-file version), not assumed: 2.6.0 needs Java 25.
  */
+import os from 'node:os';
 import path from 'node:path';
 import type { AdapterAvailability, AdapterRun, AdapterRunOptions, MissingPiece, RouterAdapter, RouterEnv } from '../types.js';
 
@@ -54,11 +55,14 @@ export function javaMajor(output: string): number | null {
 /**
  * The jar: router.freeroutingJar, else COPPERHEAD_FREEROUTING_JAR, made
  * absolute against the launch directory, where discovery checks and probes
- * it: the route itself runs in a scratch directory. Null when neither is set.
+ * it: the route itself runs in a scratch directory. A leading `~` is the
+ * home directory, as SPEC.md writes it (`~/tools/freerouting-2.6.0.jar`): a
+ * JSON config is not passed through a shell. Null when neither is set.
  */
 export function jarPath(env: RouterEnv): string | null {
   const jar = env.config.freeroutingJar?.trim() || env.env.COPPERHEAD_FREEROUTING_JAR?.trim();
-  return jar ? path.resolve(jar) : null;
+  if (!jar) return null;
+  return path.resolve(/^~(?=$|[\\/])/.test(jar) ? path.join(os.homedir(), jar.slice(1)) : jar);
 }
 
 /** A release version from the jar's file name (`freerouting-2.1.0.jar` -> `2.1.0`), or `unknown`. */

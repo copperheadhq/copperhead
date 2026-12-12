@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import os from 'node:os';
 import path from 'node:path';
 import { discoverRouter, findKicadPython, majorMinor, pythonCandidates, resetRouterDiscovery } from '../src/routing-engine/discovery.js';
-import { FREEROUTING_HINT, freerouting, freeroutingArgs, javaMajor, javaNeeded, versionFromJarName, versionFromOutput } from '../src/routing-engine/adapters/freerouting.js';
+import { FREEROUTING_HINT, freerouting, freeroutingArgs, jarPath, javaMajor, javaNeeded, versionFromJarName, versionFromOutput } from '../src/routing-engine/adapters/freerouting.js';
 import { RouterUnavailableError, describeMissing } from '../src/routing-engine/errors.js';
 import type { ProcessResult, RouterEnv } from '../src/routing-engine/types.js';
 import { resetKicadCliCache } from '../src/kicad/cli.js';
@@ -119,6 +120,24 @@ describe('Freerouting adapter discovery (design D5)', () => {
       '--router.autorouter.max_passes=20', '--router.max_threads=1',
       '-de', 'b.dsn', '-do', 'b.ses',
     ]);
+  });
+});
+
+describe('Freerouting jar path', () => {
+  const at = (jar: string, over: Partial<RouterEnv> = {}): string | null =>
+    jarPath({ config: { freeroutingJar: jar }, env: {}, exists: () => true, list: () => [], run: async () => ({ exitCode: 0, stdout: '', stderr: '' }), ...over });
+
+  it('expands a leading ~ to the home directory, as SPEC.md shows it (~/tools/freerouting-2.6.0.jar)', () => {
+    expect(at('~/tools/freerouting-2.6.0.jar')).toBe(path.join(os.homedir(), 'tools', 'freerouting-2.6.0.jar'));
+    expect(at('~')).toBe(os.homedir());
+    expect(jarPath({ config: {}, env: { COPPERHEAD_FREEROUTING_JAR: '~/fr.jar' }, exists: () => true, list: () => [], run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) })).toBe(
+      path.join(os.homedir(), 'fr.jar'),
+    );
+  });
+
+  it('leaves other ~ forms to resolve against the launch directory', () => {
+    expect(at('~other/fr.jar')).toBe(path.resolve('~other/fr.jar'));
+    expect(at('tools/~/fr.jar')).toBe(path.resolve('tools/~/fr.jar'));
   });
 });
 
