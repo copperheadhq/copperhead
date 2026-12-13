@@ -9,6 +9,7 @@ import { flatten } from './envelope.js';
 import { CachingProvider } from './response-cache.js';
 import { withWatchdog, TurnTimeoutError, MAX_TURN_TIMEOUTS } from './recovery.js';
 import { buildSystemPrompt } from './prompts.js';
+import { appendChangelog } from '../memory/changelog.js';
 import { loadConstraints, reopenDeferredAffects, type ConstraintRegistry } from '../memory/constraints.js';
 
 const constraintsRel = '.copperhead/constraints.json';
@@ -222,40 +223,6 @@ function otherProvider(current: Provider): Provider | null {
   if (current.name === 'openai' && process.env.ANTHROPIC_API_KEY) return new AnthropicProvider();
   if (current.name === 'anthropic' && process.env.OPENAI_API_KEY) return new OpenAIProvider();
   return null;
-}
-
-async function appendChangelog(
-  repoRoot: string,
-  config: CopperheadConfig,
-  entry: { changeId: string | null; request: string; files: string[]; verification: string },
-): Promise<void> {
-  const p = path.join(repoRoot, config.docs, 'CHANGELOG.md');
-  const date = new Date().toISOString().slice(0, 10);
-  const block = [
-    ``,
-    `## ${date} — ${entry.request}`,
-    ``,
-    `- Change: ${entry.changeId ?? 'n/a'}`,
-    `- Files: ${entry.files.join(', ') || '(none)'}`,
-    `- Verification: ${entry.verification}`,
-  ].join('\n');
-  let text: string;
-  try {
-    text = await readFile(p, 'utf8');
-  } catch {
-    text = '# Design changelog\n\nAppend-only, newest first. One entry per committed copperhead run.\n';
-  }
-  // newest first: insert right after the header block (first blank line after content start)
-  const lines = text.split('\n');
-  let insertAt = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.startsWith('## ')) {
-      insertAt = i;
-      break;
-    }
-  }
-  lines.splice(insertAt, 0, ...block.split('\n').slice(1), '');
-  await writeFile(p, lines.join('\n'), 'utf8');
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   type CompatSettings,
   type CopperheadConfig,
 } from '../config.js';
+import { discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
 import { kicadCliVersion, MIN_KICAD_MAJOR } from '../kicad/cli.js';
 import { redactSecrets } from '../util/redact.js';
 import { isNotFoundError } from '../util/preflight.js';
@@ -49,6 +50,8 @@ export interface DoctorDeps {
   gitVersion: () => Promise<string>;
   openspecVersion: () => Promise<string>;
   env: NodeJS.ProcessEnv;
+  /** Router discovery (add-autoroute-stage); injectable so tests never depend on Java or KiCad. */
+  router: (config: CopperheadConfig) => Promise<RouterAvailability>;
 }
 
 function defaultDeps(): DoctorDeps {
@@ -68,6 +71,31 @@ function defaultDeps(): DoctorDeps {
      */
     openspecVersion: async () => (await execa('openspec', ['--version'])).stdout.trim(),
     env: process.env,
+    router: (config) => discoverRouter(config.router ?? {}),
+  };
+}
+
+/**
+ * The board router (add-autoroute-stage, AC-24.26): optional, so it reports
+ * `ok` or `info` and never fails `doctor`. Each piece is named, present or
+ * missing, with how to install what is missing.
+ */
+export function routerCheck(a: RouterAvailability): DoctorCheck {
+  if (a.ok) {
+    return { name: 'router', status: 'ok', detail: `${a.engine} ${a.version}; KiCad pcbnew ${a.python.version} with Specctra export/import; Java found` };
+  }
+  const missing = new Map(a.missing.map((m) => [m.what, m]));
+  const piece = (what: 'pcbnew' | 'java' | 'freerouting', label: string): string => {
+    const m = missing.get(what);
+    return m ? `${label} missing (${m.why})` : `${label} found`;
+  };
+  return {
+    name: 'router',
+    status: 'info',
+    detail:
+      `unavailable (optional; create leaves boards unrouted, labelled in Draft quality, until it is installed): ` +
+      `${piece('pcbnew', 'KiCad pcbnew with Specctra')}; ${piece('java', 'Java')}; ${piece('freerouting', a.engine === 'freerouting' ? 'Freerouting jar' : `${a.engine} router`)}`,
+    hint: a.missing.map((m) => `${m.what}: ${m.hint}`).join(' | '),
   };
 }
 
@@ -477,6 +505,8 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
     if (privacy) checks.push(privacy);
   }
   checks.push(configError ?? projectCheck(config, opts.repoRoot));
+  // optional: never a `fail`, so it cannot make doctor exit non-zero (AC-24.26)
+  checks.push(await deps.router(config).then(routerCheck, (e: unknown) => ({ name: 'router', status: 'info' as const, detail: `could not check: ${(e as Error).message}` })));
   // `warn` and `info` never block: only a hard failure means "not ready".
   return { ok: checks.every((c) => c.status !== 'fail'), checks };
 }

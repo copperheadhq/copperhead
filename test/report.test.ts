@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { duplicateFootprintRefs, normalizeReport, formatViolations } from '../src/kicad/report.js';
+import { describeConnection, duplicateFootprintRefs, normalizeReport, formatViolations } from '../src/kicad/report.js';
 import { REPORTS } from './helpers.js';
 
 const load = async (name: string): Promise<unknown> =>
@@ -147,5 +147,19 @@ describe('findings inside one library footprint (#314)', () => {
     expect(r.ok).toBe(false);
     expect(r.intrinsic).toEqual([]);
     expect(r.violations.map((x) => x.type)).toEqual(['lib_footprint_issues', 'hole_clearance']);
+  });
+});
+
+describe('unrouted connections are named (add-autoroute-stage, AC-24.13)', () => {
+  // item descriptions as kicad-cli 10.0.8 writes them
+  const pads = { items: [{ description: 'PTH pad 3 [SIG_IN] of J1', pos: { x: 111.17, y: 108.96 } }, { description: 'Pad 1 [SIG_IN] of R1 on F.Cu', pos: { x: 114.595, y: 102.93 } }] };
+  const track = { items: [{ description: 'Track [/DIV] on F.Cu, length 1.1550 mm', pos: { x: 116.245, y: 102.93 } }, { description: 'Pad 3 [/DIV] of U1 on F.Cu' }] };
+  it('describes pad and track ends', () => {
+    expect(describeConnection(pads)).toBe('SIG_IN: J1.3 to R1.1');
+    expect(describeConnection(track)).toBe('/DIV: a track at (116.245, 102.93) to U1.3');
+  });
+  it('lists them only when something is unrouted', () => {
+    expect(normalizeReport({ unconnected_items: [pads, track] }, 'drc')).toMatchObject({ unrouted: 2, unroutedConnections: ['SIG_IN: J1.3 to R1.1', '/DIV: a track at (116.245, 102.93) to U1.3'] });
+    expect(normalizeReport({ violations: [] }, 'drc')).not.toHaveProperty('unroutedConnections');
   });
 });
