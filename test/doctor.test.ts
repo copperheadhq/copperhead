@@ -5,6 +5,7 @@ import {
   runDoctor,
   checkCredential,
   checkPromptPrivacy,
+  codexSdkResolves,
   formatDoctor,
   routerCheck,
   type DoctorDeps,
@@ -296,6 +297,40 @@ describe('copperhead doctor', () => {
     }
     expect(checkCredential('codex', {}).status).toBe('info');
     expect(checkCredential('claude-code', {}).status).toBe('info');
+  });
+
+  it('codex without the optional SDK is not ready (#619)', async () => {
+    expect(codexSdkResolves()).toBe(true);
+    expect(codexSdkResolves('@openai/codex-sdk-not-installed')).toBe(false);
+
+    const missing = checkCredential('codex', {}, undefined, false);
+    expect(missing.status).toBe('fail');
+    expect(missing.detail).toContain('@openai/codex-sdk is not installed');
+    expect(missing.hint).toContain('install it alongside Copperhead');
+    const named = checkCredential('codex:gpt-5', {}, undefined, false);
+    expect(named.status).toBe('fail');
+    expect(named.detail).toContain('codex:gpt-5');
+    expect(checkCredential('codex:', {}, undefined, false).hint).toContain('codex:<model-id>');
+
+    const present = checkCredential('codex', {}, undefined, true);
+    expect(present.status).toBe('info');
+    expect(present.detail).toContain('not verified offline');
+
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({
+        repoRoot: repo,
+        model: 'codex',
+        deps: deps({ env: {}, codexSdkAvailable: () => false }),
+      });
+      expect(r.ok).toBe(false);
+      const provider = r.checks.find((c) => c.name === 'provider')!;
+      expect(provider.status).toBe('fail');
+      expect(provider.hint).toContain('@openai/codex-sdk');
+      expect(formatDoctor(r).at(-1)).toMatch(/not ready/);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('a secret-shaped model value is redacted from the report', () => {
