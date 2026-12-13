@@ -721,6 +721,28 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           continue;
         }
       }
+      // #606: a refusal after a validate_change in this same reply unlocked tools
+      // was written against the tool list the reply began with, which lacked them
+      // (the gated tools: export_outputs, the drafts, the edits). "The catalog has
+      // no export tool" is then stale, not a blocker. So it is answered, not run,
+      // naming the tools that appeared, and the model looks again in a later reply.
+      // A done is not held: its own gates check the work it claims.
+      if (call.name === 'finish' && call.args.outcome === 'refuse') {
+        const advertised = new Set(tools.map((t) => t.name));
+        const appeared = availableTools(ctx)
+          .map((t) => t.name)
+          .filter((name) => !advertised.has(name));
+        if (appeared.length) {
+          const result =
+            `not run: this refusal was written before validate_change in this reply unlocked ${appeared.map((n) => `"${n}"`).join(', ')}, ` +
+            'which were not among your tools when you wrote it. Look at the tools you have now, and refuse again in a later reply ' +
+            'if the change still cannot be done.';
+          await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+          r.toolResult(call.name, `held back: written before ${appeared.join(', ')} unlocked`, false);
+          messages.push({ role: 'tool', toolCallId: call.id, content: result });
+          continue;
+        }
+      }
       const envelope = await dispatchToolResult(ctx, call.name, call.args, { provider });
       const result = flatten(envelope);
       await transcript.event('tool', { name: call.name, args: call.args, result, envelope });
