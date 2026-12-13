@@ -10,7 +10,7 @@
 
 - [x] 2.1 Unit tests (`test/stage-completion.test.ts`): each gap message, the #622 SPEC, a filled section, the prompt; the existing spec-seed cases unchanged
 - [x] 2.2 Pipeline test (`test/create-resilience.test.ts`): spec-seed's run gets a `stageGate` that names the missing heading and clears once it is written, and a retry's diagnosis gets the same gap. The new tests fail on `main`
-- [ ] 2.3 Live: a fresh `create` run of the USB-C breakout brief on `codex:gpt-5.6-luna` through all 8 stages
+- [x] 2.3 Live: a fresh `create` run of the USB-C breakout brief on `codex:gpt-5.6-luna` through all 8 stages: spec-seed completed on its first attempt, and the run ended all checks green (stage 7 resumed after a Codex 429)
 
 ## 3. Spec
 
