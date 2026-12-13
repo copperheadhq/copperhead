@@ -4,6 +4,7 @@
  */
 
 import { copper, dim } from '../agent/theme.js';
+import { execa } from 'execa';
 
 export interface SelectItem {
   value: string;
@@ -111,8 +112,55 @@ export const MODEL_CHOICES: SelectItem[] = [
  * Interactive model picker for a TTY session with no configured model.
  * Resolves to the chosen model id, or null if cancelled.
  */
-export async function pickModel(opts: Omit<SelectOptions, 'title' | 'items'> = {}): Promise<string | null> {
-  return selectMenu({ title: 'Select a model for this session', items: MODEL_CHOICES, ...opts });
+async function claudeSignedIn(): Promise<boolean | undefined> {
+  try {
+    // Signed-out status can exit with 1. Never print account details.
+    const { stdout } = await execa('claude', ['auth', 'status', '--json'], {
+      reject: false, timeout: 5000, stdin: 'ignore',
+    });
+    const { loggedIn } = JSON.parse(stdout);
+    if (typeof loggedIn === 'boolean') return loggedIn;
+  } catch {
+    // The SDK can work without a standalone CLI.
+  }
+  return undefined;
+}
+
+export async function pickModel(opts: Omit<SelectOptions, 'title' | 'items'> & {
+  nextKeys?: () => AsyncIterable<string>;
+} = {}): Promise<string | null> {
+  const chosen = await selectMenu({ title: 'Select a model for this session', items: MODEL_CHOICES, ...opts });
+  if (chosen !== 'claude-code' || 'CLAUDE_CODE_OAUTH_TOKEN' in process.env ||
+      await claudeSignedIn() !== false) return chosen;
+
+  const connect = await selectMenu({
+    ...opts, keys: opts.nextKeys?.() ?? opts.keys,
+    title: 'Claude Code is signed out. Open Claude’s browser login?',
+    items: [{ value: 'login', label: 'Connect Claude' }, { value: 'cancel', label: 'Cancel' }],
+  });
+  if (connect !== 'login') return null;
+
+  const input = opts.input ?? process.stdin;
+  const output = opts.output ?? process.stdout;
+  const raw = input.isRaw;
+  const flowing = input.readableFlowing;
+  try {
+    // Give the official CLI exclusive control of the terminal, including any fallback prompts.
+    input.pause();
+    if (raw) input.setRawMode(false);
+    await execa('claude', ['auth', 'login'], { stdio: 'inherit' });
+    if (await claudeSignedIn()) {
+      output.write('Claude Code login confirmed.\n');
+      return chosen;
+    }
+  } catch {
+    // Do not include login output in errors.
+  } finally {
+    if (raw) input.setRawMode(true);
+    if (flowing) input.resume();
+  }
+  output.write('Could not confirm Claude login. Run `claude auth login` and try again.\n');
+  return null;
 }
 
 /**
