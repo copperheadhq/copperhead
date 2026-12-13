@@ -192,35 +192,9 @@ async function noFirmwareReadme(root: string): Promise<boolean> {
 export const STAGES: Stage[] = [
   {
     name: 'spec-seed',
-    isComplete: async (root, docs) => {
-      // The init scaffold writes SPEC.md with a "## Budgets" heading and an
-      // HTML comment placeholder — that alone must not count as complete.
-      // Require the heading AND at least one non-comment, non-blank line
-      // of real budget content beneath it (a filled section vs. an empty placeholder).
-      const p = path.join(root, docs, 'SPEC.md');
-      if (!existsSync(p)) return false;
-      const text = await readFile(p, 'utf8');
-      const heading = /^(#{1,6})\s.*\bBudgets?\b.*$/im.exec(text);
-      if (!heading) return false;
-      // The section runs to the next heading of the SAME OR SHALLOWER depth, not to
-      // the next heading of any depth (I17): a real spec routinely splits its budgets
-      // into subsections — "## 3. Electrical budgets" followed immediately by
-      // "### 3.1 Input and rails" — which leaves the parent's own body empty and read
-      // as an unfilled placeholder. Subheadings are part of the section, not its end.
-      const depth = heading[1]!.length;
-      const afterHeadingLine = text.slice(heading.index + heading[0].length);
-      const nextSection = afterHeadingLine.search(new RegExp(`^#{1,${depth}}\\s`, 'm'));
-      const section = nextSection >= 0 ? afterHeadingLine.slice(0, nextSection) : afterHeadingLine;
-      // Strip HTML comments (single or multi-line); headings inside the section are
-      // structure, not content, so a section of nothing but subheadings still fails.
-      const cleanSection = section.replace(/<!--[\s\S]*?-->/g, '');
-      const realLines = cleanSection
-        .split('\n')
-        .filter((l) => l.trim().length > 0 && !/^#{1,6}\s/.test(l.trim()));
-      return realLines.length > 0;
-    },
+    isComplete: async (root, docs) => (await specSeedGap(root, docs)) === null,
     prompt: (brief) =>
-      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
+      `Stage 1 of the create pipeline: seed the requirements. From the product brief below, write docs/SPEC.md (what the device is, top-level constraints and budgets). State every budget, with its value, under a heading named "## Budgets" (subsections such as "### Electrical" are fine): the stage completes only when that section has content. Every budget you state must also be recorded with record_constraint. Anything the brief does not state: propose a sensible default and flag it ASSUMED. If an openspec/ workspace exists, also seed openspec/specs/ with per-capability requirements using Given/When/Then scenarios.\n\nBrief:\n${brief}`,
   },
   {
     name: 'architecture',
@@ -555,6 +529,40 @@ export async function layoutDocGap(root: string, docs: string): Promise<string |
 }
 
 /**
+ * What spec-seed still lacks, or null when it is complete (#622): docs/SPEC.md
+ * with a heading naming Budgets and real content under it. The init scaffold
+ * writes that heading over an HTML-comment placeholder, which must not count.
+ * The section runs to the next heading of the same or shallower depth, so a
+ * spec that splits its budgets into subsections ("## Budgets" then "### Input")
+ * is filled (I17); subheadings alone are structure, not content.
+ */
+export async function specSeedGap(root: string, docs: string): Promise<string | null> {
+  const rel = path.posix.join(docs, 'SPEC.md');
+  const p = path.join(root, rel);
+  if (!existsSync(p)) return `${rel} does not exist: write it from the brief, with the budgets under a "## Budgets" heading`;
+  const text = await readFile(p, 'utf8');
+  const heading = /^(#{1,6})\s.*\bBudgets?\b.*$/im.exec(text);
+  if (!heading) {
+    return (
+      `${rel} has no heading that names Budgets, and the stage completes only on one: put every budget you stated ` +
+      '(with its value, as recorded with record_constraint) under a "## Budgets" heading'
+    );
+  }
+  const depth = heading[1]!.length;
+  const afterHeadingLine = text.slice(heading.index + heading[0].length);
+  const nextSection = afterHeadingLine.search(new RegExp(`^#{1,${depth}}\\s`, 'm'));
+  const section = nextSection >= 0 ? afterHeadingLine.slice(0, nextSection) : afterHeadingLine;
+  const realLines = section
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .filter((l) => l.trim().length > 0 && !/^#{1,6}\s/.test(l.trim()));
+  if (!realLines.length) {
+    return `the "${heading[0].trim()}" section of ${rel} has no content: state each budget with its value under it`;
+  }
+  return null;
+}
+
+/**
  * What keeps layout-draft from being complete, or null when it is. The
  * document alone is not enough: `copperhead init` scaffolds its heading, and
  * populate puts the schematic's parts on the board before the first turn, so
@@ -619,6 +627,10 @@ async function layoutDraftGap(root: string, docs: string, opts: { routing?: 'pen
 
 export async function contractGapDetail(stageName: string, root: string, config: CopperheadConfig): Promise<string> {
   const generic = 'the run finished but the stage completion contract is not met — no usable artifact was produced';
+  if (stageName === 'spec-seed') {
+    const gap = await specSeedGap(root, config.docs);
+    return gap ? `the spec-seed contract is not met: ${gap}` : generic;
+  }
   if (stageName === 'part-selection') {
     const check = await checkPartsManifest(root, config);
     const gap = partsStageGap(check);
@@ -1318,8 +1330,18 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           ...(layoutBoard ? { preTouched: [layoutBoard] } : carried.length ? { preTouched: carried } : {}),
           // #310: in layout-draft, finish checks the stage's own contract, so the agent
           // hears what is missing while its board still exists, not after the rollback.
-          // Other stages keep ending at the post-run check: their gaps have no specific
-          // message yet, and a generic one would only spend turns.
+          // Stages without a stageGate keep ending at the post-run check: their gaps
+          // have no specific message yet, and a generic one would only spend turns.
+          // #622: spec-seed's gap is specific too, so finish names it in-run
+          // instead of the attempt committing and failing the post-run check.
+          ...(stage.name === 'spec-seed'
+            ? {
+                stageGate: async () => {
+                  const gap = await specSeedGap(opts.repoRoot, config.docs);
+                  return gap && `the spec-seed contract is not met: ${gap}`;
+                },
+              }
+            : {}),
           ...(stage.name === 'layout-draft'
             ? {
                 stageGate: async () => {

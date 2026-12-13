@@ -396,3 +396,39 @@ describe('create pipeline resilience (review F3)', () => {
     }
   });
 });
+
+describe('spec-seed names its gap in-run (#622)', () => {
+  it("passes finish a stageGate that asks for the Budgets heading, and a retry hears the same gap", async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const gates: (string | null)[] = [];
+      let specSeedCalls = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (!opts.request.includes('spec-seed')) return ok();
+        specSeedCalls++;
+        expect(opts.stageGate).toBeTypeOf('function');
+        // the #622 SPEC: budgets under other headings
+        const spec = path.join(opts.repoRoot, 'docs', 'SPEC.md');
+        await mkdir(path.dirname(spec), { recursive: true });
+        await writeFile(spec, '# Breakout\n\n## Electrical requirements\n\n- Output current: 3 A\n', 'utf8');
+        gates.push(await opts.stageGate!());
+        await writeFile(spec, '# Breakout\n\n## Budgets\n\n- output_current_A: 3\n', 'utf8');
+        gates.push(await opts.stageGate!());
+        // the first attempt leaves the heading out, so the post-run check fails
+        if (specSeedCalls === 1) await writeFile(spec, '# Breakout\n\n## Electrical requirements\n\n- Output current: 3 A\n', 'utf8');
+        return ok();
+      });
+      mockDiagnose.mockResolvedValueOnce({ verdict: 'retry', reason: 'r', guidance: 'g' });
+
+      await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: () => {} });
+
+      expect(gates[0]).toMatch(/^the spec-seed contract is not met: docs\/SPEC\.md has no heading that names Budgets/);
+      expect(gates[1]).toBeNull();
+      expect(specSeedCalls).toBe(2);
+      expect(mockDiagnose.mock.calls[0]![1].failure).toMatch(/^the spec-seed contract is not met: docs\/SPEC\.md has no heading that names Budgets/);
+    } finally {
+      await cleanup();
+    }
+  });
+});
