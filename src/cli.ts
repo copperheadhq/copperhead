@@ -160,6 +160,22 @@ program
     }
   });
 
+program.command('symbols').description('Manage project symbol libraries')
+  .command('fetch <lcsc-id>')
+  .description('Import one EasyEDA symbol by LCSC ID using easyeda2kicad')
+  .action(async (id: string) => {
+    try {
+      const repo = repoOf(program.opts());
+      const config = await loadConfig(repo);
+      const { fetchSymbol } = await import('./commands/symbols.js');
+      const libId = await fetchSymbol(repo, config.board ?? config.schematic, id);
+      console.log(`Imported ${libId}. Verify the pinout, electrical types and footprint against the datasheet before use.`);
+    } catch (error) {
+      console.error((error as Error).message);
+      process.exitCode = 1;
+    }
+  });
+
 const checkAction = async (): Promise<void> => {
   const repo = repoOf(program.opts());
   const json = Boolean(program.opts().json);

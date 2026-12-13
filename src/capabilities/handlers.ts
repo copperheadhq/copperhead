@@ -14,7 +14,7 @@ import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { moveFootprint, parseNetlist } from '../kicad/populate.js';
-import { verifySchematicSymbols, searchInstalledSymbols, symbolSearchDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
+import { verifySchematicSymbols, searchInstalledSymbols, projectSymbolDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
 import { checkDrift } from '../memory/drift.js';
 import { saveConstraint, classifyAffectsTarget, affectsTargetExists, loadConstraints, layoutConstraintProblem, type LayoutConstraintKind } from '../memory/constraints.js';
 import { openspecValidate } from '../openspec/cli.js';
@@ -517,13 +517,13 @@ export const HANDLERS: HandlerDef[] = [
       },
     },
     requiresUnlock: false,
-    handler: async (_ctx, args) => {
+    handler: async (ctx, args) => {
       const query = str(args, 'query');
-      const dirs = await symbolSearchDirs();
+      const dirs = await projectSymbolDirs(ctx.repoRoot, ctx.config);
       if (!dirs.length) return 'no installed KiCad symbol library directories found on this machine';
       const hits = await searchInstalledSymbols(query, dirs);
       if (!hits.length) {
-        return `no installed symbol matches "${query}" (searched every library in: ${dirs.join(', ')}). The part is not capturable on this machine as named — choose a part whose symbol exists, or a same-family variant that does.`;
+        return `no installed symbol matches "${query}" (searched every library in: ${dirs.join(', ')}). The part is not capturable on this machine as named. For a required part, ask the user to run copperhead symbols fetch <LCSC-id> and review the pins before considering a substitute.`;
       }
       return `installed symbols matching "${query}":\n${hits.map((h) => `  - ${h}`).join('\n')}`;
     },
@@ -582,10 +582,10 @@ export const HANDLERS: HandlerDef[] = [
       },
     },
     requiresUnlock: false,
-    handler: async (_ctx, args) => {
+    handler: async (ctx, args) => {
       const libId = str(args, 'lib_id');
       const name = libId.includes(':') ? libId.slice(libId.indexOf(':') + 1) : libId;
-      const dirs = await symbolSearchDirs();
+      const dirs = await projectSymbolDirs(ctx.repoRoot, ctx.config);
       if (!dirs.length) {
         return `cannot verify "${libId}": no installed KiCad symbol library directories were found on this machine, so nothing can be resolved or ruled out. Install the KiCad symbol libraries (or set KICAD_SYMBOL_DIR), or choose a part you can verify another way.`;
       }

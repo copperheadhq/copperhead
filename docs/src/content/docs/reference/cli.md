@@ -18,6 +18,7 @@ With no subcommand, `copperhead` starts the interactive agent shell. Every comma
 | `repl` (default) | [Edit an existing board](/workflows/edit-existing-board/) | Yes | Interactive agent shell; each prompt is one `do`-equivalent run. |
 | `demo` | [Simple demo](/getting-started/demo/) | Tour no / pipeline yes | Tour of what copperhead does, or run the USB-C breakout create pipeline. |
 | `init` | Setup | No | Scaffolds `docs/` from an existing schematic. |
+| `symbols fetch` | Setup | No | Import a project-local EasyEDA symbol by LCSC ID. |
 | `check` (`verify`) | Either | No | ERC, DRC, drift, constraints, spec validation. CI-safe. |
 | `route` | Either | No | Routes the board's unrouted connections with the configured autorouter. |
 | `explain` | Either | No | Look up a refdes, net, or pin in the schematic and docs. |
@@ -90,6 +91,18 @@ copperhead init [--path <dir>] [--force] [--no-hooks]
 | `--no-hooks` | Skip installing the git pre-commit hook. |
 
 Reports each file as `created`, `unchanged`, or `REFUSED`. Exits 1 if anything was refused, 0 otherwise.
+
+## `copperhead symbols fetch`
+
+When a required part has no installed symbol, check the manufacturer's part number and package in the LCSC catalog. Install [easyeda2kicad](https://pypi.org/project/easyeda2kicad/) on your PATH, then run the command with the exact catalog ID:
+
+```bash
+copperhead symbols fetch C180352
+```
+
+This explicit command uses the network. It places a symbol library in `easyeda-symbols/` beside the configured board or schematic (otherwise at the repo root) and registers it in `sym-lib-table`. Commit both changes before starting a build. The printed `libId` includes the source, LCSC ID and UTC import date, which appear in the rendered BOM's Symbol column. Use that ID in `docs/parts.intent.json`.
+
+Review pin numbers, electrical types and the matching installed footprint against the datasheet. Imported pins can have unspecified types. The command does not import footprints, mark parts verified or replace an existing registration.
 
 ## `copperhead do`
 
