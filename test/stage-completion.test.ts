@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
-import { STAGES, contractGapDetail } from '../src/commands/create.js';
+import { STAGES, contractGapDetail, specSeedGap } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
 
 /** Return the isComplete function for the named stage (throws if not found). */
@@ -144,6 +144,53 @@ describe('spec-seed isComplete', () => {
       );
       expect(await stageNamed('spec-seed')(root, DOCS)).toBe(false);
     });
+  });
+});
+
+// #622: what the gap says, so finish and a retry name the missing piece
+describe('specSeedGap (#622)', () => {
+  const write = async (root: string, text: string) => {
+    await mkdir(path.join(root, DOCS), { recursive: true });
+    await writeFile(path.join(root, DOCS, 'SPEC.md'), text, 'utf8');
+  };
+
+  it('names a missing SPEC.md', async () => {
+    await withTmpDir(async (root) => {
+      expect(await specSeedGap(root, DOCS)).toMatch(/SPEC\.md does not exist: write it from the brief, with the budgets under a "## Budgets" heading/);
+    });
+  });
+
+  it('asks for the heading when the budgets sit under other headings, as in the #622 run', async () => {
+    await withTmpDir(async (root) => {
+      await write(
+        root,
+        '# USB-C Power Breakout Specification\n\n## Product definition\n\nA breakout.\n\n## Electrical requirements\n\n- Output current: 3 A continuous\n\n## Cost requirement\n\n- BOM under $2 at qty 100\n',
+      );
+      expect(await specSeedGap(root, DOCS)).toMatch(/has no heading that names Budgets.*under a "## Budgets" heading$/);
+      expect(await stageNamed('spec-seed')(root, DOCS)).toBe(false);
+      const config = await loadConfig(root);
+      expect(await contractGapDetail('spec-seed', root, config)).toMatch(/^the spec-seed contract is not met: .*SPEC\.md has no heading that names Budgets/);
+    });
+  });
+
+  it("names the empty section by its heading, the init scaffold's placeholder included", async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# P\n\n## 3. Budgets and constraints\n\n<!-- Add hard budgets here -->\n\n## Assumptions\n');
+      expect(await specSeedGap(root, DOCS)).toMatch(/^the "## 3\. Budgets and constraints" section of .*SPEC\.md has no content/);
+    });
+  });
+
+  it('finds no gap in a filled Budgets section', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# P\n\n## Budgets\n\n### Electrical\n\n- quiescent_current_mA: 2\n');
+      expect(await specSeedGap(root, DOCS)).toBeNull();
+      expect(await stageNamed('spec-seed')(root, DOCS)).toBe(true);
+    });
+  });
+
+  it('asks for the heading in the stage prompt', () => {
+    const prompt = STAGES.find((s) => s.name === 'spec-seed')!.prompt('brief');
+    expect(prompt).toContain('under a heading named "## Budgets"');
   });
 });
 
