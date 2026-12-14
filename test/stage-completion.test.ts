@@ -807,7 +807,19 @@ describe('devplan: the stage-7 note, placeholders and comments are not bring-up 
     await withTmpDir(async (root) => {
       await write(root, '# DEVPLAN\n\n## Firmware bring-up: not compiled here\n\nThe vendor toolchain is not installed.\n');
       expect(await stageNamed('devplan')(root, DOCS)).toBe(false);
-      expect(await devplanGap(root, DOCS)).toContain('docs/DEVPLAN.md has no "## Bring-up" heading');
+      expect(await devplanGap(root, DOCS)).toBe(
+        'docs/DEVPLAN.md has no "## Bring-up" section: the heading "Firmware bring-up: not compiled here" carries stage 7\'s "not compiled here" note, so it does not count; put the bring-up steps under a plain "## Bring-up" heading',
+      );
+    });
+  });
+
+  it('names the stage-7 note in a bring-up heading that has real steps under it', async () => {
+    await withTmpDir(async (root) => {
+      await write(root, '# DEVPLAN\n\n## Bring-up (firmware not compiled here)\n\n1. Meter 3V3.\n');
+      expect(await stageNamed('devplan')(root, DOCS)).toBe(false);
+      expect(await devplanGap(root, DOCS)).toBe(
+        'docs/DEVPLAN.md has no "## Bring-up" section: the heading "Bring-up (firmware not compiled here)" carries stage 7\'s "not compiled here" note, so it does not count; put the bring-up steps under a plain "## Bring-up" heading',
+      );
     });
   });
 

@@ -638,6 +638,11 @@ export async function devplanGap(root: string, docs: string): Promise<string | n
     if (unclosedFence !== null) {
       return `${devplanDoc} has a code fence opened at line ${unclosedFence} that is never closed, so everything after it (including any "## Bring-up") reads as code`;
     }
+    // the model can see this heading too, so say why it does not count
+    const note = lines.find((l) => l.level && BRING_UP.test(l.text) && STAGE7_NOTE.test(l.text));
+    if (note) {
+      return `${devplanDoc} has no "## Bring-up" section: the heading "${note.text.trim()}" carries stage 7's "not compiled here" note, so it does not count; put the bring-up steps under a plain "## Bring-up" heading`;
+    }
     return `${devplanDoc} has no "## Bring-up" heading (a Markdown heading line; bold text or another section name does not count)`;
   }
   // thematic breaks, placeholders, fence delimiters and the stage-7 note are not bring-up steps
