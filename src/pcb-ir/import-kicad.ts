@@ -181,7 +181,7 @@ function sampleArc(start: Pt, mid: Pt, end: Pt, tolerance: number): EdgePath {
 }
 
 /** KiCad's valid closed Edge.Cuts rings do not intersect, so one vertex identifies a contained ring. */
-function insideRing({ x, y }: { x: number; y: number }, edges: Edge[]): boolean {
+function insideRing([x, y]: Pt, edges: Edge[]): boolean {
   let inside = false;
   for (const { start: [ax, ay], end: [bx, by], arc } of edges) {
     if ((ay > y) === (by > y)) continue;
@@ -637,11 +637,17 @@ export function importKicadBoard(source: string, options: ImportOptions): Layout
     if (a.twiceArea !== b.twiceArea) return a.twiceArea > b.twiceArea ? -1 : 1;
     return a.ring[0]!.x - b.ring[0]!.x || a.ring[0]!.y - b.ring[0]!.y;
   });
-  const outer = outlines[0];
-  if (!outer) throw new Error(`${options.path}: no closed board outline on Edge.Cuts`);
+  const largest = outlines[0];
+  if (!largest) throw new Error(`${options.path}: no closed board outline on Edge.Cuts`);
+  // A coarse approximation of a curved board can have less area than its cutout.
+  // Non-intersecting rings that enclose the same point are nested, so one pass
+  // over the original edges finds the outermost ring regardless of file order.
+  let outer = largest;
+  for (const candidate of outlines) {
+    if (candidate !== outer && insideRing(outer.edges[0]!.start, candidate.edges)) outer = candidate;
+  }
   const cutouts = outlines
-    .slice(1)
-    .filter(({ ring }) => insideRing(ring[0]!, outer.edges))
+    .filter((candidate) => candidate !== outer && insideRing(candidate.edges[0]!.start, outer.edges))
     .map(({ ring }) => ({ outline: ring as never }));
   if (cutouts.length < outlines.length - 1) notes.add('additional disconnected board outlines are not imported');
   const thickness = atom(child(child(root, 'general') ?? [], 'thickness'), 1);

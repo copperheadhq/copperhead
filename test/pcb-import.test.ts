@@ -124,6 +124,27 @@ describe('importing a KiCad board into a layout input', () => {
     expect(result.board.lossy).not.toContain('additional disconnected board outlines are not imported');
   });
 
+  it('keeps a curved outline when its sampled area is smaller than its cutout', () => {
+    const circle = '(gr_circle (center 0 0) (end 10 0) (layer Edge.Cuts))';
+    // This dodecagon fits inside the circle but has more area than its sampled octagon.
+    const cutout = `(gr_poly (pts
+      (xy 9.9 0) (xy 8.5 4.9) (xy 4.9 8.5) (xy 0 9.9)
+      (xy -4.9 8.5) (xy -8.5 4.9) (xy -9.9 0) (xy -8.5 -4.9)
+      (xy -4.9 -8.5) (xy 0 -9.9) (xy 4.9 -8.5) (xy 8.5 -4.9)
+    ) (layer Edge.Cuts))`;
+    const read = (edges: string) => importKicadBoard(
+      `(kicad_pcb (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user)) ${edges})`,
+      { projectId: 'curved', path: 'curved.kicad_pcb', arcTolerance: 1_000_000 },
+    ).board;
+
+    for (const edges of [circle + cutout, cutout + circle]) {
+      const result = read(edges);
+      expect(result.outline).toEqual(read(circle).outline);
+      expect(result.cutouts).toEqual([{ outline: read(cutout).outline }]);
+      expect(result.lossy).not.toContain('additional disconnected board outlines are not imported');
+    }
+  });
+
   it('reports an outline inside an outward recess as disconnected', () => {
     const shape = `(kicad_pcb
       (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
