@@ -10,6 +10,8 @@ let root: string;
 let table: string;
 const fixture = `(kicad_symbol_lib (version 20211014) (generator test)
   (symbol "TLV3691IDCKR"
+    (property "MPN" "TLV3691IDCKR" (at 0 0 0) (effects (font (size 1.27 1.27))))
+    (property "LCSC Part" "C180352" (at 0 0 0) (effects (font (size 1.27 1.27))))
     (symbol "TLV3691IDCKR_1_1"
       (pin input line (at 0 0 0) (length 2.54) (name "IN+") (number "1")))))`;
 const convert = async (_id: string, file: string) => writeFile(file, fixture);
@@ -27,7 +29,7 @@ afterEach(async () => {
 
 it('makes the same dated library available to search, pin lookup and drafting', async () => {
   const schematic = 'pcb/main.kicad_sch';
-  const id = await fetchSymbol(root, schematic, 'c180352', convert);
+  const { libId: id } = await fetchSymbol(root, schematic, 'c180352', convert);
   expect(id).toMatch(/^EasyEDA_C180352_\d{4}-\d\d-\d\d:TLV3691IDCKR$/);
   const dirs = await projectSymbolDirs(root, { schematic, board: null });
   expect(dirs).toContain(root);
@@ -38,7 +40,7 @@ it('makes the same dated library available to search, pin lookup and drafting', 
 });
 
 it('checks a schematic against imported pins instead of skipping the library', async () => {
-  const id = await fetchSymbol(root, 'pcb/x', 'C1', convert);
+  const { libId: id } = await fetchSymbol(root, 'pcb/x', 'C1', convert);
   const sch = path.join(root, 'pcb', 'x.kicad_sch');
   await writeFile(sch, `(kicad_sch (lib_symbols (symbol "${id}" (pin input line (name "IN+") (number "2")))))`);
   const result = await verifySchematicSymbols(sch);
@@ -64,6 +66,33 @@ it('refuses invalid input and malformed tables before invoking the converter', a
   await writeFile(table, '(sym_lib_table');
   await expect(fetchSymbol(root, 'pcb/x', 'C1', run)).rejects.toThrow();
   expect(run).not.toHaveBeenCalled();
+});
+
+it('reports the imported MPN and LCSC properties', async () => {
+  const result = await fetchSymbol(root, 'pcb/x', 'C180352', convert);
+  expect(result).toMatchObject({ name: 'TLV3691IDCKR', mpn: 'TLV3691IDCKR', lcsc: 'C180352' });
+});
+
+it('accepts a matching expected MPN and refuses a different part', async () => {
+  const ok = await fetchSymbol(root, 'pcb/x', 'C180352', convert, 'TLV3691IDCKR');
+  expect(ok.libId).toMatch(/:TLV3691IDCKR$/);
+  const before = await readFile(table, 'utf8');
+  await expect(fetchSymbol(root, 'pcb/y', 'C999999', convert, 'TLV3692IDCKR')).rejects.toThrow(
+    'does not match the expected MPN TLV3692IDCKR',
+  );
+  expect(await readFile(table, 'utf8')).toBe(before);
+});
+
+it('verifies a split-folder project through the same symbol anchor import used', async () => {
+  const config = { board: 'pcb/board.kicad_pcb', schematic: 'sch/main.kicad_sch' };
+  const { libId } = await fetchSymbol(root, config.board, 'C180352', convert);
+  await mkdir(path.join(root, 'sch'));
+  const sch = path.join(root, 'sch', 'main.kicad_sch');
+  await writeFile(sch, `(kicad_sch (lib_symbols (symbol "${libId}" (pin input line (name "IN+") (number "2")))))`);
+  const anchored = await verifySchematicSymbols(sch, process.env, { root, config });
+  expect(anchored.checked).toBe(1);
+  const unanchored = await verifySchematicSymbols(sch);
+  expect(unanchored.checked).toBe(0);
 });
 
 it('leaves the project untouched for a pinless symbol', async () => {

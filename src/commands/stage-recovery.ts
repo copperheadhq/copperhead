@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { redactSecrets } from '../util/redact.js';
 import type { RunResult } from '../agent/loop.js';
 import type { RunStats } from '../agent/transcript.js';
-import type { RefusalBlocker } from '../agent/context.js';
+import type { ConstraintConflictBlocker, MissingSymbolBlocker, RefusalBlocker } from '../agent/context.js';
 import type { ConstraintRegistry } from '../memory/constraints.js';
 
 /**
@@ -13,7 +13,7 @@ import type { ConstraintRegistry } from '../memory/constraints.js';
  * constraint conflict stops the stage for a human, a spent turn budget retries
  * with more turns, everything else goes to the recovery supervisor as before.
  */
-export type AttemptCause = 'constraint-conflict' | 'turn-budget-exhausted' | 'other';
+export type AttemptCause = 'constraint-conflict' | 'missing-symbol' | 'turn-budget-exhausted' | 'other';
 
 /** What `classifyAttempt` reads; `stats` is optional so a bare result still classifies. */
 export type ClassifiableRun = Pick<RunResult, 'outcome' | 'exitPath' | 'blockers'> & {
@@ -42,7 +42,12 @@ function refusedNearBudget(res: ClassifiableRun): boolean {
 }
 
 export function classifyAttempt(res: ClassifiableRun): AttemptCause {
-  if (res.outcome === 'refused' && (res.blockers?.length ?? 0) > 0) return 'constraint-conflict';
+  if (res.outcome === 'refused' && (res.blockers?.length ?? 0) > 0) {
+    // Both a verified constraint conflict and a missing required symbol stop the
+    // stage for a human; the missing symbol is reported so the stop prints the
+    // fetch command rather than the constraint routes.
+    return res.blockers!.some((b) => b.kind === 'missing-symbol') ? 'missing-symbol' : 'constraint-conflict';
+  }
   if (res.exitPath === 'turn-budget-exhausted') return 'turn-budget-exhausted';
   if (refusedNearBudget(res)) return 'turn-budget-exhausted';
   return 'other';
@@ -89,38 +94,59 @@ export function renderDecisionStop(input: {
   blockers: RefusalBlocker[];
   registry: ConstraintRegistry;
 }): { terminal: string; markdown: string } {
+  const conflicts = input.blockers.filter((b): b is ConstraintConflictBlocker => b.kind === 'constraint-conflict');
+  const missing = input.blockers.filter((b): b is MissingSymbolBlocker => b.kind === 'missing-symbol');
   // Own properties only: a key such as "constructor" is not a registered constraint.
   const sourceOf = (key: string): string | undefined =>
     Object.hasOwn(input.registry, key) ? input.registry[key]?.source : undefined;
-  const items = input.blockers.map((b) => {
-    const source = sourceOf(b.constraint);
-    return {
-      head: `${b.constraint}: required ${b.required}; found ${b.found}`,
-      tail: `attempt ${input.attempt}${source ? `; recorded from ${source}` : ''}`,
-    };
-  });
-  const sources = [...new Set(input.blockers.map((b) => sourceOf(b.constraint)).filter(Boolean))];
-  const where = sources.length ? ` (${sources.join(', ')})` : '';
-  const routes = [
-    `Revise the constraint where it is recorded${where} and in .copperhead/constraints.json, if the requirement is wrong.`,
-    'Name a compliant part in the brief or docs/SUBSYSTEMS.md, if the requirement stands.',
+  const items = [
+    ...conflicts.map((b) => {
+      const source = sourceOf(b.constraint);
+      return {
+        head: `${b.constraint}: required ${b.required}; found ${b.found}`,
+        tail: `attempt ${input.attempt}${source ? `; recorded from ${source}` : ''}`,
+      };
+    }),
+    ...missing.map((b) => ({
+      head: `MPN ${b.mpn}${b.lcsc ? ` (${b.lcsc})` : ''} needs an EasyEDA symbol`,
+      tail: `run \`copperhead symbols fetch ${b.lcsc ?? '<LCSC-id>'}\``,
+    })),
   ];
+  const sources = [...new Set(conflicts.map((b) => sourceOf(b.constraint)).filter(Boolean))];
+  const where = sources.length ? ` (${sources.join(', ')})` : '';
+  const routes: string[] = [];
+  if (conflicts.length) {
+    routes.push(
+      `Revise the constraint where it is recorded${where} and in .copperhead/constraints.json, if the requirement is wrong.`,
+      'Name a compliant part in the brief or docs/SUBSYSTEMS.md, if the requirement stands.',
+    );
+  }
+  if (missing.length) {
+    routes.push('Run the symbols fetch command above, review the pins against the datasheet, then re-run `copperhead create`.');
+  }
+  const heading =
+    conflicts.length && missing.length
+      ? `${input.stage} cannot satisfy a recorded constraint and needs a symbol that is not installed.`
+      : missing.length
+        ? `${input.stage} needs a symbol that is not installed.`
+        : `${input.stage} cannot satisfy a recorded constraint.`;
+  const lead = routes.length === 2 ? 'Two ways forward:' : 'To proceed:';
   const resume = `Re-running \`copperhead create\` resumes at ${input.stage}.`;
   const terminal = [
-    `Decision needed: ${input.stage} cannot satisfy a recorded constraint.`,
+    `Decision needed: ${heading}`,
     ...items.map((i) => `  - ${i.head} (${i.tail})`),
-    'Two ways forward:',
+    lead,
     ...routes.map((r, i) => `  ${i + 1}. ${r}`),
     resume,
   ].join('\n');
   const markdown = [
     '## Decision needed',
     '',
-    `${input.stage} cannot satisfy a recorded constraint:`,
+    `${heading}`,
     '',
     ...items.map((i) => `- **${i.head}** (${i.tail})`),
     '',
-    'Two ways forward:',
+    lead,
     '',
     ...routes.map((r, i) => `${i + 1}. ${r}`),
     '',

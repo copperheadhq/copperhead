@@ -4,8 +4,18 @@ import { tmpdir } from 'node:os';
 import { execa } from 'execa';
 import { resolveInRepo } from '../util/paths.js';
 import { symLibTableRows } from '../kicad/draft/draft.js';
-import { children, isList, parseSexp } from '../kicad/sexp.js';
+import { children, isList, parseSexp, property } from '../kicad/sexp.js';
 import { pinsOfSymbolNode } from '../kicad/symlib.js';
+
+export interface FetchedSymbol {
+  libId: string;
+  name: string;
+  mpn: string | null;
+  lcsc: string | null;
+}
+
+/** Compare MPNs the way a person reads them: trimmed, upper-cased, spaces removed. */
+const normMpn = (value: string): string => value.trim().toUpperCase().replace(/\s+/g, '');
 
 async function convert(id: string, file: string): Promise<void> {
   try {
@@ -18,7 +28,13 @@ async function convert(id: string, file: string): Promise<void> {
   }
 }
 
-export async function fetchSymbol(root: string, anchor: string | null, rawId: string, run = convert): Promise<string> {
+export async function fetchSymbol(
+  root: string,
+  anchor: string | null,
+  rawId: string,
+  run = convert,
+  expectedMpn?: string,
+): Promise<FetchedSymbol> {
   const id = rawId.toUpperCase();
   if (!/^C[1-9]\d*$/.test(id)) throw new Error('Expected an LCSC ID such as C180352.');
   const dir = await realpath(resolveInRepo(root, path.dirname(anchor ?? '.')));
@@ -50,6 +66,17 @@ export async function fetchSymbol(root: string, anchor: string | null, rawId: st
     if (symbols.length !== 1 || !symbol || typeof name !== 'string' || !name || /[:|\r\n]/.test(name) || !pinsOfSymbolNode(symbol).length) {
       throw new Error('Expected one named KiCad symbol with pins. Check the LCSC ID.');
     }
+    const mpn = property(symbol, 'MPN') ?? null;
+    const lcsc = property(symbol, 'LCSC Part') ?? null;
+    if (expectedMpn) {
+      const want = normMpn(expectedMpn);
+      const seen = [name, mpn].filter((v): v is string => typeof v === 'string' && v !== '').map(normMpn);
+      if (!seen.includes(want)) {
+        throw new Error(
+          `Fetched ${name}${mpn ? ` (MPN ${mpn})` : ''} for ${id}, which does not match the expected MPN ${expectedMpn}. Check the LCSC ID.`,
+        );
+      }
+    }
     const libs = path.join(dir, 'easyeda-symbols');
     await mkdir(libs, { recursive: true });
     if (!(await lstat(libs)).isDirectory()) throw new Error('Expected a local easyeda-symbols directory.');
@@ -73,7 +100,7 @@ export async function fetchSymbol(root: string, anchor: string | null, rawId: st
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
-    return `${lib}:${name}`;
+    return { libId: `${lib}:${name}`, name, mpn, lcsc };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

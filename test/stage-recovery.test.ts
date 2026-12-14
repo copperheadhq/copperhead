@@ -102,6 +102,8 @@ async function seedRepo(repo: string, config: Record<string, unknown> = {}): Pro
 describe('attempt classification and escalation (design D2, D3)', () => {
   it('classifies a verified conflict, a spent budget, and everything else', () => {
     expect(classifyAttempt(refused([blocker]))).toBe('constraint-conflict');
+    expect(classifyAttempt(refused([{ kind: 'missing-symbol', mpn: 'X', lcsc: null }]))).toBe('missing-symbol');
+    expect(classifyAttempt(refused([blocker, { kind: 'missing-symbol', mpn: 'X', lcsc: 'C1' }]))).toBe('missing-symbol');
     expect(classifyAttempt(refused([]))).toBe('other'); // an unverified claim is prose
     expect(classifyAttempt(exhausted())).toBe('turn-budget-exhausted');
     expect(classifyAttempt(providerError())).toBe('other');
@@ -204,6 +206,24 @@ describe('attempt classification and escalation (design D2, D3)', () => {
     expect(markdown.startsWith('## Decision needed')).toBe(true);
   });
 
+  it('renders the fetch command and a single route for a missing required symbol', () => {
+    const { terminal, markdown } = renderDecisionStop({
+      stage: 'part-selection',
+      attempt: 1,
+      blockers: [{ kind: 'missing-symbol', mpn: 'TPS61023DRL', lcsc: 'C180352' }],
+      registry: {},
+    });
+    for (const text of [terminal, markdown]) {
+      expect(text).toContain('part-selection needs a symbol that is not installed.');
+      expect(text).toContain('MPN TPS61023DRL (C180352) needs an EasyEDA symbol');
+      expect(text).toContain('copperhead symbols fetch C180352');
+      expect(text).toContain('review the pins against the datasheet');
+      expect(text).toContain('Re-running `copperhead create` resumes at part-selection.');
+      expect(text).not.toContain('Revise the constraint');
+    }
+    expect(terminal).toContain('To proceed:');
+  });
+
   it('the part-selection prompt tells the agent to refuse with blockers (task 4.3)', () => {
     const prompt = STAGES.find((s) => s.name === 'part-selection')!.prompt('# brief', 'docs/');
     expect(prompt).toContain('outcome "refuse"');
@@ -249,6 +269,39 @@ describe('create retries by cause (AC-18.6 .. AC-18.10)', () => {
       expect(summary).toContain('- cause: constraint-conflict');
       expect(summary).toContain('- action: stopped for a decision');
       expect(summary).toContain('## Decision needed');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a missing required symbol stops the stage and prints the fetch command', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      const dir = await runDir(repo, 'ps-missing');
+      const missing = { kind: 'missing-symbol' as const, mpn: 'TPS61023DRL', lcsc: 'C180352' };
+      let partAttempts = 0;
+      mockRunAgentLoop.mockImplementation(async (opts) => {
+        if (opts.request.includes('part-selection')) {
+          partAttempts++;
+          return refused([missing], { transcriptDir: dir });
+        }
+        await writeStageDoc(opts.repoRoot, opts.request);
+        return ok();
+      });
+      const lines: string[] = [];
+      const res = await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: (s) => lines.push(s) });
+
+      expect(res.ok).toBe(false);
+      expect(res.stop).toEqual({ stage: 'part-selection', cause: 'missing-symbol', blockers: [missing] });
+      expect(partAttempts).toBe(1);
+      expect(mockDiagnose).not.toHaveBeenCalled();
+
+      const out = lines.join('\n');
+      expect(out).toContain('attempt 1 ended: missing-symbol');
+      expect(out).toContain('a required symbol is not installed; a decision is needed');
+      expect(out).toContain('MPN TPS61023DRL (C180352) needs an EasyEDA symbol');
+      expect(out).toContain('copperhead symbols fetch C180352');
     } finally {
       await cleanup();
     }

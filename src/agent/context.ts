@@ -9,12 +9,26 @@ import type { Transcript } from './transcript.js';
  * in the constraint registry; `required` is what it demands and `found` the
  * candidate that fails it, both in prose a reader can act on.
  */
-export interface RefusalBlocker {
+export interface ConstraintConflictBlocker {
   kind: 'constraint-conflict';
   constraint: string;
   required: string;
   found: string;
 }
+
+/**
+ * A required MPN whose symbol is not installed and has not been imported. Unlike
+ * a registry conflict, this is never silently substituted (design D1 preserves a
+ * required MPN), so the run must stop and tell the user which part to fetch.
+ * `lcsc` is null when the brief or manifest does not name the LCSC id.
+ */
+export interface MissingSymbolBlocker {
+  kind: 'missing-symbol';
+  mpn: string;
+  lcsc: string | null;
+}
+
+export type RefusalBlocker = ConstraintConflictBlocker | MissingSymbolBlocker;
 
 export interface FinishRequest {
   outcome: 'done' | 'refuse';

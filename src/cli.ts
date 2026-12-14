@@ -163,14 +163,26 @@ program
 program.command('symbols').description('Manage project symbol libraries')
   .command('fetch <lcsc-id>')
   .description('Import one EasyEDA symbol by LCSC ID using easyeda2kicad')
-  .action(async (id: string) => {
+  .option('--mpn <mpn>', 'expected MPN: refuse the import if the fetched symbol is a different part')
+  .action(async (id: string, opts: { mpn?: string }) => {
+    const json = Boolean(program.opts().json);
     try {
       const repo = repoOf(program.opts());
       const config = await loadConfig(repo);
       const { fetchSymbol } = await import('./commands/symbols.js');
-      const libId = await fetchSymbol(repo, config.board ?? config.schematic, id);
-      console.log(`Imported ${libId}. Verify the pinout, electrical types and footprint against the datasheet before use.`);
+      const result = await fetchSymbol(repo, config.board ?? config.schematic, id, undefined, opts.mpn);
+      if (json) {
+        console.log(JSON.stringify({
+          ...result,
+          review: 'Verify the pinout, electrical types and footprint against the datasheet before use.',
+        }, null, 2));
+      } else {
+        console.log(`Imported ${result.libId}. Verify the pinout, electrical types and footprint against the datasheet before use.`);
+        if (result.mpn) console.log(`MPN: ${result.mpn}`);
+        if (result.lcsc) console.log(`LCSC: ${result.lcsc}`);
+      }
     } catch (error) {
+      if (json) console.log(JSON.stringify({ error: (error as Error).message }));
       console.error((error as Error).message);
       process.exitCode = 1;
     }

@@ -539,8 +539,15 @@ function schematicLibSymbols(root: SexpNode[]): { libId: string; pins: LibPin[] 
 export async function verifySchematicSymbols(
   schPath: string,
   env = process.env,
+  anchor?: { root: string; config: { board: string | null; schematic: string | null } },
 ): Promise<{ findings: SymbolFinding[]; checked: number; skipped: number }> {
-  const dirs = await projectSymbolDirs(path.dirname(schPath), { board: null, schematic: null }, env);
+  // Search the same project-local library folder that `symbols fetch` wrote to
+  // and the agent tools read. Without the anchor, a project whose board and
+  // schematic sit in different folders looks in the schematic's folder and
+  // reports the fetched library as not installed.
+  const dirs = anchor
+    ? await projectSymbolDirs(anchor.root, anchor.config, env)
+    : await projectSymbolDirs(path.dirname(schPath), { board: null, schematic: null }, env);
   const root = parseSexp(await readFile(schPath, 'utf8'))[0];
   const findings: SymbolFinding[] = [];
   if (root === undefined || !isList(root)) return { findings, checked: 0, skipped: 0 };
