@@ -20,6 +20,6 @@ Call the available tools to gather ERC, DRC (only if a board is configured; othe
 Do not edit any file. Do not call finish. When you have those results, stop calling tools.`,
   isComplete: (ctx) =>
     (!ctx.config.schematic || ctx.lastErc !== null) &&
-    (!ctx.config.board || ctx.lastDrc !== null) &&
+    (!ctx.config.board || ctx.lastDrc !== null || ctx.reportDrc != null) &&
     (!ctx.config.schematic || ctx.lastDrift != null),
 });

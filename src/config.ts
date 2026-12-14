@@ -23,9 +23,51 @@ export interface LegibilityUserConfig {
   };
 }
 
+/**
+ * Optional `router` block (add-autoroute-stage): which autorouter routes the
+ * layout-draft board and how. Every key is optional; invalid values are
+ * dropped, so the engine's defaults apply (design D9).
+ */
+export interface RouterUserConfig {
+  /** Router adapter: `freerouting`. */
+  engine?: string;
+  /** The Freerouting jar (or COPPERHEAD_FREEROUTING_JAR). copperhead never downloads it. */
+  freeroutingJar?: string;
+  threads?: number;
+  maxPasses?: number;
+  timeoutSec?: number;
+  /** Stitch ground pours across layers with a grid of vias (default true). */
+  groundVias?: boolean;
+  /** The ground-via grid's pitch in mm (default: from the board's area, 2 to 5 mm). */
+  groundViaPitchMm?: number;
+  /** Route power nets in the Default class wider than its width (default true). */
+  powerWidths?: boolean;
+}
+
+/** Keep only the well-formed `router` keys. */
+export function sanitizeRouterConfig(raw: unknown): RouterUserConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const count = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
+  const out: RouterUserConfig = {
+    ...(text(r.engine) ? { engine: text(r.engine)! } : {}),
+    ...(text(r.freeroutingJar) ? { freeroutingJar: text(r.freeroutingJar)! } : {}),
+    ...(count(r.threads) ? { threads: count(r.threads)! } : {}),
+    ...(count(r.maxPasses) ? { maxPasses: count(r.maxPasses)! } : {}),
+    ...(typeof r.timeoutSec === 'number' && r.timeoutSec > 0 ? { timeoutSec: r.timeoutSec } : {}),
+    ...(typeof r.groundVias === 'boolean' ? { groundVias: r.groundVias } : {}),
+    ...(typeof r.powerWidths === 'boolean' ? { powerWidths: r.powerWidths } : {}),
+    ...(typeof r.groundViaPitchMm === 'number' && r.groundViaPitchMm >= 0.5 && r.groundViaPitchMm <= 50 ? { groundViaPitchMm: r.groundViaPitchMm } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
 export interface CopperheadConfig {
   schematic: string | null;
   board: string | null;
+  /** The layout-draft board router (add-autoroute-stage). */
+  router?: RouterUserConfig;
   /** Schematic legibility checker thresholds and severity overrides. */
   legibility?: LegibilityUserConfig;
   docs: string;
@@ -72,6 +114,14 @@ export interface CopperheadConfig {
    * environment (AC-4.1).
    */
   apiKeyEnv?: string;
+  /**
+   * Which OpenAI API the `compat` route speaks: `chat` (Chat Completions, the
+   * default) or `responses`. Some reasoning models accept function tools only
+   * on the Responses API (Azure OpenAI's gpt-6-astra, for one). Checked where
+   * a compat run uses it (makeProvider, doctor), so a stray value never stops
+   * a run on another route.
+   */
+  compatApi?: string;
   /** Content hashes of generated docs, for init idempotency (AC-1.4). */
   generatedHashes?: Record<string, string>;
   /**
@@ -113,6 +163,15 @@ export function configPath(repoRoot: string): string {
   return path.join(repoRoot, CONFIG_DIR, 'config.json');
 }
 
+/**
+ * A config path with forward slashes. `init` on Windows used to write
+ * `hardware\board.kicad_sch`; on Linux or macOS that names no file, so every
+ * gate skipped the design. Windows reads forward slashes too.
+ */
+function portablePath(p: string | null | undefined): string | null {
+  return typeof p === 'string' ? p.replace(/\\/g, '/') : null;
+}
+
 export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
   const p = configPath(repoRoot);
   if (!existsSync(p)) {
@@ -125,8 +184,8 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     Object.entries(raw.stageMaxTurns ?? {}).filter(([, v]) => Number.isInteger(v) && v > 0),
   );
   return {
-    schematic: raw.schematic ?? null,
-    board: raw.board ?? null,
+    schematic: portablePath(raw.schematic),
+    board: portablePath(raw.board),
     docs: raw.docs ?? DEFAULTS.docs,
     model: raw.model ?? null,
     maxTurns: raw.maxTurns ?? DEFAULTS.maxTurns,
@@ -151,9 +210,11 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     llmCache: raw.llmCache !== false,
     ...(typeof raw.baseURL === 'string' && raw.baseURL.trim() ? { baseURL: raw.baseURL.trim() } : {}),
     ...(typeof raw.apiKeyEnv === 'string' && raw.apiKeyEnv.trim() ? { apiKeyEnv: raw.apiKeyEnv.trim() } : {}),
+    ...(typeof raw.compatApi === 'string' && raw.compatApi.trim() ? { compatApi: raw.compatApi.trim() } : {}),
     ...(raw.generatedHashes ? { generatedHashes: raw.generatedHashes } : {}),
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
+    ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
   };
 }
 
@@ -226,12 +287,29 @@ export function resolveModel(flag: string | undefined, config: CopperheadConfig,
   );
 }
 
+/** The OpenAI API a `compat` route speaks. */
+export type CompatApi = 'chat' | 'responses';
+export const COMPAT_APIS: readonly CompatApi[] = ['chat', 'responses'];
+
+/** The refusal for a compat API copperhead does not speak, naming the choices. */
+export function unknownCompatApiError(name: string): string {
+  return `compat API "${name}" is not one of ${COMPAT_APIS.join(', ')} (COPPERHEAD_COMPAT_API or "compatApi" in .copperhead/config.json)`;
+}
+
 /** Where an OpenAI-compatible run points, and which variable holds its key. */
 export interface CompatSettings {
   /** Endpoint base URL; undefined means the client's own default (OpenAI). */
   baseURL?: string;
   /** Name of the env var holding the key. Never the key itself. */
   apiKeyEnv: string;
+  /** Set only for the Responses API; absent means Chat Completions. */
+  api?: 'responses';
+  /**
+   * The configured API name when it is not one copperhead speaks. Carried,
+   * not thrown: only a compat run reads these settings, so makeProvider and
+   * doctor refuse it there (unknownCompatApiError).
+   */
+  unknownApi?: string;
 }
 
 /** The credential variable used when nothing else is configured. */
@@ -246,7 +324,13 @@ export const DEFAULT_API_KEY_ENV = 'OPENAI_API_KEY';
 export function resolveCompatSettings(config: CopperheadConfig, env = process.env): CompatSettings {
   const baseURL = env.COPPERHEAD_BASE_URL?.trim() || config.baseURL?.trim();
   const apiKeyEnv = env.COPPERHEAD_API_KEY_ENV?.trim() || config.apiKeyEnv?.trim() || DEFAULT_API_KEY_ENV;
-  return { ...(baseURL ? { baseURL } : {}), apiKeyEnv };
+  const api = env.COPPERHEAD_COMPAT_API?.trim() || config.compatApi?.trim() || 'chat';
+  return {
+    ...(baseURL ? { baseURL } : {}),
+    apiKeyEnv,
+    ...(api === 'responses' ? { api: 'responses' as const } : {}),
+    ...((COMPAT_APIS as readonly string[]).includes(api) ? {} : { unknownApi: api }),
+  };
 }
 
 /**

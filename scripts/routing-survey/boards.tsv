@@ -1,0 +1,12 @@
+# id	repository	commit	directory	board	name	maker	licence
+555	https://github.com/copperheadhq/copperhead-555-oscillator	f565d7a	hardware	5-v-variable-frequency-555-oscillator.kicad_pcb	5 V variable-frequency 555 oscillator	copperhead	CERN-OHL-S-2.0
+quiet-orbit	https://github.com/copperheadhq/copperhead-quiet-orbit	056933b	hardware	quiet-orbit-qo-r1-usb-c-four-light-ambient-lamp-board.kicad_pcb	Quiet Orbit QO-R1 ambient lamp	copperhead	CERN-OHL-S-2.0
+tps5430	https://github.com/copperheadhq/copperhead-tps5430-buck-converter	c6f23ad	hardware	tps5430-12-v-to-5-v-industrial-buck-converter.kicad_pcb	TPS5430 12 V to 5 V buck converter	copperhead	CERN-OHL-S-2.0
+hass-room-sensor	https://github.com/copperheadhq/hass-room-sensor	14f4642	ecad	HassRoomSensor.kicad_pcb	HassRoomSensor	Fabian Sauter (electronics4fun)	MIT
+esp32-c3	https://github.com/copperheadhq/example-boards	6bcb57c	esp32-c3-devkit-lipo/design	ESP32-C3-DevKit-Lipo_Rev_D.kicad_pcb	ESP32-C3-DevKit-Lipo Rev D	Olimex	CERN-OHL-S-2.0
+stm32-logger	https://github.com/copperheadhq/copperhead-stm32-data-logger	e5125fb	hardware	stm32-portable-data-logger.kicad_pcb	STM32 portable data logger	copperhead	CERN-OHL-S-2.0
+openevse	https://github.com/copperheadhq/example-boards	6bcb57c	openevse-plus/design	v6_6layer.kicad_pcb	OpenEVSE Plus v6.5.1	OpenEVSE	CC-BY-SA-3.0
+bms-c1	https://github.com/copperheadhq/example-boards	6bcb57c	bms-c1/design	bms-c1.kicad_pcb	BMS C1	Libre Solar	CERN-OHL-W-2.0
+healthypi	https://github.com/copperheadhq/example-boards	6bcb57c	healthypi-move/design	pc_healthypi_move_nRF5340_v12.kicad_pcb	HealthyPi Move	Protocentral	CERN-OHL-P-2.0
+moteus-x1	https://github.com/copperheadhq/example-boards	6bcb57c	moteus-x1/design	moteus_x1.kicad_pcb	moteus x1	mjbots	Apache-2.0
+hackrf-one	https://github.com/copperheadhq/example-boards	6bcb57c	hackrf-one/design	hackrf-one.kicad_pcb	HackRF One	Great Scott Gadgets	CERN-OHL-P-2.0
