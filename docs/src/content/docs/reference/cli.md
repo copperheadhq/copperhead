@@ -103,7 +103,7 @@ copperhead do "<change request>" [options]
 | --- | --- |
 | `--model <model>` | `codex`, `cursor`, `gpt-5`, `claude`, `claude-code`, or a provider-specific model id. Saved-login providers: `codex` (Codex CLI), `cursor` (Cursor Agent CLI), `claude-code` (Claude Code). |
 | `--max-turns <n>` | Turn budget for this run. Overrides `maxTurns` from config. |
-| `--allow-dirty` | Permit a dirty working tree. The snapshot keeps tracked changes as a `git stash create` object and untracked files as a tree object, so a rollback restores both. |
+| `--allow-dirty` | If the run starts with local changes, leave verified edits in the working tree for review. Your staging area and HEAD stay unchanged and the OpenSpec change stays open. A clean start still commits automatically. |
 | `--dry-run` | Propose the diff and write nothing. |
 | `--interactive` | Pause for approval once the proposal validates. |
 
@@ -330,7 +330,7 @@ Each stage is a full `do` loop with its own prompt and gate. Stage completion is
 | 7 | `firmware` | `firmware/` scaffold, `pins.h` generated from `PINOUT.md`; on a board with nothing programmable, a `firmware/README.md` that opens `# No firmware` and says why |
 | 8 | `devplan` | `docs/DEVPLAN.md` |
 
-Stages build on each other's uncommitted state, so `create` runs them as if `--allow-dirty` were set.
+Stages build on each other's uncommitted state. `create` still commits each completed stage.
 
 ## Repo scripts
 

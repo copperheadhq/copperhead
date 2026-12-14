@@ -41,6 +41,7 @@ export async function ensureIgnored(repo: string, entries: string[]): Promise<vo
 
 export interface GitSnapshot {
   head: string;
+  dirty: boolean;
   stash: string | null;
   /**
    * Tree object holding the untracked-but-not-ignored files that `git stash
@@ -190,8 +191,7 @@ export async function hasCommits(repo: string): Promise<boolean> {
 }
 
 export async function isDirty(repo: string): Promise<boolean> {
-  const status = await git(repo, ['status', '--porcelain']);
-  return status.length > 0;
+  return (await uncommittedCount(repo)) > 0;
 }
 
 /**
@@ -221,7 +221,7 @@ export async function gitPreflight(repo: string, opts: { allowDirty?: boolean } 
       [
         'git add -A && git commit — to keep your changes (recommended)',
         'git stash — to set them aside for now',
-        'or rerun with --allow-dirty to let copperhead preserve them via "git stash create"',
+        'or rerun with --allow-dirty to leave the edits uncommitted for review',
       ],
     );
   }
@@ -237,11 +237,12 @@ export async function snapshot(repo: string): Promise<GitSnapshot> {
   const head = await git(repo, ['rev-parse', 'HEAD']);
   let stash: string | null = null;
   let untracked: string | null = null;
-  if (await isDirty(repo)) {
+  const dirty = await isDirty(repo);
+  if (dirty) {
     stash = (await git(repo, ['stash', 'create'])) || null;
     untracked = await snapshotUntracked(repo);
   }
-  return { head, stash, untracked };
+  return { head, dirty, stash, untracked };
 }
 
 /**
@@ -270,7 +271,7 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
       await git(repo, ['reset', '--hard', snap.head]);
       await git(repo, ['clean', '-fd', '-e', '.copperhead/runs']);
       if (snap.stash) {
-        await git(repo, ['stash', 'apply', snap.stash]);
+        await git(repo, ['stash', 'apply', '--index', snap.stash]);
       }
       // The clean above deleted every untracked file; put back the ones that
       // were there before the run. Never fatal: a rollback that restored the
@@ -441,7 +442,8 @@ export async function fileAtCommit(repo: string, commit: string, rel: string): P
 
 /** Count of uncommitted paths (staged, unstaged, and untracked). */
 export async function uncommittedCount(repo: string): Promise<number> {
-  const status = await git(repo, ['status', '--porcelain']);
+  // git add -A includes untracked files even when status.showUntrackedFiles hides them.
+  const status = await git(repo, ['status', '--porcelain', '--untracked-files=normal']);
   return status ? status.split('\n').length : 0;
 }
 

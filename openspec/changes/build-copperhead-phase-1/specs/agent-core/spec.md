@@ -14,7 +14,7 @@ The agent core SHALL implement a tool-use loop behind a `Provider` interface (`c
 - **THEN** the loop fails over to the other provider if its API key exists, otherwise fails the run
 
 ### Requirement: Loop sequence
-Each `do` run SHALL follow the sequence: load memory (all `docs/*.md` + schematic file list into context) → plan → edit → verify (ERC always; DRC if the board changed) → repair → propagate (`check_drift`) → rationale → commit.
+Each `do` run SHALL follow the sequence: load memory (all `docs/*.md` + schematic file list into context) → plan → edit → verify (ERC always; DRC if the board changed) → repair → propagate (`check_drift`) → rationale → commit on a clean start or leave edits uncommitted on a dirty start (AC-3.8).
 
 #### Scenario: Docs loaded before planning
 - **WHEN** a `do` run starts

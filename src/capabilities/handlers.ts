@@ -1179,7 +1179,7 @@ export const HANDLERS: HandlerDef[] = [
         return `cannot finish yet:\n${problems.map((p) => `- ${p}`).join('\n')}`;
       }
       ctx.finishRequest = { outcome, summary };
-      return 'all gates satisfied; run will commit';
+      return 'all gates satisfied';
     },
   },
 ];
