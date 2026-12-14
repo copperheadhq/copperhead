@@ -130,7 +130,10 @@ export async function pickModel(opts: Omit<SelectOptions, 'title' | 'items'> & {
   nextKeys?: () => AsyncIterable<string>;
 } = {}): Promise<string | null> {
   const chosen = await selectMenu({ title: 'Select a model for this session', items: MODEL_CHOICES, ...opts });
-  if (chosen !== 'claude-code' || 'CLAUDE_CODE_OAUTH_TOKEN' in process.env ||
+  // An empty CLAUDE_CODE_OAUTH_TOKEN= in .env is not a configured token: it would
+  // otherwise skip the login check and hand a signed-out session to the SDK.
+  const hasToken = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? '').trim() !== '';
+  if (chosen !== 'claude-code' || hasToken ||
       await claudeSignedIn() !== false) return chosen;
 
   const connect = await selectMenu({

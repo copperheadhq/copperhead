@@ -26,6 +26,12 @@ it('leaves an explicit token to the SDK', async () => {
   expect(run).not.toHaveBeenCalled();
 });
 
+it('treats an empty token as unset and offers login', async () => {
+  run.mockResolvedValueOnce(status(false)).mockRejectedValueOnce(new Error('cancelled'));
+  expect(await choose('\x1b', '')).toBeNull();
+  expect(run.mock.calls[0]?.[1]).toEqual(['auth', 'status', '--json']);
+});
+
 it('skips login for a saved session or unavailable CLI', async () => {
   run.mockResolvedValueOnce(status(true)).mockRejectedValueOnce(new Error('ENOENT'));
   expect(await choose()).toBe('claude-code');
