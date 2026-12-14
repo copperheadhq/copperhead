@@ -576,10 +576,10 @@ describe('ClaudeCodeProvider — missing optional dependency', () => {
 });
 
 describe('ClaudeCodeProvider — cached input tokens (AC-18.4, AC-18.5)', () => {
-  it('counts cache reads and cache creation as input, like the Anthropic provider', async () => {
+  it('counts cache reads and cache creation as input, like the Anthropic provider, and reports each', async () => {
     const provider = new ClaudeCodeProvider(undefined, fakeQuery([assistant('ok'), cachedResult(2, 41000, 1500, 7)]));
     const turn = await provider.chat(messages, tools);
-    expect(turn.usage).toEqual({ inputTokens: 42502, outputTokens: 7 });
+    expect(turn.usage).toEqual({ inputTokens: 42502, outputTokens: 7, cachedInputTokens: 41000, cacheWriteTokens: 1500 });
   });
 
   it('a result with no cache fields counts its uncached input alone', async () => {

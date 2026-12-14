@@ -168,6 +168,8 @@ export class ClaudeCodeProvider implements Provider {
     let text: string | null = null;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedInputTokens: number | undefined;
+    let cacheWriteTokens: number | undefined;
     // Visible text streamed so far, for the heartbeat's count (see stream_event).
     let streamedChars = 0;
     // One aborter per turn: close() aborts it to kill a hung subprocess.
@@ -246,6 +248,8 @@ export class ClaudeCodeProvider implements Provider {
               msg.usage.input_tokens +
               (msg.usage.cache_read_input_tokens ?? 0) +
               (msg.usage.cache_creation_input_tokens ?? 0);
+            if (typeof msg.usage.cache_read_input_tokens === 'number') cachedInputTokens = msg.usage.cache_read_input_tokens;
+            if (typeof msg.usage.cache_creation_input_tokens === 'number') cacheWriteTokens = msg.usage.cache_creation_input_tokens;
           }
           if (typeof msg.usage?.output_tokens === 'number') outputTokens = msg.usage.output_tokens;
         }
@@ -273,7 +277,12 @@ export class ClaudeCodeProvider implements Provider {
     return {
       text: parsed.text,
       toolCalls: parsed.toolCalls,
-      usage: { inputTokens, outputTokens },
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+      },
       nudge: parsed.nudge,
       ...(parsed.notice ? { notice: parsed.notice, discarded: parsed.discarded } : {}),
       ...(parsed.undispatched ? { undispatched: parsed.undispatched } : {}),

@@ -256,6 +256,12 @@ export function renderUndispatched(calls: UndispatchedCalls, available: Set<stri
         'Re-emit it as one complete JSON object: {"tool": "...", "args": { ... }}.',
     );
   }
+  if (calls.truncated?.length) {
+    lines.push(
+      `- ${quote(calls.truncated)}: the reply was cut off at the output token limit before ` +
+        `${calls.truncated.length > 1 ? 'these calls were' : 'this call was'} complete. Send ${calls.truncated.length > 1 ? 'them' : 'it'} again, in a smaller step.`,
+    );
+  }
   lines.push('Do not assume a result for any of them.');
   return lines.join('\n');
 }

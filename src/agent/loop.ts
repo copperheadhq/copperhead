@@ -9,6 +9,7 @@ import { flatten } from './envelope.js';
 import { CachingProvider } from './response-cache.js';
 import { withWatchdog, TurnTimeoutError, MAX_TURN_TIMEOUTS } from './recovery.js';
 import { buildSystemPrompt } from './prompts.js';
+import { appendChangelog } from '../memory/changelog.js';
 import { loadConstraints, reopenDeferredAffects, type ConstraintRegistry } from '../memory/constraints.js';
 
 const constraintsRel = '.copperhead/constraints.json';
@@ -38,6 +39,7 @@ import {
   CONFIG_DIR,
   DEFAULT_API_KEY_ENV,
   resolveCompatSettings,
+  unknownCompatApiError,
   isCompatModel,
   type CompatSettings,
   type CopperheadConfig,
@@ -124,6 +126,17 @@ export interface RunResult {
   blockers?: RefusalBlocker[];
 }
 
+/**
+ * The endpoint part of a run's response-cache key. Only a compat run varies
+ * with its base URL (D2/AC-3.16), and its Responses API is keyed apart from
+ * Chat Completions at the same base URL (AC-3.24): a different endpoint with a
+ * different reply shape. A Chat Completions key stays byte-identical.
+ */
+export function cacheEndpointKey(model: string, compat: CompatSettings): string | undefined {
+  if (!isCompatModel(model) || !compat.baseURL) return undefined;
+  return `${compat.baseURL}${compat.api === 'responses' ? ' (responses)' : ''}`;
+}
+
 export async function makeProvider(
   model: string,
   sessionResume = false,
@@ -156,9 +169,11 @@ export async function makeProvider(
         `compat:${compatModel} requires an endpoint; set baseURL (COPPERHEAD_BASE_URL or "baseURL" in .copperhead/config.json) — without one this would silently fall back to the real OpenAI API.`,
       );
     }
+    if (settings.unknownApi) throw new Error(unknownCompatApiError(settings.unknownApi));
     return new OpenAIProvider(compatModel, {
       baseURL: settings.baseURL,
       apiKeyEnv: settings.apiKeyEnv,
+      ...(settings.api ? { api: settings.api } : {}),
     });
   }
   if (model === 'codex' || model.startsWith('codex:')) {
@@ -208,40 +223,6 @@ function otherProvider(current: Provider): Provider | null {
   if (current.name === 'openai' && process.env.ANTHROPIC_API_KEY) return new AnthropicProvider();
   if (current.name === 'anthropic' && process.env.OPENAI_API_KEY) return new OpenAIProvider();
   return null;
-}
-
-async function appendChangelog(
-  repoRoot: string,
-  config: CopperheadConfig,
-  entry: { changeId: string | null; request: string; files: string[]; verification: string },
-): Promise<void> {
-  const p = path.join(repoRoot, config.docs, 'CHANGELOG.md');
-  const date = new Date().toISOString().slice(0, 10);
-  const block = [
-    ``,
-    `## ${date} — ${entry.request}`,
-    ``,
-    `- Change: ${entry.changeId ?? 'n/a'}`,
-    `- Files: ${entry.files.join(', ') || '(none)'}`,
-    `- Verification: ${entry.verification}`,
-  ].join('\n');
-  let text: string;
-  try {
-    text = await readFile(p, 'utf8');
-  } catch {
-    text = '# Design changelog\n\nAppend-only, newest first. One entry per committed copperhead run.\n';
-  }
-  // newest first: insert right after the header block (first blank line after content start)
-  const lines = text.split('\n');
-  let insertAt = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.startsWith('## ')) {
-      insertAt = i;
-      break;
-    }
-  }
-  lines.splice(insertAt, 0, ...block.split('\n').slice(1), '');
-  await writeFile(p, lines.join('\n'), 'utf8');
 }
 
 /**
@@ -364,7 +345,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       path.join(repoRoot, CONFIG_DIR, 'llm-cache'),
       log,
       opts.model,
-      isCompatModel(opts.model) ? compatSettings.baseURL : undefined,
+      cacheEndpointKey(opts.model, compatSettings),
     );
   }
   providers.add(provider);
@@ -420,8 +401,11 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
 
   let tokensIn = 0;
   let tokensOut = 0;
+  // Undefined until a provider reports its cache use; see RunStats.
+  let cachedTokensIn: number | undefined;
+  let cacheWriteTokensIn: number | undefined;
   let turnsUsed = 0;
-  const perTurn: { turn: number; in: number; out: number }[] = [];
+  const perTurn: RunStats['perTurn'] = [];
   let plan: string | null = null;
   let nudges = 0;
   let turnTimeouts = 0;
@@ -437,6 +421,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     maxRepairCycles: config.maxRepairCycles,
     tokensIn,
     tokensOut,
+    ...(cachedTokensIn !== undefined ? { cachedTokensIn } : {}),
+    ...(cacheWriteTokensIn !== undefined ? { cacheWriteTokensIn } : {}),
     perTurn,
     durationMs: Date.now() - startMs,
   });
@@ -591,7 +577,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
               }),
             { idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.() },
           ),
-        { onRetry: (attempt) => log(`rate limited; retry ${attempt}`) },
+        // A 429's retry-after is honoured here, between watched attempts, so
+        // the wait never counts against turnTimeoutMs (AC-3.25).
+        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
       );
     } catch (err) {
       if (err instanceof TurnTimeoutError && err.kind === 'max') {
@@ -665,7 +653,16 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     turnTimeouts = 0;
     tokensIn += res.usage.inputTokens;
     tokensOut += res.usage.outputTokens;
-    perTurn.push({ turn: turn + 1, in: res.usage.inputTokens, out: res.usage.outputTokens });
+    const { cachedInputTokens: cached, cacheWriteTokens: written } = res.usage;
+    if (cached !== undefined) cachedTokensIn = (cachedTokensIn ?? 0) + cached;
+    if (written !== undefined) cacheWriteTokensIn = (cacheWriteTokensIn ?? 0) + written;
+    perTurn.push({
+      turn: turn + 1,
+      in: res.usage.inputTokens,
+      out: res.usage.outputTokens,
+      ...(cached !== undefined ? { cached } : {}),
+      ...(written !== undefined ? { written } : {}),
+    });
     await transcript.event('assistant', { text: res.text, toolCalls: res.toolCalls });
     // #320: the provider cut a reply that invented its own tool results. Keep the cut
     // text: it is the evidence a reader needs to see what the model believed.
@@ -704,13 +701,15 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         continue;
       }
       // #296: a finish in a reply that left calls undispatched (a write_file still
-      // locked when the turn began, a call a brace short) would end the run on work
+      // locked when the turn began, a call a brace short, a call an output cap cut
+      // off) would end the run on work
       // that never happened: the gates pass vacuously over an unchanged tree and the
       // run commits "done", while the note naming those calls would only reach a
       // model that has already stopped. So that finish is answered, not run, and
       // the model reads the note first. Nothing new is dispatched; the lock stands.
       if (call.name === 'finish' && res.undispatched) {
-        const names = [...new Set([...res.undispatched.unavailable, ...res.undispatched.malformed])];
+        const u = res.undispatched;
+        const names = [...new Set([...u.unavailable, ...u.malformed, ...(u.truncated ?? [])])];
         if (names.length) {
           const result =
             `not run: finish was held back because ${names.map((n) => `"${n}"`).join(', ')} in this reply did not run, ` +
@@ -718,6 +717,28 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
             'again if they are still needed, then call finish in a later reply.';
           await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
           r.toolResult(call.name, `held back: ${names.join(', ')} did not run in this reply`, false);
+          messages.push({ role: 'tool', toolCallId: call.id, content: result });
+          continue;
+        }
+      }
+      // #606: a refusal after a validate_change in this same reply unlocked tools
+      // was written against the tool list the reply began with, which lacked them
+      // (the gated tools: export_outputs, the drafts, the edits). "The catalog has
+      // no export tool" is then stale, not a blocker. So it is answered, not run,
+      // naming the tools that appeared, and the model looks again in a later reply.
+      // A done is not held: its own gates check the work it claims.
+      if (call.name === 'finish' && call.args.outcome === 'refuse') {
+        const advertised = new Set(tools.map((t) => t.name));
+        const appeared = availableTools(ctx)
+          .map((t) => t.name)
+          .filter((name) => !advertised.has(name));
+        if (appeared.length) {
+          const result =
+            `not run: this refusal was written before validate_change in this reply unlocked ${appeared.map((n) => `"${n}"`).join(', ')}, ` +
+            'which were not among your tools when you wrote it. Look at the tools you have now, and refuse again in a later reply ' +
+            'if the change still cannot be done.';
+          await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+          r.toolResult(call.name, `held back: written before ${appeared.join(', ')} unlocked`, false);
           messages.push({ role: 'tool', toolCallId: call.id, content: result });
           continue;
         }
