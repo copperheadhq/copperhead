@@ -14,11 +14,13 @@
 - [x] 2.1 Rewrite the stage-3 preserve-MPN sentence to call `finish` with `outcome "refuse"` and a `missing-symbol` blocker per part
 - [x] 2.2 Leave stage 3's completion gate unchanged, and record why in the delta spec
 
-## 3. Shared symbol anchor
+## 3. One shared project symbol folder
 
-- [x] 3.1 Give `verifySchematicSymbols` an optional `{root, config}` anchor and use `projectSymbolDirs` with it
-- [x] 3.2 Pass the anchor from the `verify_symbols` handler so it matches import/search
-- [x] 3.3 Test a split-folder project: anchored verification checks the fetched library, unanchored does not
+- [x] 3.1 Anchor `projectSymbolDirs` on the schematic's folder (falling back to the board), where `.kicad_pro`, `sym-lib-table` and drafting live
+- [x] 3.2 Import (`symbols fetch`), `search_symbols`, `symbol_pins`, drafting and `verify_symbols` all use that anchor
+- [x] 3.3 Give `verifySchematicSymbols` an optional `{root, config}` anchor and pass it from the `verify_symbols` handler
+- [x] 3.4 Test a split-folder project: drafting resolves the imported symbol, verification checks it with a pin-mismatch finding
+- [x] 3.5 Serialize the `sym-lib-table` read-modify-write under a lock and re-check duplicates under it; test two concurrent imports keep both rows
 
 ## 4. `symbols fetch` MPN verification and JSON
 

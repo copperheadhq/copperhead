@@ -20,14 +20,21 @@ This preserves design D1 (a required MPN is never silently substituted) while ma
 
 ## MODIFIED Requirements
 
-### Requirement: `verify_symbols` and `symbols fetch` share the project symbol anchor
+### Requirement: import, search, drafting and verification share one project symbol folder
 
-`verify_symbols` SHALL search the same project-local `easyeda-symbols` folder that `symbols fetch` wrote to and that `search_symbols`/`symbol_pins` read, using the project root and config rather than the schematic file's own directory. In a project whose board and schematic sit in different folders, a library fetched for the board's folder SHALL be found by `verify_symbols`, and the check SHALL not report it as not installed.
+`symbols fetch`, `search_symbols`, `symbol_pins`, the drafting engine and `verify_symbols` SHALL all locate the project-local `easyeda-symbols` folder the same way: anchored on the schematic's folder (where `.kicad_pro`, `sym-lib-table` and drafting live), falling back to the board when no schematic is configured. In a project whose board and schematic sit in different folders, a library imported beside the schematic SHALL be found and read in place by drafting and checked by `verify_symbols`, with no path reporting it as not installed.
+
+Concurrent `symbols fetch` runs SHALL serialize their `sym-lib-table` read-modify-write under a shared lock and re-check duplicates under it, so two fetches for different LCSC ids never lose a row. The lock is advisory, lives outside the repo, and a lock left by a crashed process is reclaimed.
 
 #### Scenario: Split-folder project
 
-- **WHEN** `symbols fetch` imports a symbol for a project whose board is in `pcb/` and schematic in `sch/`, and `verify_symbols` checks `sch/main.kicad_sch`
-- **THEN** the fetched library is checked against the schematic, with zero symbols skipped as uninstalled
+- **WHEN** `symbols fetch` imports a symbol for a project whose board is in `pcb/` and schematic in `sch/`, the IR names it, and `verify_symbols` checks `sch/main.kicad_sch`
+- **THEN** drafting resolves the symbol from `sch/easyeda-symbols`, and the fetched library is checked against the schematic with zero symbols skipped as uninstalled
+
+#### Scenario: Two imports at once
+
+- **WHEN** two `symbols fetch` runs for different LCSC ids start at the same time
+- **THEN** both rows are present in `sym-lib-table` and both symbols resolve
 
 ### Requirement: `symbols fetch` verifies the expected part and reports the import
 

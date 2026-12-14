@@ -170,7 +170,7 @@ program.command('symbols').description('Manage project symbol libraries')
       const repo = repoOf(program.opts());
       const config = await loadConfig(repo);
       const { fetchSymbol } = await import('./commands/symbols.js');
-      const result = await fetchSymbol(repo, config.board ?? config.schematic, id, undefined, opts.mpn);
+      const result = await fetchSymbol(repo, config.schematic ?? config.board, id, undefined, opts.mpn);
       if (json) {
         console.log(JSON.stringify({
           ...result,

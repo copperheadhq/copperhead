@@ -85,14 +85,36 @@ it('accepts a matching expected MPN and refuses a different part', async () => {
 
 it('verifies a split-folder project through the same symbol anchor import used', async () => {
   const config = { board: 'pcb/board.kicad_pcb', schematic: 'sch/main.kicad_sch' };
-  const { libId } = await fetchSymbol(root, config.board, 'C180352', convert);
   await mkdir(path.join(root, 'sch'));
+  const { libId } = await fetchSymbol(root, config.schematic, 'C180352', convert);
   const sch = path.join(root, 'sch', 'main.kicad_sch');
   await writeFile(sch, `(kicad_sch (lib_symbols (symbol "${libId}" (pin input line (name "IN+") (number "2")))))`);
   const anchored = await verifySchematicSymbols(sch, process.env, { root, config });
   expect(anchored.checked).toBe(1);
+  expect(anchored.findings).toMatchObject([{ kind: 'pin-mismatch' }]);
+  // The unanchored fallback (the schematic's own folder) agrees: the import
+  // lives beside the schematic, so no path reports it as not installed.
   const unanchored = await verifySchematicSymbols(sch);
-  expect(unanchored.checked).toBe(0);
+  expect(unanchored.checked).toBe(1);
+});
+
+it('drafting resolves an imported symbol in a split-folder project', async () => {
+  const config = { board: 'pcb/board.kicad_pcb', schematic: 'sch/main.kicad_sch' };
+  await mkdir(path.join(root, 'sch'));
+  const { libId } = await fetchSymbol(root, config.schematic, 'C180352', convert);
+  // Same resolution path the drafting engine uses: project library first.
+  const source = new SymbolSource(root, undefined, false, path.join(root, 'sch'));
+  expect((await source.resolve(libId)).pins).toHaveLength(1);
+});
+
+it('concurrent imports keep every row', async () => {
+  await Promise.all([
+    fetchSymbol(root, 'pcb/x', 'C1', convert),
+    fetchSymbol(root, 'pcb/x', 'C2', convert),
+  ]);
+  const text = await readFile(table, 'utf8');
+  expect(text).toContain('(name "EasyEDA_C1_');
+  expect(text).toContain('(name "EasyEDA_C2_');
 });
 
 it('leaves the project untouched for a pinless symbol', async () => {

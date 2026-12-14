@@ -147,10 +147,17 @@ export async function symbolSearchDirs(env = process.env, winRoot = 'C:/Program 
   return out;
 }
 
-/** Include explicit project imports without changing the user's installed-library override. */
+/**
+ * Include explicit project imports without changing the user's installed-library
+ * override. The folder is anchored on the schematic (the project file's folder,
+ * where `.kicad_pro`, `sym-lib-table` and drafting live), falling back to the
+ * board: import, search, drafting and verification must all agree on one
+ * location, or a fetched symbol resolves in one path and is "not installed" in
+ * another.
+ */
 export async function projectSymbolDirs(root: string, config: { board: string | null; schematic: string | null }, env = process.env): Promise<string[]> {
   const dirs = await symbolSearchDirs(env);
-  const local = resolveInRepo(root, path.join(path.dirname(config.board ?? config.schematic ?? '.'), 'easyeda-symbols'));
+  const local = resolveInRepo(root, path.join(path.dirname(config.schematic ?? config.board ?? '.'), 'easyeda-symbols'));
   if (await lstat(local).then(s => s.isDirectory(), () => false)) {
     dirs.push(resolveInRepo(await realpath(root), await realpath(local)));
   }
