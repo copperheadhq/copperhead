@@ -15,3 +15,12 @@ The CLI SHALL provide `parts verify [refs…] [--source <id>…] [--offline] [--
 
 - **WHEN** a source's daily quota runs out partway through a run
 - **THEN** the remaining parts are UNCONFIRMED with reason `quota`, the run exits 0 without `--strict`, and a later run reuses the stored responses and continues
+
+### Requirement: `parts accept`
+
+The CLI SHALL provide `parts accept <ref> <field> --source <id> --reason <text>`. It SHALL make no network or LLM call, SHALL exit 0 when it records the acceptance, and SHALL exit 2 on a usage error or an acceptance it refuses.
+
+#### Scenario: Missing reason
+
+- **WHEN** `parts accept C5 voltage --source digikey` runs without `--reason`
+- **THEN** it exits 2 and writes nothing

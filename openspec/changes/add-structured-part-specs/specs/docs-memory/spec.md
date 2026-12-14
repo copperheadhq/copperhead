@@ -13,12 +13,22 @@
 
 ### Requirement: One category registry and one unit parser
 
-Required, conditionally required and optional fields per category, each with a kind and a substitution rule, SHALL come from one registry, applied by iteration with no per-category or per-discriminator code. The categories SHALL be capacitor, resistor, inductor, ferrite, diode, led, transistor, ic, crystal, oscillator, connector, switch, relay, fuse, thermistor, varistor, optocoupler, buzzer, battery, module, mechanical and other. A category MAY name a discriminator field whose value adds required fields (capacitor `technology`, inductor/diode/transistor/fuse/switch/thermistor/crystal/oscillator `type`). A missing category SHALL be inferred only from a prefix with one meaning; a stated category that does not fit the refdes prefix SHALL be an error. Field kinds SHALL be quantity, percent, ppm, enum, text, int, range and conditioned. Ratings SHALL be parsed by one parser that accepts SI prefixes, RKM, fractions and tolerances, refuses a prefix the unit does not use, refuses `M` on a capacitance, and allows a missing unit only for a resistance or a prefixed capacitance or inductance.
+Required, conditionally required and optional fields per category, each with a kind and a substitution rule, SHALL come from one registry, applied by iteration with no per-category or per-discriminator code. The categories SHALL be capacitor, resistor, inductor, ferrite, diode, led, transistor, ic, crystal, oscillator, connector, switch, relay, fuse, thermistor, varistor, optocoupler, buzzer, battery, module, mechanical and other. A category MAY name a discriminator field whose value adds required fields (capacitor `technology`, led `color`, resistor/inductor/diode/transistor/fuse/switch/thermistor/crystal/oscillator `type`). A discriminator SHALL be a required field of its category, and every value a conditional requirement names SHALL be a legal value of that discriminator. A missing category SHALL be inferred only from a prefix with one meaning; a stated category that does not fit the refdes prefix SHALL be an error. Field kinds SHALL be quantity, percent, ppm, enum, text, int, range and conditioned. Ratings SHALL be parsed by one parser that accepts SI prefixes, RKM, fractions and tolerances, refuses a prefix the unit does not use, refuses `M` on a capacitance, and allows a missing unit only for a resistance or a prefixed capacitance or inductance.
 
 #### Scenario: Category conflict
 
 - **WHEN** C5 is given `"category": "resistor"`
 - **THEN** the finding names C5 and says the category does not fit prefix C
+
+#### Scenario: A MOSFET without Rds(on) is incomplete
+
+- **WHEN** Q1 is `{"category": "transistor", "specs": {"type": "n-mosfet", "voltage": "30V", "current": "5A", "pinMap": "1=G,2=S,3=D"}}` with no `rdsOn` or `vgsTh`
+- **THEN** Q1 has gaps for `rdsOn` and `vgsTh`, and `export bom` refuses without `--allow-incomplete`
+
+#### Scenario: A current-sense resistor needs its terminals
+
+- **WHEN** R7 has `"type": "current-sense"` and states resistance, tolerance, power and composition but not `terminals` or `tempco`
+- **THEN** R7 has gaps for `terminals` and `tempco`
 
 #### Scenario: No guessed unit
 
@@ -83,7 +93,7 @@ A field of kind conditioned SHALL be written `<value> @ <condition>[, <condition
 
 ### Requirement: Common fields and project requirements
 
-A version 2 entry MAY carry `tempRange`, `qualifications`, `msl`, `rohs`, `dnp` and `lifecycle`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification (absent: gap) and SHALL be `rohs: true` when required. Mounting, case size and pad count SHALL NOT be stored; they are read from the footprint.
+A version 2 entry MAY carry `tempRange`, `qualifications`, `msl`, `rohs`, `dnp` and `lifecycle`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification (absent: gap) and SHALL be `rohs: true` when required. Mounting, pad count and a chip case the footprint name encodes SHALL NOT be stored; they are read from the footprint. A case the footprint does not determine (a tantalum or polymer capacitor's EIA metric case with height code) SHALL be stated in `specs.case`; `check` SHALL compare its EIA size with the footprint's and SHALL NOT compare the height.
 
 #### Scenario: Part narrower than the product
 
@@ -125,7 +135,22 @@ Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category
 
 ### Requirement: Manifest agrees with the schematic
 
-With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a footprint pad count differing from the symbol's pin numbers; and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent SHALL NOT be reported. The schematic SHALL be read only.
+With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a finding of the stage-3 pin-to-pad check (`checkPinsAgainstPads`, pins matched by number, with its mechanical, shield, heatsink and exposed-pad exemptions); and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent SHALL NOT be reported. The schematic SHALL be read only.
+
+#### Scenario: Exposed pad is not drift
+
+- **WHEN** U2's symbol has pins 1–8 and its footprint `Package_DFN_QFN:DFN-8-1EP_3x3mm_P0.5mm_EP1.66x2.38mm` has pads 1–9, pad 9 being the exposed pad
+- **THEN** `check` reports no drift for U2
+
+#### Scenario: Tantalum case checked against the footprint
+
+- **WHEN** C3 is a tantalum capacitor with `specs.case` `3528-21` on footprint `Capacitor_Tantalum_SMD:CP_EIA-6032-28_Kemet-C`
+- **THEN** `check` reports drift naming C3, the stated case and the footprint's case
+
+#### Scenario: A lower tantalum on the taller footprint
+
+- **WHEN** C4 has `specs.case` `3528-12` on footprint `Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B`
+- **THEN** `check` reports no case drift for C4
 
 #### Scenario: DNP disagrees
 

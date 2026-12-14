@@ -30,7 +30,7 @@ Status (2026-12-09): groups 1–4 (first pass) are implemented on branch `feat/s
 ## 5. Registry and field kinds (second pass, design D3, D4, D9, D10)
 
 - [ ] 5.1 `units.ts`: `int`, `range` (closed only; `..`, `~`, `to`, `℃`, Unicode minus) and `conditioned` (`value @ cond, cond`; per-slot kinds: quantity, percent, `T1/T2` pair, waveform enum); refusal messages give the exact rewrite; extend the unit-string table and the fuzz in `test/parts-units.test.ts`
-- [ ] 5.2 `categories.ts`: the appendix registry (new categories thermistor, varistor, relay, optocoupler, buzzer, module; discriminators; `when` and `oneOf`; per-field substitution rule); `RV` and `X` infer nothing; `test/parts-categories.test.ts` loops every category × discriminator value × field
+- [ ] 5.2 `categories.ts`: the appendix registry (new categories thermistor, varistor, relay, optocoupler, buzzer, module; discriminators; `when` and `oneOf`; per-field substitution rule); `RV` and `X` infer nothing; new discriminators resistor `type` and led `color`; the transistor field is `pinMap` (not `pinout`, which the datasheet pinout check uses for its own record) (an enum, replacing the first pass's free-text color); `test/parts-categories.test.ts` loops every category × discriminator value × field, and fails when a `when` value is not a legal value of its category's discriminator, when a category with a `when` names no discriminator, or when a discriminator is not required
 - [ ] 5.3 `manifest.ts`: shape checks for `tempRange`, `qualifications`, `msl`, `rohs`, `dnp`, `lifecycle`, supplier `packaging`, alternate `specs`/`tempRange`/`qualifications`, top-level `requirements` and `$schema`; version 1 untouched (`test/parts-v2-manifest.test.ts`)
 
 ## 6. Consistency rules (D11–D16)
@@ -43,7 +43,7 @@ Status (2026-12-09): groups 1–4 (first pass) are implemented on branch `feat/s
 ## 7. Schematic agreement (D18)
 
 - [ ] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` and the symbol's property fields; read-only; fixture with each flag
-- [ ] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pad count and passive case comparisons for version 2 manifests; absent symbol fields are not drift; verify in `test/drift.test.ts`
+- [ ] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pins against pads through `checkPinsAgainstPads` (a DFN with an exposed pad is not drift), and stated `specs.case` against the footprint case (chip passives and tantalum) comparisons for version 2 manifests; absent symbol fields are not drift; verify in `test/drift.test.ts`
 
 ## 8. Export, schema and determinism (D8, D17, D19)
 
