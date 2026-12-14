@@ -6,6 +6,7 @@ import {
   checkCredential,
   checkPromptPrivacy,
   formatDoctor,
+  routerCheck,
   type DoctorDeps,
 } from '../src/commands/doctor.js';
 import { MIN_KICAD_MAJOR } from '../src/kicad/cli.js';
@@ -19,6 +20,7 @@ function deps(over: Partial<DoctorDeps> = {}): Partial<DoctorDeps> {
     gitVersion: async () => 'git version 2.43.0',
     openspecVersion: async () => 'openspec 1.8.0',
     env: {},
+    router: async () => ({ ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install Java 21+' }] }),
     ...over,
   };
 }
@@ -673,6 +675,44 @@ describe('doctor — OpenAI-compatible endpoints (issue #110)', () => {
         }),
       });
       expect(r.checks.find((c) => c.name === 'endpoint')).toBeUndefined();
+      expect(r.ok).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('doctor reports the board router (add-autoroute-stage, AC-24.26)', () => {
+  it('KiCad present, Java missing: pcbnew found, Java missing with a hint, optional, exit unaffected', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({ repoRoot: repo, model: 'gpt-5', deps: deps({ env: { OPENAI_API_KEY: 'sk-x' } }) });
+      const row = r.checks.find((c) => c.name === 'router')!;
+      expect(row.status).toBe('info');
+      expect(row.detail).toBe(
+        'unavailable (optional; create leaves boards unrouted, labelled in Draft quality, until it is installed): KiCad pcbnew with Specctra found; Java missing (no Java runtime was found); Freerouting jar found',
+      );
+      expect(row.hint).toBe('java: install Java 21+');
+      expect(r.ok).toBe(true);
+      expect(formatDoctor(r).at(-1)).toBe('ready');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('an available router is ok, naming its version and KiCad\'s pcbnew', () => {
+    expect(routerCheck({ ok: true, engine: 'freerouting', version: '2.1.0', python: { path: '/x/python3', version: '10.0.8' } })).toEqual({
+      name: 'router',
+      status: 'ok',
+      detail: 'freerouting 2.1.0; KiCad pcbnew 10.0.8 with Specctra export/import; Java found',
+    });
+  });
+
+  it('a discovery that throws is reported, not fatal', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({ repoRoot: repo, model: 'gpt-5', deps: deps({ env: { OPENAI_API_KEY: 'sk-x' }, router: async () => { throw new Error('boom'); } }) });
+      expect(r.checks.find((c) => c.name === 'router')).toEqual({ name: 'router', status: 'info', detail: 'could not check: boom' });
       expect(r.ok).toBe(true);
     } finally {
       await cleanup();

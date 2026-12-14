@@ -23,9 +23,51 @@ export interface LegibilityUserConfig {
   };
 }
 
+/**
+ * Optional `router` block (add-autoroute-stage): which autorouter routes the
+ * layout-draft board and how. Every key is optional; invalid values are
+ * dropped, so the engine's defaults apply (design D9).
+ */
+export interface RouterUserConfig {
+  /** Router adapter: `freerouting`. */
+  engine?: string;
+  /** The Freerouting jar (or COPPERHEAD_FREEROUTING_JAR). copperhead never downloads it. */
+  freeroutingJar?: string;
+  threads?: number;
+  maxPasses?: number;
+  timeoutSec?: number;
+  /** Stitch ground pours across layers with a grid of vias (default true). */
+  groundVias?: boolean;
+  /** The ground-via grid's pitch in mm (default: from the board's area, 2 to 5 mm). */
+  groundViaPitchMm?: number;
+  /** Route power nets in the Default class wider than its width (default true). */
+  powerWidths?: boolean;
+}
+
+/** Keep only the well-formed `router` keys. */
+export function sanitizeRouterConfig(raw: unknown): RouterUserConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const count = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
+  const out: RouterUserConfig = {
+    ...(text(r.engine) ? { engine: text(r.engine)! } : {}),
+    ...(text(r.freeroutingJar) ? { freeroutingJar: text(r.freeroutingJar)! } : {}),
+    ...(count(r.threads) ? { threads: count(r.threads)! } : {}),
+    ...(count(r.maxPasses) ? { maxPasses: count(r.maxPasses)! } : {}),
+    ...(typeof r.timeoutSec === 'number' && r.timeoutSec > 0 ? { timeoutSec: r.timeoutSec } : {}),
+    ...(typeof r.groundVias === 'boolean' ? { groundVias: r.groundVias } : {}),
+    ...(typeof r.powerWidths === 'boolean' ? { powerWidths: r.powerWidths } : {}),
+    ...(typeof r.groundViaPitchMm === 'number' && r.groundViaPitchMm >= 0.5 && r.groundViaPitchMm <= 50 ? { groundViaPitchMm: r.groundViaPitchMm } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
 export interface CopperheadConfig {
   schematic: string | null;
   board: string | null;
+  /** The layout-draft board router (add-autoroute-stage). */
+  router?: RouterUserConfig;
   /** Schematic legibility checker thresholds and severity overrides. */
   legibility?: LegibilityUserConfig;
   docs: string;
@@ -121,6 +163,15 @@ export function configPath(repoRoot: string): string {
   return path.join(repoRoot, CONFIG_DIR, 'config.json');
 }
 
+/**
+ * A config path with forward slashes. `init` on Windows used to write
+ * `hardware\board.kicad_sch`; on Linux or macOS that names no file, so every
+ * gate skipped the design. Windows reads forward slashes too.
+ */
+function portablePath(p: string | null | undefined): string | null {
+  return typeof p === 'string' ? p.replace(/\\/g, '/') : null;
+}
+
 export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
   const p = configPath(repoRoot);
   if (!existsSync(p)) {
@@ -133,8 +184,8 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     Object.entries(raw.stageMaxTurns ?? {}).filter(([, v]) => Number.isInteger(v) && v > 0),
   );
   return {
-    schematic: raw.schematic ?? null,
-    board: raw.board ?? null,
+    schematic: portablePath(raw.schematic),
+    board: portablePath(raw.board),
     docs: raw.docs ?? DEFAULTS.docs,
     model: raw.model ?? null,
     maxTurns: raw.maxTurns ?? DEFAULTS.maxTurns,
@@ -163,6 +214,7 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     ...(raw.generatedHashes ? { generatedHashes: raw.generatedHashes } : {}),
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
+    ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
   };
 }
 
