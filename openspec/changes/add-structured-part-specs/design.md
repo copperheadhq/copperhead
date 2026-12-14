@@ -14,6 +14,7 @@ The first implementation pass (tasks groups 1–4) shipped D1–D7 with a thin r
 
 ## Diagrams
 
+- [Workflow](diagrams/workflow.png): the plain-language steps, from creating the BOM JSON through the checks to the supplier CSV.
 - [Component architecture](diagrams/architecture.png): inputs, readers, checks, the gate that decides what may be written, outputs, and a contract (reads, behaviour, writes, refusals) for every command.
 - [Data model](diagrams/data-model.png): every field of `docs/parts.intent.json` version 2 with its type, whether it is required, and its rule; the category registry; value kinds; finding tiers.
 

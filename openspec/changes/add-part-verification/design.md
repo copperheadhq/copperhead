@@ -12,6 +12,7 @@ add-structured-part-specs gives every part typed, conditioned data, a registry w
 
 ## Diagrams
 
+- [Workflow](diagrams/workflow.png): the plain-language steps, from looking a part up to the result and what a person does with a conflict.
 - [Component architecture](diagrams/architecture.png): inputs, the networked lookup boundary, extraction, merge and comparison, the status rules, outputs, the offline readers of the committed record, and a contract for every command.
 - [Data model](diagrams/data-model.png): every field of `docs/parts.verification.json` (records, lookups, facts, verdicts, acceptances), the evidence store, the sources, status rules and reason codes, and what `check` does with each record.
 
