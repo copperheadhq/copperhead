@@ -209,7 +209,7 @@ describe('importBom: specs, without guessing', () => {
   it('names a token that could be two fields instead of choosing (a diode "5V")', () => {
     const r = one('D1§5V');
     expect(r.manifest!.parts[0]!.specs).toBeUndefined();
-    expect(r.notes).toEqual(['D1: "5V" in value "5V" could be voltage or forwardVoltage; left for you to place']);
+    expect(r.notes).toEqual(['D1: "5V" in value "5V" could be voltage or forwardVoltage or zenerVoltage or standoff or breakdown or clamp; left for you to place']);
   });
 
   it('names a token in a rated part\'s value it cannot read', () => {
@@ -224,6 +224,20 @@ describe('importBom: specs, without guessing', () => {
     const clash = one('C1§10uF 25V', ' | Voltage', ' | 50V');
     expect(clash.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
     expect(clash.notes).toEqual(['C1: the voltage column says voltage "50V" but value "10uF 25V" says "25V"; left empty']);
+  });
+
+  it('reads a rating with its condition as one value, and names one written without it', () => {
+    const full = one('FB1§600R @ 100MHz');
+    expect(full.manifest!.parts[0]!.specs).toEqual({ impedance: '600R@100MHz' });
+    expect(full.notes).toEqual([]);
+    const bare = one('Q1§45mΩ');
+    expect(bare.manifest!.parts[0]!.specs).toBeUndefined();
+    expect(bare.notes).toEqual(['Q1: "45mΩ" in value "45mΩ" is rdsOn without its condition; write specs.rdsOn like "45mΩ @ 4.5V"']);
+  });
+
+  it('reads a crystal\'s loose 12pF as its load capacitance; a field with a column of its own is read only there', () => {
+    expect(one('Y1§16MHz 12pF').manifest!.parts[0]!.specs).toEqual({ frequency: '16MHz', loadCapacitance: '12pF' });
+    expect(one('Y1§16MHz', ' | builtInCaps', ' | 15pF').manifest!.parts[0]!.specs).toEqual({ frequency: '16MHz', builtInCaps: '15pF' });
   });
 
   it('keeps a disputed field empty however many more readings turn up', () => {

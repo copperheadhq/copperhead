@@ -15,12 +15,22 @@
 
 import { foldEncodings } from '../../memory/bom-table.js';
 
-export type Unit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'W' | 'Hz';
+/** Units written with an SI prefix from a per-unit list (`10uF`, `4K7`). */
+type PrefixedUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'W' | 'Hz';
+/**
+ * Units read from a closed list of spellings, each with its scale. `Vac` is
+ * apart from `V` on purpose: an AC rating and a DC rating are different
+ * measurements, and `275Vac` must not read as 275 V DC. `number` is a plain
+ * ratio (a Q factor, an hFE); `ratio%` is one in percent that may pass 100 (a
+ * CTR), which a tolerance may not.
+ */
+type ListedUnit = 'Vac' | '°C' | 'K' | 's' | 'h' | 'J' | 'C' | 'mm' | 'nm' | 'N' | 'cd' | 'dB' | 'deg' | 'Ah' | 'ratio%' | 'number';
+export type Unit = PrefixedUnit | ListedUnit;
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 export interface Quantity {
-  /** In base units: ohms, farads, henries, volts, amps, watts, hertz. */
+  /** In base units: ohms, farads, henries, volts, amps, watts, hertz; for a listed unit, the one it is named for. */
   value: number;
   unit: Unit;
 }
@@ -35,18 +45,18 @@ const scale = (n: number, prefix: string): number => Number((prefix in DIV ? n /
 const PREFIX_ALIAS: Record<string, string> = { p: 'p', P: 'p', n: 'n', N: 'n', u: 'u', U: 'u', m: 'm', k: 'k', K: 'k', M: 'M', G: 'G', meg: 'M', MEG: 'M', Meg: 'M' };
 
 /** The prefixes each unit accepts: what a real part rating uses, and nothing a case slip could produce by accident. */
-const ALLOWED: Record<Unit, readonly string[]> = {
+const ALLOWED: Record<PrefixedUnit, readonly string[]> = {
   'Ω': ['u', 'm', '', 'k', 'M', 'G'],
   F: ['p', 'n', 'u', 'm', ''],
   H: ['p', 'n', 'u', 'm', ''],
   V: ['m', '', 'k'],
   A: ['p', 'n', 'u', 'm', ''],
-  W: ['m', ''],
+  W: ['u', 'm', ''],
   Hz: ['', 'k', 'M', 'G'],
 };
 
 /** Unit spellings after `foldEncodings` (which turns Ω into "ohm"), matched case-insensitively. */
-const UNIT_TEXT: Record<Unit, RegExp> = {
+const UNIT_TEXT: Record<PrefixedUnit, RegExp> = {
   'Ω': /^(ohm|r)$/i,
   F: /^f$/i,
   H: /^h$/i,
@@ -56,8 +66,8 @@ const UNIT_TEXT: Record<Unit, RegExp> = {
   Hz: /^hz$/i,
 };
 
-const UNIT_NAME: Record<Unit, string> = { 'Ω': 'resistance', F: 'capacitance', H: 'inductance', V: 'voltage', A: 'current', W: 'power', Hz: 'frequency' };
-const EXAMPLE: Record<Unit, string> = { 'Ω': '4.7k', F: '100nF', H: '10uH', V: '25V', A: '500mA', W: '0.1W', Hz: '16MHz' };
+const UNIT_NAME: Record<PrefixedUnit, string> = { 'Ω': 'resistance', F: 'capacitance', H: 'inductance', V: 'voltage', A: 'current', W: 'power', Hz: 'frequency' };
+const EXAMPLE: Record<PrefixedUnit, string> = { 'Ω': '4.7k', F: '100nF', H: '10uH', V: '25V', A: '500mA', W: '0.1W', Hz: '16MHz' };
 
 const NUM = String.raw`(\d+(?:\.\d+)?|\.\d+)`;
 const STANDARD = new RegExp(`^${NUM}(meg|MEG|Meg|[pPnNuUmkKMG])?([A-Za-z]*)$`);
@@ -66,15 +76,57 @@ const RKM = /^(\d+)([A-Za-z])(\d+)([A-Za-z]*)$/;
 /** A fraction with its unit spelled out (`1/4W`, `1/8W`): how resistor power is commonly written. */
 const FRACTION = /^(\d+)\/(\d+)([A-Za-z]+)$/;
 
+/** Spelling → scale for each listed unit. Case matters: nothing here is guessed from a case slip. */
+const LISTED: Record<ListedUnit, { name: string; example: string; text: Record<string, number>; signed?: boolean }> = {
+  Vac: { name: 'AC voltage', example: '250Vac', text: { Vac: 1, VAC: 1, Vrms: 1, VRMS: 1, kVac: 1e3, kVAC: 1e3, kVrms: 1e3, kVRMS: 1e3 } },
+  '°C': { name: 'temperature', example: '105°C', text: { '°C': 1, C: 1, degC: 1 }, signed: true },
+  K: { name: 'temperature difference or B-value', example: '3950K', text: { K: 1 } },
+  s: { name: 'time', example: '4ns', text: { s: 1, ms: 1e-3, us: 1e-6, ns: 1e-9, ps: 1e-12 } },
+  h: { name: 'lifetime', example: '2000h', text: { h: 1, hr: 1, hrs: 1, hours: 1 } },
+  J: { name: 'energy', example: '40J', text: { J: 1, mJ: 1e-3, kJ: 1e3 } },
+  C: { name: 'charge', example: '10nC', text: { C: 1, uC: 1e-6, nC: 1e-9, pC: 1e-12 } },
+  mm: { name: 'length', example: '2.54mm', text: { mm: 1, um: 1e-3, cm: 10, mil: 0.0254, '"': 25.4 } },
+  nm: { name: 'wavelength', example: '620nm', text: { nm: 1, um: 1e3 } },
+  N: { name: 'force', example: '160gf', text: { N: 1, gf: 0.00980665 } },
+  cd: { name: 'luminous intensity', example: '200mcd', text: { cd: 1, mcd: 1e-3 } },
+  dB: { name: 'sound level', example: '85dB', text: { dB: 1 } },
+  deg: { name: 'angle', example: '120°', text: { '°': 1, deg: 1 } },
+  Ah: { name: 'capacity', example: '220mAh', text: { Ah: 1, mAh: 1e-3 } },
+  'ratio%': { name: 'ratio in percent', example: '50%', text: { '%': 1 } },
+  number: { name: 'plain number', example: '30', text: { '': 1 } },
+};
+const LISTED_RE = /^([+-]?)(\d+(?:\.\d+)?|\.\d+)(.*)$/;
+const isListed = (u: Unit): u is ListedUnit => u in LISTED;
+
+function parseListed(raw: string, unit: ListedUnit): Parsed<Quantity> {
+  const spec = LISTED[unit];
+  // minus signs as typeset (U+2212, en dash) are the minus sign
+  const s = compact(raw).replace(/[−–]/g, '-');
+  if (!s) return { ok: false, reason: `empty ${spec.name}` };
+  const m = LISTED_RE.exec(s);
+  const mul = m && Object.hasOwn(spec.text, m[3]!) ? spec.text[m[3]!] : undefined;
+  if (!m || mul === undefined) {
+    const bare = m && !m[3] ? `"${raw}" has no unit` : `"${raw}" is not ${an(spec.name)}`;
+    return { ok: false, reason: `${bare}; write it like ${spec.example}` };
+  }
+  if (m[1] && !spec.signed) return { ok: false, reason: `"${raw}": ${an(spec.name)} rating has no sign` };
+  const value = Number((Number(m[2]) * mul).toPrecision(12)) * (m[1] === '-' ? -1 : 1);
+  return { ok: true, value: { value: value === 0 ? 0 : value, unit } };
+}
+
+/** What a unit measures, for a message ("voltage"), and how to write one. */
+export const unitName = (u: Unit): string => (isListed(u) ? LISTED[u].name : UNIT_NAME[u]);
+export const unitExample = (u: Unit): string => (isListed(u) ? LISTED[u].example : EXAMPLE[u]);
+
 /** "a" or "an" before a unit name. */
-const an = (word: string): string => (/^[aeiou]/.test(word) ? `an ${word}` : `a ${word}`);
+const an = (word: string): string => (/^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`);
 
 /** Whitespace removed, encodings folded (µ→u, Ω→ohm). */
 function compact(text: string): string {
   return foldEncodings(text).replace(/\s+/g, '');
 }
 
-function prefixProblem(unit: Unit, prefix: string, raw: string): string | null {
+function prefixProblem(unit: PrefixedUnit, prefix: string, raw: string): string | null {
   if (ALLOWED[unit].includes(prefix)) return null;
   if (unit === 'F' && prefix === 'M') {
     return `"${raw}" is ambiguous: M is mega in SI but micro in legacy capacitor notation (MF, MFD); write it as uF or mF`;
@@ -90,6 +142,7 @@ function prefixProblem(unit: Unit, prefix: string, raw: string): string | null {
  */
 export function parseQuantity(text: string, unit: Unit): Parsed<Quantity> {
   const raw = text.trim();
+  if (isListed(unit)) return parseListed(raw, unit);
   const s = compact(raw);
   if (!s) return { ok: false, reason: `empty ${UNIT_NAME[unit]}` };
   if (/^[-+±]/.test(s)) return { ok: false, reason: `"${raw}": ${an(UNIT_NAME[unit])} rating has no sign` };
@@ -186,4 +239,43 @@ function parseTolerance(text: string, suffix: '%' | 'ppm', max: number): Parsed<
     return { ok: true, value: v };
   }
   return { ok: false, reason: `"${raw}" is not a tolerance; write it like ${suffix === '%' ? '±1%' : '±20ppm'}` };
+}
+
+export interface Range {
+  min: number;
+  max: number;
+  unit: Unit;
+}
+
+/**
+ * A closed range: `-40°C..125°C`, `1.8V..3.6V`, `-40 to 85 °C`, `-40~85℃`.
+ * The first end may leave its unit to the second. A range open on one side is
+ * refused: `..125°C` says nothing about the cold end.
+ */
+export function parseRange(text: string, unit: Unit): Parsed<Range> {
+  const raw = text.trim();
+  const example = unit === '°C' ? '-40°C..125°C' : `${unitExample(unit)}..${unitExample(unit)}`;
+  const bad = (why: string): Parsed<Range> => ({ ok: false, reason: `"${raw}" ${why}, like ${unit === 'V' ? '1.8V..3.6V' : example}` });
+  const s = raw.normalize('NFKC').replace(/[−–]/g, '-');
+  const parts = s.split(/\s*(?:\.{2,}|…|~|\bto\b)\s*/i);
+  if (parts.length === 1) return bad('is not a range; write both ends');
+  if (parts.length !== 2) return bad('is not one range; write two ends');
+  if (!parts[0] || !parts[1]) return bad('is open on one side; the range needs both ends');
+  const hi = parseQuantity(parts[1], unit);
+  if (!hi.ok) return hi;
+  let lo = parseQuantity(parts[0], unit);
+  if (!lo.ok && /^[+-]?[\d.]+$/.test(parts[0])) {
+    // `-40 to 85°C`: the unit is written once, at the end
+    lo = parseQuantity(parts[0] + /[^\d.+\-\s].*$/.exec(parts[1])![0], unit);
+  }
+  if (!lo.ok) return lo;
+  if (lo.value.value > hi.value.value) return bad('runs backwards; write the lower end first');
+  return { ok: true, value: { min: lo.value.value, max: hi.value.value, unit } };
+}
+
+/** A count: positions, rows, channels. Digits only; `2.5` and `two` are refused. */
+export function parseCount(text: string): Parsed<number> {
+  const raw = text.trim();
+  if (!/^\d{1,6}$/.test(raw) || Number(raw) < 1) return { ok: false, reason: `"${raw}" is not a count; write a whole number like 4` };
+  return { ok: true, value: Number(raw) };
 }

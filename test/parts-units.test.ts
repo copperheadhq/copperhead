@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseQuantity, parsePercent, parsePpm, sameQuantity, type Unit } from '../src/kicad/parts/units.js';
+import { parseQuantity, parsePercent, parsePpm, parseCount, parseRange, sameQuantity, type Unit } from '../src/kicad/parts/units.js';
 
 // add-structured-part-specs, design D3: the one reader for ratings. It must
 // read every notation a real BOM uses, and refuse (never guess) anything a
@@ -31,7 +31,7 @@ describe('parseQuantity: accepted notations', () => {
     // voltage, current, power, frequency
     ['25V', 'V', 25], ['3V3', 'V', 3.3], ['1V8', 'V', 1.8], ['1kV', 'V', 1000], ['500mV', 'V', 0.5], ['25v', 'V', 25],
     ['500mA', 'A', 0.5], ['500ma', 'A', 0.5], ['2A', 'A', 2], ['1A5', 'A', 1.5], ['100uA', 'A', 100e-6], ['10nA', 'A', 10e-9],
-    ['0.1W', 'W', 0.1], ['1/4W', 'W', 0.25], ['1/8 W', 'W', 0.125], ['0W25', 'W', 0.25], ['250mW', 'W', 0.25],
+    ['0.1W', 'W', 0.1], ['1/4W', 'W', 0.25], ['1/8 W', 'W', 0.125], ['0W25', 'W', 0.25], ['250mW', 'W', 0.25], ['100uW', 'W', 100e-6],
     ['16MHz', 'Hz', 16e6], ['16MHZ', 'Hz', 16e6], ['16 MHz', 'Hz', 16e6], ['32.768kHz', 'Hz', 32768], ['2.4GHz', 'Hz', 2.4e9], ['50Hz', 'Hz', 50],
   ];
   it.each(cases)('%s as %s is %d', (text, unit, expected) => {
@@ -121,7 +121,7 @@ describe('parseQuantity: refused, never guessed', () => {
     const alphabet = '0123456789.,/+-±µuUmMkKgGnNpPRrFfHhVvAaWwzZ ΩΩ%eE';
     let seed = 12345;
     const rand = (): number => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-    const units: Unit[] = ['Ω', 'F', 'H', 'V', 'A', 'W', 'Hz'];
+    const units: Unit[] = ['Ω', 'F', 'H', 'V', 'A', 'W', 'Hz', 'Vac', '°C', 'K', 's', 'h', 'J', 'C', 'mm', 'nm', 'N', 'cd', 'dB', 'deg', 'Ah', 'ratio%', 'number'];
     for (let i = 0; i < 5000; i++) {
       const len = 1 + Math.floor(rand() * 8);
       let s = '';
@@ -130,9 +130,16 @@ describe('parseQuantity: refused, never guessed', () => {
         const r = parseQuantity(s, u);
         if (r.ok) {
           expect(Number.isFinite(r.value.value)).toBe(true);
-          expect(r.value.value).toBeGreaterThanOrEqual(0);
+          if (u !== '°C') expect(r.value.value).toBeGreaterThanOrEqual(0);
         } else expect(typeof r.reason).toBe('string');
       }
+      for (const t of [s, `${s}..${s}`, `-40..${s}`, `1 to ${s}V`]) {
+        for (const u of ['V', '°C'] as Unit[]) {
+          const r = parseRange(t, u);
+          if (r.ok) expect(r.value.min).toBeLessThanOrEqual(r.value.max);
+        }
+      }
+      expect(() => parseCount(s)).not.toThrow();
       expect(() => parsePercent(s)).not.toThrow();
       expect(() => parsePpm(s)).not.toThrow();
     }
@@ -167,5 +174,57 @@ describe('sameQuantity', () => {
     expect(sameQuantity(0, 0)).toBe(true);
     expect(sameQuantity(10e-6, 1e-6)).toBe(false);
     expect(sameQuantity(4700, 4700.1)).toBe(false);
+  });
+});
+
+describe('units read from a list of spellings', () => {
+  it.each([
+    ['275Vac', 'Vac', 275], ['5000 Vrms', 'Vac', 5000], ['5kVrms', 'Vac', 5000],
+    ['105°C', '°C', 105], ['105 ℃', '°C', 105], ['-40C', '°C', -40], ['−40°C', '°C', -40], ['+85°C', '°C', 85], ['0°C', '°C', 0], ['-0°C', '°C', 0],
+    ['3950K', 'K', 3950], ['4ns', 's', 4e-9], ['4 µs', 's', 4e-6], ['2000h', 'h', 2000], ['2000 hours', 'h', 2000], ['40J', 'J', 40],
+    ['10nC', 'C', 10e-9], ['2.54mm', 'mm', 2.54], ['100mil', 'mm', 2.54], ['0.1"', 'mm', 2.54], ['620nm', 'nm', 620],
+    ['1.6N', 'N', 1.6], ['160gf', 'N', 1.569064], ['200mcd', 'cd', 0.2], ['85dB', 'dB', 85], ['120°', 'deg', 120], ['220mAh', 'Ah', 0.22],
+    ['200%', 'ratio%', 200], ['30', 'number', 30],
+  ] as [string, Unit, number][])('%s as %s is %d', (text, unit, expected) => {
+    expect(Object.is(ok(text, unit), expected)).toBe(true);
+  });
+
+  it.each([
+    ['105', '°C', /no unit/], ['105F', '°C', /not a temperature/], ['275V', 'Vac', /not an AC voltage/], ['-5mm', 'mm', /no sign/],
+    ['4MS', 's', /not a time/], ['10%', 'number', /not a plain number/], ['3950', 'K', /no unit/], ['', 'mm', /empty/], ['1.2.3mm', 'mm', /not a length/],
+  ] as [string, Unit, RegExp][])('refuses %j as %s', (text, unit, re) => {
+    expect(refused(text, unit)).toMatch(re);
+  });
+
+  it('never reads an AC rating as a DC one', () => {
+    expect(refused('275Vac', 'V')).toMatch(/not a voltage/);
+  });
+});
+
+describe('parseRange: both ends, or a refusal', () => {
+  it.each([
+    ['-40°C..125°C', '°C', -40, 125], ['-40..125°C', '°C', -40, 125], ['-40 to 85 °C', '°C', -40, 85], ['-40~85℃', '°C', -40, 85], ['−55°C … +125°C', '°C', -55, 125],
+    ['-40°C..-10°C', '°C', -40, -10], ['1.8V..3.6V', 'V', 1.8, 3.6], ['1.8...3.6V', 'V', 1.8, 3.6], ['1V8 to 3V3', 'V', 1.8, 3.3], ['5V..5V', 'V', 5, 5],
+  ] as [string, Unit, number, number][])('%s is %d to %d', (text, unit, min, max) => {
+    const r = parseRange(text, unit);
+    expect(r.ok && r.value).toEqual({ min, max, unit });
+  });
+
+  it.each([
+    ['..125°C', '°C', /open on one side/], ['-40°C..', '°C', /open on one side/], ['125°C', '°C', /not a range/], ['-40..125', '°C', /no unit/],
+    ['125°C..-40°C', '°C', /runs backwards/], ['-40..25..85°C', '°C', /not one range/], ['-40V..125°C', '°C', /not a temperature/], ['1.8V..3.6A', 'V', /not a voltage/], ['', 'V', /not a range/],
+  ] as [string, Unit, RegExp][])('refuses %j', (text, unit, re) => {
+    const r = parseRange(text, unit);
+    expect(!r.ok && r.reason).toMatch(re);
+  });
+});
+
+describe('parseCount', () => {
+  it.each([['4', 4], [' 40 ', 40]])('%j is %d', (t, n) => {
+    const r = parseCount(t);
+    expect(r.ok && r.value).toBe(n);
+  });
+  it.each(['0', '-1', '2.5', 'two', '', '1e3', '9999999'])('refuses %j', (t) => {
+    expect(parseCount(t).ok).toBe(false);
   });
 });

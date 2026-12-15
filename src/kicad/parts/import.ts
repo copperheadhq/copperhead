@@ -17,7 +17,7 @@
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { buildExport, markdownText, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
-import { REGISTRY, fieldsOf, inferCategory, parseField, type PartCategory } from './categories.js';
+import { REGISTRY, bareRating, fieldsOf, inferCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
 import { MANIFEST_VERSION, parseManifest, refPrefix, type PartsManifest } from './manifest.js';
 import { manifestRows } from './rows.js';
 import { renderManifest } from './render.js';
@@ -95,12 +95,12 @@ const RATED = new Set<PartCategory>(['capacitor', 'resistor', 'inductor', 'ferri
  * a column and a token that disagree leave the field empty.
  */
 function specsFrom(ref: string, category: PartCategory, value: string, cells: Record<string, string>, notes: string[]): Record<string, string> {
-  const found = new Map<string, { raw: string; value: string; from: string }>();
+  const found = new Map<string, { raw: string; value: SpecValue; from: string }>();
   const conflicted = new Set<string>();
-  const offer = (name: string, raw: string, parsed: string, from: string): void => {
+  const offer = (name: string, raw: string, parsed: SpecValue, from: string): void => {
     if (conflicted.has(name)) return;
     const prev = found.get(name);
-    if (prev && prev.value !== parsed) {
+    if (prev && !sameSpec(prev.value, parsed)) {
       notes.push(`${ref}: ${prev.from} says ${name} "${prev.raw}" but ${from} says "${raw}"; left empty`);
       found.delete(name);
       conflicted.add(name);
@@ -114,21 +114,26 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
     if (cell === undefined || isPlaceholderCell(cell)) continue;
     const text = markdownText(cell);
     const parsed = parseField(field, text);
-    if (parsed.ok) offer(field.name, text, sameness(parsed.value), `the ${field.name} column`);
+    if (parsed.ok) offer(field.name, text, parsed.value, `the ${field.name} column`);
     else notes.push(`${ref}: the ${field.name} column "${text}" was not read (${parsed.reason})`);
   }
   const primary = REGISTRY[category].primary;
-  for (const tok of value.split(/[\s,]+/).filter(Boolean)) {
+  // `600R @ 100MHz` is one rating: its condition must not be read as a rating of its own
+  for (const tok of value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean)) {
     // a bare number ("0805", "100") names no unit: it can only be the part's
     // own rating (a resistor's "100"), never a side field like an ESR
     const bare = /^\d+(?:\.\d+)?$/.test(tok);
-    const hits = fields.flatMap((field) => {
-      if (bare && field.name !== primary) return [];
+    const hits = fields.flatMap((field): { field: FieldSpec; parsed: SpecValue | null }[] => {
+      if (field.columnOnly || (bare && field.name !== primary)) return [];
+      // a text field of no set shape accepts anything, so only a typed field can claim a token
+      if (field.type.kind === 'text' && !field.type.read) return [];
       const parsed = parseField(field, tok);
-      // a text field accepts anything, so only a typed field can claim a token
-      return parsed.ok && field.type.kind !== 'text' ? [{ field, parsed: parsed.value }] : [];
+      if (parsed.ok) return [{ field, parsed: parsed.value }];
+      return bareRating(field, tok) ? [{ field, parsed: null }] : [];
     });
-    if (hits.length === 1) offer(hits[0]!.field.name, tok, sameness(hits[0]!.parsed), `value "${value}"`);
+    const only = hits.length === 1 ? hits[0]! : null;
+    if (only?.parsed) offer(only.field.name, tok, only.parsed, `value "${value}"`);
+    else if (only) notes.push(`${ref}: "${tok}" in value "${value}" is ${only.field.name} without its condition; write specs.${only.field.name} like "${only.field.example}"`);
     else if (hits.length > 1) notes.push(`${ref}: "${tok}" in value "${value}" could be ${hits.map((h) => h.field.name).join(' or ')}; left for you to place`);
     else if (RATED.has(category) && fields.length) notes.push(`${ref}: "${tok}" in value "${value}" is not a ${category} spec; ignored`);
   }
@@ -139,9 +144,6 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   }
   return specs;
 }
-
-/** What makes two readings the same: the number for a rating (so "25 V" is "25V"), the canonical text otherwise. */
-const sameness = (v: { text: string; value?: number }): string => (v.value !== undefined ? `#${v.value}` : `=${v.text}`);
 
 /** A version 2 entry with keys in one stable order, empty fields left out. */
 function entry(fields: Record<string, unknown>): Record<string, unknown> {

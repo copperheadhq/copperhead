@@ -25,7 +25,7 @@ const CAP = {
   package: '0805',
   suppliers: [{ supplier: 'lcsc', partNumber: 'C15850' }],
   alternates: [{ manufacturer: 'Murata', mpn: 'GRM21BR61E106KA73L' }],
-  specs: { capacitance: '10uF', voltage: '25V', tolerance: '±10%', dielectric: 'X5R' },
+  specs: { technology: 'mlcc', capacitance: '10uF', voltage: '25V', tolerance: '±10%', dielectric: 'X5R' },
   verified: true,
 };
 const v2 = (...parts: Record<string, unknown>[]): PartsManifest => parse({ version: 2, parts });
@@ -197,7 +197,7 @@ describe('version 2 completeness (missing data)', () => {
 
   it('reports one gap per missing thing, every part, in manifest order', () => {
     const gaps = gapsOf({ ref: 'R1', value: '10k' }, { ref: 'C2', value: '1uF', category: 'capacitor' });
-    expect(gaps.filter((g) => g.startsWith('R1:'))).toHaveLength(5 + 3); // mpn, manufacturer, footprint, suppliers, alternates + 3 specs
+    expect(gaps.filter((g) => g.startsWith('R1:'))).toHaveLength(5 + 5); // mpn, manufacturer, footprint, suppliers, alternates + 5 specs
     expect(gaps.filter((g) => g.startsWith('C2:'))).toHaveLength(5 + 4);
     expect(gaps.findIndex((g) => g.startsWith('C2:'))).toBeGreaterThan(gaps.findLastIndex((g) => g.startsWith('R1:')));
   });
@@ -205,10 +205,80 @@ describe('version 2 completeness (missing data)', () => {
 
 describe('missing-field examples', () => {
   it('shows an example that fits the category, where one field name serves several', () => {
-    const part = (ref: string, category: string): Record<string, unknown> => ({ ...CAP, ref, category, value: 'X', specs: {} });
+    const part = (ref: string, category: string): Record<string, unknown> => ({ ...CAP, ref, category, value: 'X', specs: ref === 'Y1' ? { type: 'crystal' } : {} });
     const crystal = gapsOf(part('Y1', 'crystal')).join('\n');
     expect(crystal).toMatch(/specs\.tolerance .*like "±20ppm"/);
     expect(crystal).toMatch(/specs\.frequency .*like "16MHz"/);
     expect(gapsOf(part('Q1', 'transistor')).join('\n')).toMatch(/specs\.type .*like "n-mosfet"/);
+  });
+});
+
+describe('version 2 common fields', () => {
+  const COMMON = {
+    tempRange: '-55°C..125°C', qualifications: ['AEC-Q200-G1', 'UL'], msl: '2a', rohs: true, dnp: false,
+    lifecycle: { status: 'Active', asOf: '2026-12-01', source: 'maker page' },
+  };
+  it('reads every one into the record', () => {
+    const report = checkPartData(v2({ ...CAP, ...COMMON, suppliers: [{ supplier: 'lcsc', partNumber: 'C15850', packaging: 'Reel' }] }));
+    expect(report.errors).toEqual([]);
+    expect(report.gaps).toEqual([]);
+    expect(report.records[0]).toMatchObject({
+      tempRange: { range: { min: -55, max: 125 } }, qualifications: ['AEC-Q200-G1', 'UL'], msl: '2a', rohs: true, dnp: false,
+      lifecycle: { status: 'active', asOf: '2026-12-01', source: 'maker page' }, suppliers: [{ supplier: 'lcsc', partNumber: 'C15850', packaging: 'reel' }],
+    });
+    expect(checkPartData(v2({ ...CAP, dnp: true })).records[0]!.dnp).toBe(true);
+  });
+
+  it('are optional: the baseline without them has no gap', () => {
+    expect(gapsOf(CAP)).toEqual([]);
+  });
+
+  it.each([
+    [{ tempRange: -40 }, /"tempRange" must be a string/], [{ msl: 3 }, /"msl" must be a string/], [{ rohs: 'yes' }, /"rohs" must be true or false/],
+    [{ dnp: 'no' }, /"dnp" must be true or false/], [{ qualifications: 'UL' }, /"qualifications" must be an array of strings/],
+    [{ qualifications: [1] }, /"qualifications" must be an array of strings/], [{ lifecycle: 'active' }, /"lifecycle" must be/], [{ lifecycle: {} }, /"lifecycle" must be/],
+    [{ lifecycle: { status: 'active', asOf: 2026 } }, /"lifecycle" must be/],
+    [{ suppliers: [{ supplier: 'lcsc', partNumber: 'C1', packaging: 1 }] }, /packaging must be one of cut_tape/],
+    [{ alternates: [{ manufacturer: 'M', mpn: 'X', specs: 'no' }] }, /alternates\[0\]\."specs" must be an object/],
+    [{ alternates: [{ manufacturer: 'M', mpn: 'X', specs: { voltage: 25 } }] }, /alternates\[0\]\."specs\.voltage" must be a string/],
+    [{ alternates: [{ manufacturer: 'M', mpn: 'X', tempRange: 5 }] }, /alternates\[0\]\."tempRange" must be a string/],
+    [{ alternates: [{ manufacturer: 'M', mpn: 'X', qualifications: 'UL' }] }, /alternates\[0\]\."qualifications" must be an array/],
+    [{ alternates: [{ manufacturer: 'M', mpn: 'X', voltage: '25V' }] }, /alternates\[0\]\."voltage" is not a known field/],
+  ] as [Record<string, unknown>, RegExp][])('refuses the wrong JSON type in %j', (extra, re) => {
+    expect(shapeOf({ version: 2, parts: [{ ...CAP, ...extra }] })).toEqual([expect.stringMatching(re)]);
+  });
+
+  it.each([
+    [{ tempRange: '..125°C' }, /tempRange: .*open on one side/], [{ qualifications: ['AEC-Q200-G9'] }, /qualifications: "AEC-Q200-G9" is not known \(did you mean "AEC-Q200-G/],
+    [{ msl: '7' }, /msl "7" is not a moisture sensitivity level/], [{ lifecycle: { status: 'activ' } }, /lifecycle status "activ" is not known \(did you mean "active"/],
+    [{ lifecycle: { status: 'active', asOf: '2026-12' } }, /is not a date/],
+    [{ lifecycle: { status: 'active', asOf: '2026-02-30' } }, /lifecycle\.asOf "2026-02-30" is not a date/], [{ lifecycle: { status: 'active', asOf: 'May' } }, /is not a date/],
+    [{ suppliers: [{ supplier: 'lcsc', partNumber: 'C15850', packaging: 'reels' }] }, /unknown packaging "reels" \(did you mean "reel"/],
+    [{ alternates: [{ manufacturer: 'Murata', mpn: 'GRM', specs: { voltage: '25' } }] }, /alternate Murata GRM: specs\.voltage: .*no unit/],
+    [{ alternates: [{ manufacturer: 'Murata', mpn: 'GRM', tempRange: 'hot' }] }, /alternate Murata GRM: tempRange: /],
+    [{ alternates: [{ manufacturer: 'Murata', mpn: 'GRM', qualifications: ['ISO'] }] }, /alternate Murata GRM: qualifications: /],
+  ] as [Record<string, unknown>, RegExp][])('names an unreadable value in %j', (extra, re) => {
+    expect(errorsOf({ ...CAP, ...extra })).toEqual([expect.stringMatching(re)]);
+  });
+});
+
+describe('version 2 top-level fields', () => {
+  const doc = (extra: object) => ({ version: 2, parts: [CAP], ...extra });
+  it('keeps requirements and accepts $schema', () => {
+    const m = parse(doc({ $schema: './parts.schema.json', requirements: { tempRange: ' -40°C..85°C ', qualifications: ['UL'], rohs: true } }));
+    expect(m.requirements).toEqual({ tempRange: '-40°C..85°C', qualifications: ['UL'], rohs: true });
+  });
+  it.each([
+    [{ $schema: 1 }, /"\$schema" must be a string/], [{ requirements: [] }, /"requirements" must be an object/], [{ requirements: { temp: 'x' } }, /unknown field "temp"/],
+    [{ requirements: { tempRange: 85 } }, /"requirements\.tempRange" must be a range/], [{ requirements: { qualifications: 'UL' } }, /"requirements\.qualifications" must be an array/],
+    [{ requirements: { rohs: 'yes' } }, /"requirements\.rohs" must be true or false/],
+  ] as [object, RegExp][])('refuses %j', (extra, re) => {
+    expect(shapeOf(doc(extra))).toEqual([expect.stringMatching(re)]);
+  });
+  it('a version 1 manifest ignores them all, junk included', () => {
+    const v1 = { version: 1, parts: [{ ref: 'R1', value: '10k' }] };
+    const junk = { $schema: 1, requirements: 'x', version: 1, parts: [{ ref: 'R1', value: '10k', tempRange: 1, msl: 3, rohs: 'q', dnp: 'q', lifecycle: 0, qualifications: 1 }] };
+    expect(parse(junk)).toEqual(parse(v1));
+    expect(renderManifest(parse(junk))).toBe(renderManifest(parse(v1)));
   });
 });

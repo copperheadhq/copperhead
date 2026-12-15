@@ -93,7 +93,7 @@ describe('copperhead parts / export bom (CLI)', () => {
       const part = (ref: string, value: string, mpn: string, lcsc: string) => ({
         ref, value, manufacturer: 'Yageo', mpn, footprint: 'Resistor_SMD:R_0603_1608Metric',
         suppliers: [{ supplier: 'lcsc', partNumber: lcsc }], alternates: [{ manufacturer: 'Vishay', mpn: `ALT-${ref}` }],
-        specs: { resistance: value, tolerance: '1%', power: '0.1W' }, verified: true,
+        specs: { type: 'general', resistance: value, tolerance: '1%', power: '0.1W', composition: 'thick' }, verified: true,
       });
       const manifest = {
         version: 2,
@@ -111,7 +111,7 @@ describe('copperhead parts / export bom (CLI)', () => {
       expect(good.stdout).toMatch(/3 part\(s\), complete/);
       expect((await cli(t.repo, ['export', 'bom', '--supplier', 'mouser'])).exitCode).toBe(0);
 
-      manifest.parts[0]!.specs = { resistance: '10k', tolerance: '1%', power: '0.1W', volatge: '50V' } as never;
+      manifest.parts[0]!.specs = { type: 'general', resistance: '10k', tolerance: '1%', power: '0.1W', composition: 'thick', volatge: '50V' } as never;
       await writeFile(file, JSON.stringify(manifest, null, 2));
       await cli(t.repo, ['parts', 'render']);
       const bad = await cli(t.repo, ['parts', 'check']);

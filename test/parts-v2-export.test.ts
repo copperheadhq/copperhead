@@ -30,7 +30,7 @@ const RICH = {
     {
       ref: 'R1', value: '10k', category: 'resistor', manufacturer: 'Yageo', mpn: 'RC0603FR-0710KL', package: '0603', rationale: 'pullup | strap',
       suppliers: [{ supplier: 'lcsc', partNumber: 'C25804' }, { supplier: 'digikey', partNumber: '311-10.0KHRCT-ND' }],
-      alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW060310K0FKEA' }], specs: { resistance: '10k', tolerance: '±1%', power: '0.1W' }, verified: true,
+      alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW060310K0FKEA' }], specs: { type: 'general', resistance: '10k', tolerance: '±1%', power: '0.1W', composition: 'thick' }, verified: true,
     },
     { ref: 'R2', value: '10k', manufacturer: 'yageo', mpn: 'rc0603fr-0710kl', package: '0603', verified: true },
     { ref: 'C1', value: '100nF', package: '0402', suppliers: [{ supplier: 'jlcpcb', partNumber: 'c1525' }] },
@@ -46,7 +46,7 @@ describe('version 2 render (BOM.md as the manifest\'s view)', () => {
 
   it('keeps the version 1 columns first and appends the structured ones', () => {
     expect(md).toContain('| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |');
-    expect(md).toContain('| R1 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | pullup \\| strap | Device:R | Yageo | C25804 | resistor | resistance 10k · tolerance ±1% · power 0.1W | Vishay CRCW060310K0FKEA |');
+    expect(md).toContain('| R1 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | pullup \\| strap | Device:R | Yageo | C25804 | resistor | type general · resistance 10k · tolerance ±1% · power 0.1W · composition thick | Vishay CRCW060310K0FKEA |');
   });
 
   it('marks an inferred category, a single source, an unverified LCSC-only part, off-board and no-part', () => {
@@ -60,7 +60,7 @@ describe('version 2 render (BOM.md as the manifest\'s view)', () => {
 
   it('is deterministic: spec key order in the JSON does not change the render', () => {
     const reordered = structuredClone(RICH);
-    reordered.parts[0]!.specs = { power: '0.1W', resistance: '10k', tolerance: '±1%' };
+    reordered.parts[0]!.specs = { composition: 'thick', power: '0.1W', resistance: '10k', type: 'general', tolerance: '±1%' };
     expect(renderManifest(parse(reordered))).toBe(md);
     expect(renderManifest(parse(RICH))).toBe(md);
   });
@@ -115,12 +115,12 @@ describe('export bom end to end', () => {
       {
         ref: 'R1', value: '10k', manufacturer: 'Yageo', mpn: 'RC0603FR-0710KL', footprint: 'Resistor_SMD:R_0603_1608Metric',
         suppliers: [{ supplier: 'lcsc', partNumber: 'C25804' }], alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW060310K0FKEA' }],
-        specs: { resistance: '10k', tolerance: '±1%', power: '0.1W' }, verified: true,
+        specs: { type: 'general', resistance: '10k', tolerance: '±1%', power: '0.1W', composition: 'thick' }, verified: true,
       },
       {
         ref: 'R2', value: '1k', manufacturer: 'Yageo', mpn: 'RC0603FR-071KL', footprint: 'Resistor_SMD:R_0603_1608Metric',
         suppliers: [{ supplier: 'lcsc', partNumber: 'C21190' }], alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW06031K00FKEA' }],
-        specs: { resistance: '1k', tolerance: '±1%', power: '0.1W' }, verified: true,
+        specs: { type: 'general', resistance: '1k', tolerance: '±1%', power: '0.1W', composition: 'thick' }, verified: true,
       },
       {
         ref: 'U1', value: 'ESP32-S3-MINI', category: 'ic', manufacturer: 'Espressif', mpn: 'ESP32-S3-MINI-1-N8', footprint: 'RF_Module:ESP32-S3-MINI-1',

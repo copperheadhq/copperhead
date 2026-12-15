@@ -26,16 +26,45 @@ export const MANIFEST_FILENAME = 'parts.intent.json';
 export interface Alternate {
   manufacturer: string;
   mpn: string;
+  /** What the alternate is rated at, read and compared with the part by the category's rules. */
+  specs?: Record<string, string>;
+  tempRange?: string;
+  qualifications?: string[];
 }
 
 /** Where the part is bought, and that supplier's own part number (an LCSC `C` number for jlcpcb/lcsc). */
 export interface SupplierPart {
   supplier: string;
   partNumber: string;
+  /** One of PACKAGINGS; never inferred from the MPN. */
+  packaging?: string;
 }
 
 /** Supplier ids a version 2 entry may name. `jlcpcb` and `lcsc` both carry the LCSC catalog number. */
 export const SUPPLIER_IDS = ['jlcpcb', 'lcsc', 'digikey', 'mouser', 'other'] as const;
+export const PACKAGINGS = ['cut_tape', 'reel', 'tray', 'tube', 'bulk'] as const;
+export const LIFECYCLES = ['active', 'nrnd', 'ltb', 'obsolete'] as const;
+export const MSL_LEVELS = ['1', '2', '2a', '3', '4', '5', '5a', '6'] as const;
+export const QUALIFICATIONS = [
+  'AEC-Q100-G0', 'AEC-Q100-G1', 'AEC-Q100-G2', 'AEC-Q100-G3', 'AEC-Q101',
+  'AEC-Q200-G0', 'AEC-Q200-G1', 'AEC-Q200-G2', 'AEC-Q200-G3', 'AEC-Q200-G4',
+  'UL', 'ENEC', 'VDE', 'CQC',
+] as const;
+
+/** Where the part stood when it was chosen: a note of the choice, checked against no supplier here. */
+export interface Lifecycle {
+  status: string;
+  /** The day it was read, `YYYY-MM-DD`. */
+  asOf?: string;
+  source?: string;
+}
+
+/** What the board needs of every part on it. */
+export interface Requirements {
+  tempRange?: string;
+  qualifications?: string[];
+  rohs?: boolean;
+}
 
 export interface PartEntry {
   ref: string;
@@ -69,13 +98,31 @@ export interface PartEntry {
   suppliers?: SupplierPart[];
   /** Why the part has no alternate (a single-source IC): stands in for `alternates` in the completeness rule. */
   singleSource?: string;
+  /** Operating temperature range (`-40°C..125°C`). */
+  tempRange?: string;
+  qualifications?: string[];
+  /** Moisture sensitivity level. */
+  msl?: string;
+  rohs?: boolean;
+  /** Not fitted on this build: the entry keeps its data and orders nothing. */
+  dnp?: boolean;
+  lifecycle?: Lifecycle;
   /** Keys the entry carries that version 2 does not define (typos such as "manufactuer"); set by the parser. */
   unknownKeys?: string[];
 }
 
 /** Every key a version 2 entry may carry. `verification` is reserved for the web part check and read by nothing yet. */
 const V1_KEYS = ['ref', 'value', 'group', 'libId', 'footprint', 'package', 'mpn', 'rationale', 'verified', 'offBoard', 'noPart'];
-const V2_KEYS = new Set([...V1_KEYS, 'category', 'manufacturer', 'specs', 'alternates', 'suppliers', 'singleSource', 'verification']);
+const V2_KEYS = new Set([...V1_KEYS, 'category', 'manufacturer', 'specs', 'alternates', 'suppliers', 'singleSource', 'tempRange', 'qualifications', 'msl', 'rohs', 'dnp', 'lifecycle', 'verification']);
+
+/**
+ * The one order every writer puts an entry's keys in (design D19): what the
+ * part is first, then where it goes, what it is rated at, and the rest.
+ */
+export const ENTRY_KEY_ORDER = [
+  'ref', 'category', 'manufacturer', 'mpn', 'value', 'group', 'libId', 'footprint', 'package', 'suppliers', 'alternates', 'singleSource',
+  'specs', 'tempRange', 'qualifications', 'msl', 'rohs', 'lifecycle', 'rationale', 'verified', 'dnp', 'offBoard', 'noPart', 'verification',
+] as const;
 
 export interface Substitution {
   ref: string;
@@ -90,6 +137,8 @@ export interface PartsManifest {
   version: number;
   parts: PartEntry[];
   substitutions?: Substitution[];
+  /** Version 2: what the board needs of every orderable part. */
+  requirements?: Requirements;
 }
 
 export interface ManifestFinding {
@@ -211,12 +260,62 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
       });
     }
   }
+  let requirements: Requirements | undefined;
+  if (version === 2 && o.requirements !== undefined) {
+    const r = parseRequirements(o.requirements);
+    if ('finding' in r) findings.push({ detail: r.finding });
+    else requirements = r.requirements;
+  }
+  if (version === 2 && !optStr(o.$schema)) findings.push({ detail: '"$schema" must be a string' });
   if (findings.length) return { manifest: null, findings };
-  return { manifest: { version, parts, ...(substitutions ? { substitutions } : {}) }, findings };
+  return {
+    manifest: {
+      version,
+      parts,
+      ...(substitutions ? { substitutions } : {}),
+      ...(requirements ? { requirements } : {}),
+    },
+    findings,
+  };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const nonEmpty = (v: unknown): v is string => isStr(v) && v.trim() !== '';
+
+/** A list of strings, trimmed, or null when it is not one. */
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every(nonEmpty) ? v.map((x) => x.trim()) : null);
+
+/** `specs` as an object of strings, or the finding. `where` prefixes the message ("C5: alternates[0]."). */
+function parseSpecs(v: unknown, where: string): { specs: Record<string, string> } | { finding: string } {
+  if (!isObj(v)) return { finding: `${where}"specs" must be an object of field → value, like {"voltage": "25V"}` };
+  const specs: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!isStr(x)) return { finding: `${where}"specs.${k}" must be a string with its unit (like "25V"), got ${JSON.stringify(x)}` };
+    if (x.trim()) specs[k] = x.trim();
+  }
+  return { specs };
+}
+
+function parseRequirements(v: unknown): { requirements: Requirements } | { finding: string } {
+  if (!isObj(v)) return { finding: '"requirements" must be an object, like {"tempRange": "-40°C..85°C"}' };
+  const unknown = Object.keys(v).find((k) => !['tempRange', 'qualifications', 'rohs'].includes(k));
+  if (unknown) return { finding: `"requirements" has an unknown field "${unknown}"; it takes tempRange, qualifications and rohs` };
+  const out: Requirements = {};
+  if (v.tempRange !== undefined) {
+    if (!nonEmpty(v.tempRange)) return { finding: '"requirements.tempRange" must be a range like "-40°C..85°C"' };
+    out.tempRange = v.tempRange.trim();
+  }
+  if (v.qualifications !== undefined) {
+    const list = strings(v.qualifications);
+    if (!list) return { finding: '"requirements.qualifications" must be an array of strings' };
+    out.qualifications = list;
+  }
+  if (v.rohs !== undefined) {
+    if (typeof v.rohs !== 'boolean') return { finding: '"requirements.rohs" must be true or false' };
+    out.rohs = v.rohs;
+  }
+  return { requirements: out };
+}
 
 /**
  * The version 2 fields of one entry, typed, or the first shape finding. Only
@@ -226,19 +325,32 @@ const nonEmpty = (v: unknown): v is string => isStr(v) && v.trim() !== '';
  */
 function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Partial<PartEntry>; finding?: string } {
   const fields: Partial<PartEntry> = {};
-  for (const k of ['category', 'manufacturer', 'singleSource'] as const) {
+  for (const k of ['category', 'manufacturer', 'singleSource', 'tempRange', 'msl'] as const) {
     const v = e[k];
     if (!optStr(v)) return { fields, finding: `${ref}: "${k}" must be a string, got ${JSON.stringify(v)}` };
     if (isStr(v) && v.trim()) fields[k] = k === 'category' ? v.trim().toLowerCase() : v.trim();
   }
   if (e.specs !== undefined) {
-    if (!isObj(e.specs)) return { fields, finding: `${ref}: "specs" must be an object of field → value, like {"voltage": "25V"}` };
-    const specs: Record<string, string> = {};
-    for (const [k, v] of Object.entries(e.specs)) {
-      if (!isStr(v)) return { fields, finding: `${ref}: "specs.${k}" must be a string with its unit (like "25V"), got ${JSON.stringify(v)}` };
-      if (v.trim()) specs[k] = v.trim();
+    const r = parseSpecs(e.specs, `${ref}: `);
+    if ('finding' in r) return { fields, finding: r.finding };
+    fields.specs = r.specs;
+  }
+  if (e.qualifications !== undefined) {
+    const list = strings(e.qualifications);
+    if (!list) return { fields, finding: `${ref}: "qualifications" must be an array of strings, like ["AEC-Q200-G1"]` };
+    fields.qualifications = list;
+  }
+  for (const k of ['rohs', 'dnp'] as const) {
+    const v = e[k];
+    if (!optBool(v)) return { fields, finding: `${ref}: "${k}" must be true or false, got ${JSON.stringify(v)}` };
+    if (v !== undefined) fields[k] = v;
+  }
+  if (e.lifecycle !== undefined) {
+    const l = e.lifecycle;
+    if (!isObj(l) || !nonEmpty(l.status) || !optStr(l.asOf) || !optStr(l.source)) {
+      return { fields, finding: `${ref}: "lifecycle" must be {"status", "asOf", "source"} with a non-empty "status" (${LIFECYCLES.join(', ')})` };
     }
-    fields.specs = specs;
+    fields.lifecycle = { status: l.status.trim().toLowerCase(), ...(nonEmpty(l.asOf) ? { asOf: l.asOf.trim() } : {}), ...(nonEmpty(l.source) ? { source: l.source.trim() } : {}) };
   }
   if (e.alternates !== undefined) {
     if (!Array.isArray(e.alternates)) return { fields, finding: `${ref}: "alternates" must be an array of {"manufacturer", "mpn"}` };
@@ -247,7 +359,23 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
       if (!isObj(a) || !nonEmpty(a.manufacturer) || !nonEmpty(a.mpn)) {
         return { fields, finding: `${ref}: alternates[${i}] needs a non-empty "manufacturer" and "mpn"` };
       }
-      alternates.push({ manufacturer: a.manufacturer.trim(), mpn: a.mpn.trim() });
+      const alt: Alternate = { manufacturer: a.manufacturer.trim(), mpn: a.mpn.trim() };
+      const where = `${ref}: alternates[${i}].`;
+      if (a.specs !== undefined) {
+        const r = parseSpecs(a.specs, where);
+        if ('finding' in r) return { fields, finding: r.finding };
+        alt.specs = r.specs;
+      }
+      if (!optStr(a.tempRange)) return { fields, finding: `${where}"tempRange" must be a string like "-40°C..85°C"` };
+      if (nonEmpty(a.tempRange)) alt.tempRange = a.tempRange.trim();
+      if (a.qualifications !== undefined) {
+        const list = strings(a.qualifications);
+        if (!list) return { fields, finding: `${where}"qualifications" must be an array of strings` };
+        alt.qualifications = list;
+      }
+      const extra = Object.keys(a).find((k) => !['manufacturer', 'mpn', 'specs', 'tempRange', 'qualifications'].includes(k));
+      if (extra) return { fields, finding: `${where}"${extra}" is not a known field; an alternate takes manufacturer, mpn, specs, tempRange and qualifications` };
+      alternates.push(alt);
     }
     fields.alternates = alternates;
   }
@@ -258,7 +386,8 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
       if (!isObj(x) || !nonEmpty(x.supplier) || !nonEmpty(x.partNumber)) {
         return { fields, finding: `${ref}: suppliers[${i}] needs a non-empty "supplier" (${SUPPLIER_IDS.join(', ')}) and "partNumber"` };
       }
-      suppliers.push({ supplier: x.supplier.trim().toLowerCase(), partNumber: x.partNumber.trim() });
+      if (!optStr(x.packaging)) return { fields, finding: `${ref}: suppliers[${i}].packaging must be one of ${PACKAGINGS.join(', ')}` };
+      suppliers.push({ supplier: x.supplier.trim().toLowerCase(), partNumber: x.partNumber.trim(), ...(nonEmpty(x.packaging) ? { packaging: x.packaging.trim().toLowerCase() } : {}) });
     }
     fields.suppliers = suppliers;
   }
