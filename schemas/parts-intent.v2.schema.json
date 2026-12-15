@@ -218,6 +218,7 @@
               "supplier",
               "partNumber"
             ],
+            "additionalProperties": false,
             "properties": {
               "supplier": {
                 "description": "jlcpcb and lcsc both take the LCSC number",
@@ -413,6 +414,7 @@
           "required": [
             "status"
           ],
+          "additionalProperties": false,
           "properties": {
             "status": {
               "description": "nrnd: not recommended for new designs; ltb: last-time buy",

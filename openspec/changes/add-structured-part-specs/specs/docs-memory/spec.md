@@ -136,7 +136,12 @@ A single pure function SHALL compare an original and a substitute value of one r
 
 ### Requirement: Entries for one part agree
 
-Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. Differing footprints SHALL be a warning naming both and SHALL NOT block the export. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. An alternate named in more than one entry, or used elsewhere as a part, SHALL agree on every rating both state under the same conditions. Differing footprints SHALL be a warning naming both and SHALL NOT block the export. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+
+#### Scenario: One alternate rated two ways
+
+- **WHEN** C1 and C2 both name the alternate TDK `ALT1`, one with voltage `25V` and the other with `50V`
+- **THEN** the error names C1, C2 and the voltage field
 
 #### Scenario: One part on two land patterns
 

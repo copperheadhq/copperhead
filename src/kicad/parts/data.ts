@@ -35,6 +35,7 @@ import {
   qualificationApplies,
   qualifies,
   requiredFields,
+  sameConditions,
   sameSpec,
   whenOf,
   type FieldSpec,
@@ -185,6 +186,20 @@ function readSpecs(raw: Record<string, string>, category: PartCategory, where: s
   return specs;
 }
 
+/** The values a kind of part allows: an `mlcc`'s dielectric is a ceramic class, a tantalum's case has a height code. */
+function fitsKind(specs: Record<string, SpecValue>, category: PartCategory, kind: string | undefined, err: (d: string) => void): void {
+  const when = whenOf(category, kind);
+  const of = `${REGISTRY[category].discriminator} ${kind}`;
+  for (const [name, shape] of Object.entries(when?.shape ?? {})) {
+    const v = specs[name];
+    if (v && !shape.match.test(v.text)) err(`specs.${name}: "${v.raw}" is not a ${name} of ${of}; write it like ${shape.example}`);
+  }
+  for (const [name, allowed] of Object.entries(when?.restrict ?? {})) {
+    const v = specs[name];
+    if (v && !allowed.includes(v.text)) err(`specs.${name}: ${v.text} is not a ${name} of ${of}; use one of ${allowed.join(', ')}`);
+  }
+}
+
 function readTempRange(text: string | undefined, where: string, err: (d: string) => void): SpecValue | null {
   if (text === undefined) return null;
   const r = parseField(TEMP_RANGE, text);
@@ -213,6 +228,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
   const v2 = manifest.version >= 2;
   const resolved = resolveParts(manifest);
   const records: PartRecord[] = [];
+  const statements: Statement[] = [];
 
   // what the board needs of every part (design D11)
   const reqErr = (detail: string): void => void errors.push({ detail: `requirements: ${detail}` });
@@ -297,15 +313,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       }
     }
     const kind = spec?.discriminator ? specs[spec.discriminator]?.text : undefined;
-    const when = category ? whenOf(category, kind) : undefined;
-    for (const [name, shape] of Object.entries(when?.shape ?? {})) {
-      const v = specs[name];
-      if (v && !shape.match.test(v.text)) err(`specs.${name}: "${v.raw}" is not a ${name} of ${spec!.discriminator} ${kind}; write it like ${shape.example}`);
-    }
-    for (const [name, allowed] of Object.entries(when?.restrict ?? {})) {
-      const v = specs[name];
-      if (v && !allowed.includes(v.text)) err(`specs.${name}: ${v.text} is not a ${name} of ${spec!.discriminator} ${kind}; use one of ${allowed.join(', ')}`);
-    }
+    if (category) fitsKind(specs, category, kind, err);
 
     // common fields (design D10)
     const tempRange = readTempRange(e.tempRange, '', err);
@@ -329,6 +337,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       }
       const altErr = (d: string): void => err(`${name}: ${d}`);
       const altSpecs = category ? readSpecs(a.specs ?? {}, category, '', altErr, specs) : {};
+      if (category) fitsKind(altSpecs, category, (spec!.discriminator && altSpecs[spec!.discriminator]?.text) || kind, altErr);
       const altRange = readTempRange(a.tempRange, '', altErr);
       const altQuals = readQualifications(a.qualifications, '', altErr);
       const comparison: FieldComparison[] = [];
@@ -342,6 +351,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       compare(TEMP_RANGE, tempRange ?? undefined, altRange ?? undefined);
       compare(QUALIFICATION_SET, setValue(qualifications), setValue(altQuals));
       alternates.push({ ...a, comparison });
+      if (category) statements.push({ ref, name, alternate: true, key: alternateKey(a), category, specs: altSpecs, tempRange: altRange });
     }
     if (e.singleSource && alternates.length) err(`"singleSource" says there is no alternate, but ${alternates.length} ${alternates.length === 1 ? 'is' : 'are'} listed; keep one or the other`);
 
@@ -386,6 +396,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       }
     }
 
+    if (category && e.mpn && e.manufacturer && !e.noPart) statements.push({ ref, name: `${e.manufacturer} ${e.mpn}`, alternate: false, key: alternateKey({ manufacturer: e.manufacturer, mpn: e.mpn }), category, specs, tempRange });
     records.push({
       ref,
       value: e.value,
@@ -417,7 +428,10 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     const others = [...new Set(missed.flatMap((r) => REGISTRY[r.category!].aec!))].sort();
     warnings.push({ detail: `requirements: ${asked.join(', ')} ${asked.length === 1 ? 'does' : 'do'} not cover ${missed.map((r) => r.ref).sort(compareRefs).join(', ')}; add ${others.join(' and ')} to ask for ${missed.length === 1 ? 'its' : 'their'} automotive grade` });
   }
-  if (v2) crossEntry(records, errors, warnings);
+  if (v2) {
+    crossEntry(records, errors, warnings);
+    alternatesAgree(statements, errors);
+  }
   return { version: manifest.version, records, errors, gaps, warnings };
 }
 
@@ -447,8 +461,8 @@ function isDay(s: string): boolean {
 }
 
 /** Records under a key, in first-seen order. */
-function groups(records: readonly PartRecord[], key: (r: PartRecord) => string | null): Map<string, PartRecord[]> {
-  const m = new Map<string, PartRecord[]>();
+function groups<T>(records: readonly T[], key: (r: T) => string | null): Map<string, T[]> {
+  const m = new Map<string, T[]>();
   for (const r of records) {
     const k = key(r);
     if (k === null) continue;
@@ -541,7 +555,43 @@ function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], w
   }
 }
 
-const alternateKey = (a: Alternate): string => `${manufacturerKey(a.manufacturer)}\0${mpnKey(a.mpn)}`;
+/** What one place in the manifest says about one maker's part. */
+interface Statement {
+  ref: string;
+  /** How to name it: the alternate, or the part itself. */
+  name: string;
+  alternate: boolean;
+  key: string;
+  category: PartCategory;
+  specs: Record<string, SpecValue>;
+  tempRange: SpecValue | null;
+}
+
+/**
+ * An alternate named in two entries, or named in one and used as the part in
+ * another, has one set of ratings. Ratings under different conditions, or a
+ * tolerance whose percentage is unknown, do not contradict each other. Two
+ * entries for one part are `crossEntry`'s business.
+ */
+function alternatesAgree(statements: readonly Statement[], errors: ManifestFinding[]): void {
+  const apart = (a: SpecValue, b: SpecValue): boolean => sameConditions(a, b) && (a.value === undefined) === (b.value === undefined) && !sameSpec(a, b);
+  for (const same of groups(statements, (s) => s.key).values()) {
+    const seen = new Set<string>();
+    same.sort((a, b) => compareRefs(a.ref, b.ref)).forEach((b, i) => {
+      for (const a of same.slice(0, i)) {
+        if (a.category !== b.category || !(a.alternate || b.alternate) || (a.ref === b.ref && a.alternate !== b.alternate)) continue;
+        const pairs: [string, SpecValue | null | undefined, SpecValue | null | undefined][] = [...Object.keys(a.specs).map((n): [string, SpecValue | undefined, SpecValue | undefined] => [`specs.${n}`, a.specs[n], b.specs[n]]), ['tempRange', a.tempRange, b.tempRange]];
+        for (const [field, x, y] of pairs) {
+          if (!x || !y || seen.has(field) || !apart(x, y)) continue;
+          seen.add(field);
+          errors.push({ ref: b.ref, detail: `${a.ref} (${a.name}) and ${b.ref} (${b.name}) describe one part but disagree on ${field}: ${x.raw} and ${y.raw}` });
+        }
+      }
+    });
+  }
+}
+
+const alternateKey = (a: Pick<Alternate, 'manufacturer' | 'mpn'>): string => `${manufacturerKey(a.manufacturer)}\0${mpnKey(a.mpn)}`;
 
 function describePrefix(prefix: string): string {
   const c = inferCategory(prefix);

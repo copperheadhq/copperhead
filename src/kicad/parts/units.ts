@@ -278,8 +278,10 @@ export function parseRange(text: string, unit: Unit): Parsed<Range> {
   if (!hi.ok) return hi;
   let lo = parseQuantity(parts[0], unit);
   if (!lo.ok && /^[+-]?[\d.]+$/.test(parts[0])) {
-    // `-40 to 85°C`: the unit is written once, at the end
-    lo = parseQuantity(parts[0] + /[^\d.+\-\s].*$/.exec(parts[1])![0], unit);
+    // `-40 to 85°C`: the unit is written once, at the end. In `1.8..3V3` it is
+    // the decimal point too, so only its letters are borrowed, never the digits.
+    const [, , letter, , tail] = RKM.exec(parts[1]) ?? [];
+    lo = parseQuantity(parts[0] + (letter ? letter + tail : /[^\d.+\-\s].*$/.exec(parts[1])![0]), unit);
   }
   if (!lo.ok) return lo;
   if (lo.value.value > hi.value.value) return bad('runs backwards; write the lower end first');

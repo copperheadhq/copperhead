@@ -108,6 +108,7 @@ export function manifestSchema(): Json {
         items: {
           type: 'object',
           required: ['supplier', 'partNumber'],
+          additionalProperties: false,
           properties: {
             supplier: oneOfWords(SUPPLIER_IDS, 'jlcpcb and lcsc both take the LCSC number'),
             partNumber: filled('The supplier\'s part number; for jlcpcb and lcsc, C and digits', 'C25804'),
@@ -141,6 +142,7 @@ export function manifestSchema(): Json {
         type: 'object',
         description: 'Where the part stood when it was chosen; "obsolete" is an error',
         required: ['status'],
+        additionalProperties: false,
         properties: {
           status: oneOfWords(LIFECYCLES, 'nrnd: not recommended for new designs; ltb: last-time buy'),
           asOf: { type: 'string', pattern: '^\\s*(\\d{4}-\\d{2}-\\d{2})?\\s*$', description: 'The day it was read', examples: ['2026-12-01'] },

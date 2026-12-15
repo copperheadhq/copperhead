@@ -364,6 +364,8 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
     if (!isObj(l) || !nonEmpty(l.status) || !optStr(l.asOf) || !optStr(l.source)) {
       return { fields, finding: `${ref}: "lifecycle" must be {"status", "asOf", "source"} with a non-empty "status" (${LIFECYCLES.join(', ')})` };
     }
+    const extra = Object.keys(l).find((k) => !['status', 'asOf', 'source'].includes(k));
+    if (extra) return { fields, finding: `${ref}: lifecycle."${extra}" is not a known field; it takes status, asOf and source` };
     fields.lifecycle = { status: l.status.trim().toLowerCase(), ...(nonEmpty(l.asOf) ? { asOf: l.asOf.trim() } : {}), ...(nonEmpty(l.source) ? { source: l.source.trim() } : {}) };
   }
   if (e.alternates !== undefined) {
@@ -401,6 +403,8 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
         return { fields, finding: `${ref}: suppliers[${i}] needs a non-empty "supplier" (${SUPPLIER_IDS.join(', ')}) and "partNumber"` };
       }
       if (!optStr(x.packaging)) return { fields, finding: `${ref}: suppliers[${i}].packaging must be one of ${PACKAGINGS.join(', ')}` };
+      const extra = Object.keys(x).find((k) => !['supplier', 'partNumber', 'packaging'].includes(k));
+      if (extra) return { fields, finding: `${ref}: suppliers[${i}]."${extra}" is not a known field; a supplier takes supplier, partNumber and packaging` };
       suppliers.push({ supplier: x.supplier.trim().toLowerCase(), partNumber: x.partNumber.trim(), ...(nonEmpty(x.packaging) ? { packaging: x.packaging.trim().toLowerCase() } : {}) });
     }
     fields.suppliers = suppliers;
