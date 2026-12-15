@@ -106,7 +106,6 @@ it('drafts the #472 series-resistor oscillator and passes stage 4 on its first a
     const erc = await runErc(schPath);
     const drift = await checkDrift(repo, 'docs', schematic);
     const netlist = parseNetlist(await exportNetlist(schPath));
-    const stageCompleted = result.completed.includes('schematic');
     const [sheet] = await readSheetGeometry(schPath);
     const at = (ref: string) => sheet!.symbols.find((symbol) => symbol.ref === ref)!.at;
     const capOffsets = ['C1', 'C2'].map((ref) => ({ x: at(ref).x - at('Y1').x, y: at(ref).y - at('Y1').y }));
@@ -115,32 +114,19 @@ it('drafts the #472 series-resistor oscillator and passes stage 4 on its first a
       pins: (netlist.nets.get(name) ?? netlist.nets.get(`/${name}`))?.map(([ref, pin]) => `${ref}.${pin}`).sort(),
     }));
 
-    // Open codes preserve individual observations. Axial codes group the
-    // observations by draft legibility, stage recovery and electrical checks.
-    const openCodes = {
-      findings,
+    const stageDiagnostics = JSON.stringify({
+      completed: result.completed,
       attempts: runAttempt.mock.calls.length,
       recoveryDecisions: diagnose.mock.calls.length,
-      stageCompleted,
-      ercClean: erc.ok,
-      driftFindings: drift,
-      capOffsets,
-      exportedNets,
-    };
-    const axialCodes = {
-      draftLegibility: findings.map((finding) => finding.kind),
-      stageRecovery: { retries: Math.max(0, openCodes.attempts - 1), completed: stageCompleted },
-      electricalChecks: { ercClean: erc.ok, driftClean: drift.length === 0 },
-    };
-    console.info(JSON.stringify({ openCodes, axialCodes }));
+    });
 
     expect(exportedNets).toEqual(nets.map(({ name, pins }) => ({ name, pins: [...pins].sort() })));
-    expect(erc.ok).toBe(true);
+    expect(erc.ok, JSON.stringify(erc.violations)).toBe(true);
     expect(drift).toEqual([]);
-    expect(findings).toEqual([]);
-    expect(result.completed).toContain('schematic');
-    expect(runAttempt).toHaveBeenCalledTimes(1);
-    expect(diagnose).not.toHaveBeenCalled();
+    expect(findings, stageDiagnostics).toEqual([]);
+    expect(result.completed, stageDiagnostics).toContain('schematic');
+    expect(runAttempt, stageDiagnostics).toHaveBeenCalledTimes(1);
+    expect(diagnose, stageDiagnostics).not.toHaveBeenCalled();
 
     expect(at('C1').y).toBeCloseTo(at('C2').y);
     expect(capOffsets[0]!.x).toBeLessThan(0);
