@@ -39,7 +39,61 @@ def load():
         emit(3, ok=False, error="pcbnew does not import: %s" % e)
     if not (hasattr(pcbnew, "ExportSpecctraDSN") and hasattr(pcbnew, "ImportSpecctraSES")):
         emit(3, ok=False, error="this pcbnew has no Specctra export/import", version=pcbnew.Version())
+    # `version` is what doctor and discovery run, so a pcbnew that lacks a call
+    # export or import makes fails here, not an hour into a create (0.15.0 test
+    # report, bug 1: KiCad 9 was reported ready, then crashed in the export)
+    missing = [
+        " or ".join(names)
+        for cls, names in (
+            (pcbnew.ZONE, ("SetDoNotAllowZoneFills", "SetDoNotAllowCopperPour")),
+            (pcbnew.PCB_SHAPE, ("GetPolyPoints", "GetPolyShape")),
+            (pcbnew.BOARD, ("GetBoardPolygonOutlines",)),
+            (pcbnew.CONNECTIVITY_DATA, ("GetConnectedItems",)),
+        )
+        if not any(hasattr(cls, n) for n in names)
+    ]
+    if missing:
+        emit(3, ok=False, error="this pcbnew lacks %s, which the export needs" % ", ".join(missing), version=pcbnew.Version())
     return pcbnew
+
+
+# KiCad 9 and 10 name a few calls differently (0.15.0 test report, bug 1). Each
+# shim tries the KiCad 10 name first, then KiCad 9's.
+
+
+def _allow_fills(zone):
+    """Let pours fill inside a keepout: KiCad 10 SetDoNotAllowZoneFills, KiCad 9 SetDoNotAllowCopperPour."""
+    if hasattr(zone, "SetDoNotAllowZoneFills"):
+        zone.SetDoNotAllowZoneFills(False)
+    else:
+        zone.SetDoNotAllowCopperPour(False)
+
+
+def _board_outline(pcbnew, board):
+    """The board outline as a SHAPE_POLY_SET.
+
+    KiCad 10's second argument asks it to infer an outline when Edge.Cuts does
+    not close; KiCad 9's second argument is an error handler instead, and it
+    always falls back to the board's bounding box.
+    """
+    outline = pcbnew.SHAPE_POLY_SET()
+    try:
+        board.GetBoardPolygonOutlines(outline, True)
+    except TypeError:
+        outline = pcbnew.SHAPE_POLY_SET()
+        board.GetBoardPolygonOutlines(outline)
+    return outline
+
+
+def _poly_points(shape):
+    """A polygon shape's first outline: KiCad 10 GetPolyPoints, KiCad 9 through GetPolyShape."""
+    if hasattr(shape, "GetPolyPoints"):
+        return list(shape.GetPolyPoints())
+    poly = shape.GetPolyShape()
+    if poly.OutlineCount() == 0:
+        return []
+    chain = poly.Outline(0)
+    return [chain.CPoint(i) for i in range(chain.PointCount())]
 
 
 def outline_paths(pcbnew, shape):
@@ -52,7 +106,7 @@ def outline_paths(pcbnew, shape):
         c = list(shape.GetCorners())
         return [c + c[:1]]
     if t == pcbnew.SHAPE_T_POLY:
-        pts = list(shape.GetPolyPoints())
+        pts = _poly_points(shape)
         return [pts + pts[:1]] if pts else []
     if t in (pcbnew.SHAPE_T_CIRCLE, pcbnew.SHAPE_T_ARC):
         c, r = shape.GetCenter(), shape.GetRadius()
@@ -101,7 +155,7 @@ def add_edge_keepouts(pcbnew, board):
                 zone.SetDoNotAllowTracks(True)
                 zone.SetDoNotAllowVias(True)
                 zone.SetDoNotAllowPads(False)
-                zone.SetDoNotAllowZoneFills(False)
+                _allow_fills(zone)
                 zone.SetDoNotAllowFootprints(False)
                 zone.SetLayerSet(layers)
                 for x, y in quad:
@@ -153,7 +207,7 @@ def add_copper_graphic_keepouts(pcbnew, board):
             zone.SetDoNotAllowTracks(True)
             zone.SetDoNotAllowVias(True)
             zone.SetDoNotAllowPads(False)
-            zone.SetDoNotAllowZoneFills(False)
+            _allow_fills(zone)
             zone.SetDoNotAllowFootprints(False)
             zone.SetLayerSet(layers)
             for j in range(outline.PointCount()):
@@ -201,7 +255,7 @@ def add_mask_opening_keepouts(pcbnew, board):
             zone.SetDoNotAllowTracks(True)
             zone.SetDoNotAllowVias(True)
             zone.SetDoNotAllowPads(False)
-            zone.SetDoNotAllowZoneFills(False)
+            _allow_fills(zone)
             zone.SetDoNotAllowFootprints(False)
             zone.SetLayerSet(layers)
             for j in range(outline.PointCount()):
@@ -265,8 +319,7 @@ def poured_inner_layers(pcbnew, board):
     (HealthyPi Move routes half its length inside such pours), so these
     layers are made expensive for tracks, not closed to them.
     """
-    outline = pcbnew.SHAPE_POLY_SET()
-    board.GetBoardPolygonOutlines(outline, True)
+    outline = _board_outline(pcbnew, board)
     area = outline.Area()
     if area <= 0:
         return []
@@ -343,7 +396,7 @@ def add_npth_keepouts(pcbnew, board):
             zone.SetDoNotAllowTracks(True)
             zone.SetDoNotAllowVias(True)
             zone.SetDoNotAllowPads(False)
-            zone.SetDoNotAllowZoneFills(False)
+            _allow_fills(zone)
             zone.SetDoNotAllowFootprints(False)
             zone.SetLayerSet(layers)
             for i in range(24):
@@ -437,8 +490,7 @@ def ground_vias(pcbnew, board, pitch_mm=None, part="both"):
     hole_gap = max(ds.m_HoleToHoleMin, ds.m_HoleClearance)
     edge_gap = max(ds.m_CopperEdgeClearance, 0)
     copper = list(board.GetEnabledLayers().CuStack())
-    outline = pcbnew.SHAPE_POLY_SET()
-    board.GetBoardPolygonOutlines(outline, True)
+    outline = _board_outline(pcbnew, board)
     area = abs(outline.Area())
     if area <= 0:
         return 0, 0, 0
@@ -733,7 +785,7 @@ def add_thermal_spoke_keepouts(pcbnew, board, reserve=frozenset()):
         zone.SetDoNotAllowTracks(True)
         zone.SetDoNotAllowVias(True)
         zone.SetDoNotAllowPads(False)
-        zone.SetDoNotAllowZoneFills(False)
+        _allow_fills(zone)
         zone.SetDoNotAllowFootprints(False)
         zone.SetLayerSet(layers)
         for x, y in quad:
@@ -1231,6 +1283,20 @@ def _via_layers(pcbnew, board, via):
     return {l for l in layers if via.IsOnLayer(l)}
 
 
+def _connected_to_anything(conn, item):
+    """Whether KiCad's connectivity joins `item` to any other item.
+
+    KiCad 10 answers for every item type with GetConnectedItems(item). KiCad 9
+    needs a std::vector of item types that its Python bindings cannot build, so
+    there the answer is left to the caller's _via_layers, which finds track
+    ends, pads and pour fill touching the via by geometry.
+    """
+    try:
+        return len(conn.GetConnectedItems(item)) > 0
+    except TypeError:
+        return True
+
+
 def drop_dangling(pcbnew, board, original):
     """Remove routed copper that connects nothing (design D2).
 
@@ -1252,7 +1318,7 @@ def drop_dangling(pcbnew, board, original):
             if _track_key(pcbnew, t) in kept:
                 continue
             if t.GetClass() == "PCB_VIA":
-                if len(conn.GetConnectedItems(t)) == 0 or len(_via_layers(pcbnew, board, t)) < 2:
+                if not _connected_to_anything(conn, t) or len(_via_layers(pcbnew, board, t)) < 2:
                     gone.append(t)
             elif conn.TestTrackEndpointDangling(t, False):
                 gone.append(t)
@@ -1337,7 +1403,7 @@ def clearance_for_pads(pcbnew, board):
                 zone.SetDoNotAllowTracks(True)
                 zone.SetDoNotAllowVias(True)
                 zone.SetDoNotAllowPads(False)
-                zone.SetDoNotAllowZoneFills(False)
+                _allow_fills(zone)
                 zone.SetDoNotAllowFootprints(False)
                 zone.SetLayerSet(layers)
                 zone.Outline().Append(poly)
