@@ -538,6 +538,11 @@ export async function verifySchematicSymbols(
   let skipped = 0;
   for (const entry of schematicLibSymbols(root)) {
     if (!entry.libId) continue;
+    // The drafting engine generates copperhead_power: symbols itself, one per
+    // power net (src/kicad/draft/symsource.ts); no KiCad library has them, so
+    // checking them could only report "wrong library" or "cannot verify" for
+    // copperhead's own symbols (#212; 0.15.0 test report, bug 10)
+    if (entry.libId.startsWith('copperhead_power:')) continue;
     const resolved = await resolveLibrarySymbol(entry.libId, dirs);
     if (resolved.status === 'no-library') {
       skipped++;

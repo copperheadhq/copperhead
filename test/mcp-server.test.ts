@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
@@ -17,6 +18,7 @@ import { registry } from '../src/agent/tools.js';
 import { runCheck } from '../src/commands/check.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { runDoctor } from '../src/commands/doctor.js';
+import * as kicad from '../src/kicad/cli.js';
 import { tempFixtureRepo } from './helpers.js';
 
 /** Connect an in-process client to a server bound to `repo`. */
@@ -132,6 +134,32 @@ describe('results cannot carry secrets (spec: shared envelope)', () => {
 });
 
 describe('copperhead_check', () => {
+  it.each([
+    {
+      board: 'hardware/missing.kicad_pcb',
+      ok: false,
+      summary: 'configured board hardware/missing.kicad_pcb is missing',
+    },
+    { board: null, ok: true, summary: 'check passed' },
+  ])('reports the configured board state: $board', async ({ board, ok, summary }) => {
+    const repo = await fixture();
+    await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+    await writeFile(path.join(repo, '.copperhead/config.json'), JSON.stringify({ schematic: null, board }));
+    const version = vi.spyOn(kicad, 'kicadCliVersion').mockResolvedValue('10.0.8');
+    try {
+      const { client, close } = await connect(repo);
+      cleanups.push(close);
+      const res = await client.callTool({ name: 'copperhead_check', arguments: {} });
+      const env = envelopeOf(res);
+      expect(env.ok).toBe(ok);
+      expect(env.summary).toBe(summary);
+      expect(env.data).toMatchObject({ ok, boardMissing: board, drc: null });
+      expect(res.isError).toBe(ok ? undefined : true);
+    } finally {
+      version.mockRestore();
+    }
+  });
+
   it('matches runCheck on the same repo state (parity)', async () => {
     const repo = await fixture();
     const { client, close } = await connect(repo);

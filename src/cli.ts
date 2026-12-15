@@ -167,6 +167,7 @@ const checkAction = async (): Promise<void> => {
     await kicadCliVersion();
     const res = await runCheck(repo, json ? () => {} : (s) => console.log(s));
     if (json) console.log(JSON.stringify(res, null, 2));
+    else if (res.boardMissing) console.log('Restore the PCB file or update the "board" path in .copperhead/config.json.');
     process.exit(res.ok ? 0 : 1);
   } catch (err) {
     console.error((err as Error).message);
@@ -179,6 +180,25 @@ program
   .alias('verify')
   .description('ERC + DRC + doc-drift + spec validation; no LLM calls; CI-safe')
   .action(checkAction);
+
+program
+  .command('route')
+  .description("route the board's unrouted connections with the configured autorouter; no LLM, no network")
+  .option('--write', 'write the routed board when the route made progress and adds no DRC finding')
+  .action(async (opts: { write?: boolean }) => {
+    const repo = repoOf(program.opts());
+    const json = Boolean(program.opts().json);
+    try {
+      const { runRoute, formatRoute, exitCodeOf } = await import('./commands/route.js');
+      const res = await runRoute(repo, { write: Boolean(opts.write) });
+      const { routedText: _routed, beforeText: _before, ...shown } = res;
+      console.log(json ? JSON.stringify(shown, null, 2) : formatRoute(res));
+      process.exit(exitCodeOf(res));
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
 
 program
   .command('explain')

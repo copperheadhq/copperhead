@@ -28,12 +28,17 @@ The `copperhead` CLI SHALL provide the commands `create --brief <file>`, `init [
 - **WHEN** `check` runs on a schematic with an unconnected pin
 - **THEN** it exits non-zero and prints the violation with its sheet and location
 
+#### Scenario: Missing configured board fails (AC-2.7)
+- **WHEN** `check` runs with a configured PCB path that is absent
+- **THEN** it skips DRC, names the path, and exits 1 even if the other checks pass
+- **AND** `check --json` returns `ok: false`, `drc: null`, and the path in `boardMissing`. When no board is configured, `boardMissing` is null and the other checks determine the exit code.
+
 ### Requirement: JSON output mode
 With `--json`, commands SHALL emit machine-readable results with stable keys.
 
 #### Scenario: check --json (AC-2.4)
 - **WHEN** `copperhead check --json` runs
-- **THEN** stdout is parseable JSON whose keys (erc, drc, drift, violations) are stable across runs
+- **THEN** stdout is parseable JSON with stable keys including `erc`, `drc`, `drift`, and `boardMissing`
 
 ### Requirement: Full-state consistency verification and resolution
 `copperhead sync` SHALL verify the entire design state for inconsistencies — doc tables vs schematic, constraints.json vs doc/spec mentions in both directions, PINOUT.md vs pins.h, DECISIONS/CHANGELOG coverage, `openspec validate` — and resolve detected drift via a spec-gated agent run under a truth-precedence rule: KiCad files are ground truth for as-built facts, openspec specs and SPEC.md budgets are ground truth for requirements. An inconsistency that implies a requirement violation SHALL be flagged with both sides and the governing spec, never silently resolved, with a non-zero exit.
