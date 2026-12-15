@@ -13,7 +13,8 @@ export const runProcess: ProcessRunner = async (file, args, opts = {}) => {
     cwd: opts.cwd,
     env: opts.env,
     extendEnv: opts.env === undefined,
-    timeout: opts.timeoutMs,
+    // Node's timers hold at most 2^31 - 1 ms; a longer one fires after 1 ms
+    timeout: opts.timeoutMs === undefined ? undefined : Math.min(opts.timeoutMs, 2 ** 31 - 1),
     forceKillAfterDelay: 5000,
     cleanup: true,
     stdin: 'ignore',
