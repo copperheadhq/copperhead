@@ -266,6 +266,10 @@ describe('hermetic symbol vendoring (AC-16.5)', () => {
         KICAD_SYMBOL_DIR: libDir,
       } as NodeJS.ProcessEnv);
       expect(findings.some((f) => f.libId === 'Device:R' && f.kind === 'pin-count')).toBe(true);
+      // the engine's own power symbols are in no KiCad library, so they are
+      // not checked against one (#212; 0.15.0 test report, bug 10)
+      expect(await readFile(path.join(repo, 'board.kicad_sch'), 'utf8')).toContain('(symbol "copperhead_power:');
+      expect(findings.filter((f) => f.libId.startsWith('copperhead_power:'))).toEqual([]);
       await rm(libDir, { recursive: true, force: true });
     } finally {
       await cleanup();

@@ -410,14 +410,17 @@ export class SymbolSource {
    * reference board with real derived symbols (AMS1117-3.3, ATmega328P-A)
    * refused to open.
    *
-   * The derived entry's own property overrides are dropped. Nothing downstream
-   * reads them — the engine sets Reference, Value and Footprint from the IR —
-   * and keeping them would mean merging two property lists to no effect.
+   * The derived entry's own properties (Value, Datasheet, Description,
+   * keywords, footprint filters) replace the base's of the same name. Without
+   * them the schematic's embedded library said AO3401A was a TP0610T, with
+   * the TP0610T's datasheet and its -60 V rating (0.15.0 test report, bug 9).
+   * The vendored copy is the same flattened block, so the two still match.
    */
   private async inherit(
     libId: string,
     lib: string,
     node: SexpNode[],
+    block: string,
     depth: number,
   ): Promise<ResolvedSymbol | null> {
     const ext = child(node, 'extends');
@@ -431,7 +434,7 @@ export class SymbolSource {
     const base = await this.resolve(`${lib}:${baseName}`, depth + 1);
     return {
       libId,
-      sourceText: base.sourceText,
+      sourceText: overlayProperties(base.sourceText, block),
       pins: base.pins,
       body: base.body,
       isPower: base.isPower,
@@ -494,7 +497,7 @@ export class SymbolSource {
     }
 
     const node = parseSymbolNode(block);
-    const inherited = await this.inherit(libId, lib, node, depth);
+    const inherited = await this.inherit(libId, lib, node, block, depth);
     if (fromInstalled && this.vendor && !fromProject) {
       // Derived symbols vendor FLATTENED under their own name, never as the
       // library's `extends` stub. A vendored stub makes the project
@@ -523,6 +526,46 @@ export class SymbolSource {
     this.cache.set(libId, resolved);
     return resolved;
   }
+}
+
+/** Top-level `(property "Name" …)` children of the first `(symbol …)` in `text`, with their names. */
+function propertySpans(text: string): { start: number; end: number; name: string }[] {
+  const open = text.indexOf('(symbol');
+  if (open < 0) return [];
+  return childSpans(text, open)
+    .filter((s) => s.tag === 'property')
+    .flatMap((s) => {
+      const name = /^\(property\s+"((?:[^"\\]|\\.)*)"/.exec(text.slice(s.start, s.end))?.[1];
+      return name === undefined ? [] : [{ start: s.start, end: s.end, name }];
+    });
+}
+
+/**
+ * `base` (a symbol block) with each property of `derived` (a library's
+ * `extends` entry) in place of the base's property of the same name, and the
+ * ones the base lacks added after its last property. Both blocks come from
+ * library files at the same depth, so a property's text moves across as is.
+ */
+export function overlayProperties(base: string, derived: string): string {
+  const mine = propertySpans(derived);
+  if (!mine.length) return base;
+  const theirs = propertySpans(base);
+  const edits: { start: number; end: number; text: string }[] = [];
+  const added: string[] = [];
+  for (const d of mine) {
+    const text = derived.slice(d.start, d.end);
+    const b = theirs.find((t) => t.name === d.name);
+    if (b) edits.push({ start: b.start, end: b.end, text });
+    else added.push(text);
+  }
+  const last = theirs[theirs.length - 1];
+  if (added.length && last) {
+    const indent = /[ \t]*$/.exec(base.slice(0, last.start))![0];
+    edits.push({ start: last.end, end: last.end, text: added.map((t) => `\n${indent}${t}`).join('') });
+  }
+  let out = base;
+  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
 }
 
 /**
