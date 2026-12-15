@@ -144,6 +144,8 @@ function prefixProblem(unit: PrefixedUnit, prefix: string, raw: string): string 
  */
 export function parseQuantity(text: string, unit: Unit): Parsed<Quantity> {
   const raw = text.trim();
+  // `01W` may be 1W or a 0.1W that lost its point; `0805` is a chip size
+  if (/^[-+−–]?0\d/.test(raw)) return { ok: false, reason: `"${raw}" starts with a zero, so it may have lost its decimal point; write it like ${unitExample(unit)}` };
   if (isListed(unit)) return parseListed(raw, unit);
   const s = compact(raw);
   if (!s) return { ok: false, reason: `empty ${UNIT_NAME[unit]}` };

@@ -166,6 +166,13 @@ describe('minus signs on a P-type part', () => {
 });
 
 describe('ratings, grades and forms that were refused', () => {
+  it('a leading zero is refused: it may be a lost decimal point', () => {
+    for (const [t, u] of [['01W', 'W'], ['0805', 'Ω'], ['025V', 'V'], ['-040°C', '°C'], ['01mm', 'mm']] as const) {
+      const r = parseQuantity(t, u);
+      expect(!r.ok && r.reason).toMatch(/starts with a zero/);
+    }
+    for (const [t, u, v] of [['0.1W', 'W', 0.1], ['0R05', 'Ω', 0.05], ['0', 'Ω', 0], ['0°C', '°C', 0]] as const) expect(parseQuantity(t, u)).toMatchObject({ value: { value: v } });
+  });
   it('kilowatts and kiloamps', () => {
     expect(parseQuantity('1.5kW', 'W')).toMatchObject({ value: { value: 1500 } });
     expect(parseQuantity('1.5 kA', 'A')).toMatchObject({ value: { value: 1500 } });
