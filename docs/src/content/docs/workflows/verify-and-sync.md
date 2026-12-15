@@ -15,7 +15,7 @@ A copperhead repo is healthy when the KiCad files, the design docs, and the cons
 copperhead check
 ```
 
-It exits 0 when everything agrees and 1 when it does not. Drift is reported in the form "this doc claims X but the actual value is Y".
+It exits 0 when everything agrees and 1 when it does not. Drift is reported in the form "this doc claims X but the actual value is Y". Once the schematic has symbols, a missing `BOM.md` or `PINOUT.md` is drift too.
 
 `init` installs a pre-commit hook that runs it, so hand edits that desync the docs, the constraint registry, or the schematic fail at commit time. In CI, add the same command as a step; with `--json` it prints a result object with per-check detail.
 
