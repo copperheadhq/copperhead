@@ -79,7 +79,7 @@ const without = (k: Kind, ...names: string[]): Record<string, unknown> => {
 const REQUIRED: Record<string, string> = {
   'capacitor [mlcc]': 'technology capacitance voltage tolerance dielectric',
   'capacitor [aluminum]': 'technology capacitance voltage tolerance ripple lifetime size polarization',
-  'capacitor [polymer]': 'technology capacitance voltage tolerance ripple lifetime size polarization',
+  'capacitor [polymer]': 'technology capacitance voltage tolerance ripple lifetime polarization',
   'capacitor [tantalum]': 'technology capacitance voltage tolerance cathode case',
   'capacitor [film]': 'technology capacitance voltage tolerance dielectric',
   'capacitor [supercap]': 'technology capacitance voltage tolerance esr lifetime',
@@ -105,7 +105,7 @@ const REQUIRED: Record<string, string> = {
   ...Object.fromEntries(['n-jfet', 'p-jfet', 'igbt'].map((x) => [`transistor [${x}]`, 'type voltage current pinMap'])),
   'transistor [digital]': 'type voltage current pinMap r1 r2',
   ic: '',
-  'crystal [crystal]': 'type frequency loadCapacitance tolerance stability esr mode',
+  'crystal [crystal]': 'type frequency loadCapacitance tolerance esr mode',
   'crystal [resonator]': 'type frequency builtInCaps',
   ...Object.fromEntries(['xo', 'tcxo', 'ocxo', 'mems'].map((x) => [`oscillator [${x}]`, 'type frequency supplyRange output pin1'])),
   'oscillator [vcxo]': 'type frequency supplyRange output pin1 pullRange',
@@ -115,8 +115,8 @@ const REQUIRED: Record<string, string> = {
   'switch [dip]': 'type positions form',
   'switch [rotary]': 'type',
   relay: 'coilVoltage form',
-  'fuse [fuse]': 'type current voltage speed breakingCapacity',
-  'fuse [resettable]': 'type current voltage tripCurrent',
+  'fuse [fuse]': 'type current speed breakingCapacity',
+  'fuse [resettable]': 'type current tripCurrent',
   'thermistor [ntc]': 'type resistance tolerance bValue',
   'thermistor [ptc]': 'type resistance tolerance',
   varistor: 'acVoltage varistorVoltage surgeCurrent energy',
@@ -169,7 +169,8 @@ describe('registry invariants', () => {
       for (const n of [...(w.require ?? []), ...Object.keys(w.restrict ?? {}), ...Object.keys(w.shape ?? {})]) expect(fieldOf(c, n), `${c}.${n}`).toBeDefined();
       for (const [n, allowed] of Object.entries(w.restrict ?? {})) expect(allowed.filter((v) => !enumOf(fieldOf(c, n)!).includes(v))).toEqual([]);
     }
-    for (const n of (spec.oneOf ?? []).flat()) expect(fieldOf(c, n), `${c}.${n}`).toBeDefined();
+    for (const v of spec.negative ?? []) expect(legal).toContain(v);
+    for (const n of [...(spec.oneOf ?? []), ...(spec.when ?? []).flatMap((w) => w.oneOf ?? [])].flat()) expect(fieldOf(c, n), `${c}.${n}`).toBeDefined();
   });
 
   it.each(CATEGORIES)('%s: every example is a value its own field reads, and a substitutes list names real values', (c) => {
@@ -332,7 +333,7 @@ describe('every category runs through the same completeness and validity rules',
     }
     if (disc) {
       const only = { ...completeEntry(k), specs: {}, value: 'X' };
-      expect(checkPartData(manifestOf(only)).gaps).toHaveLength(REGISTRY[k.c].required.length);
+      expect(checkPartData(manifestOf(only)).gaps).toHaveLength(REGISTRY[k.c].required.length + (REGISTRY[k.c].oneOf?.length ?? 0));
     }
   });
 

@@ -1671,14 +1671,16 @@
         },
         "dielectric": {
           "type": "string",
-          "description": "Dielectric (C0G, X5R, X6S, X7R, X7S, X7T, X8R, Y5V, Z5U for mlcc; PP, PET, PEN, PPS for film); required for mlcc, film",
+          "description": "Dielectric (C0G, X5R, X6S, X6T, X7R, X7S, X7T, X7U, X8R, Y5V, Z5U for mlcc; PP, PET, PEN, PPS for film); required for mlcc, film",
           "examples": [
             "C0G",
             "X5R",
             "X6S",
+            "X6T",
             "X7R",
             "X7S",
             "X7T",
+            "X7U",
             "X8R",
             "Y5V",
             "Z5U",
@@ -1704,7 +1706,7 @@
         },
         "size": {
           "type": "string",
-          "description": "Can size; required for aluminum, polymer",
+          "description": "Can size; required for aluminum; for polymer unless case is given",
           "examples": [
             "8x10mm"
           ]
@@ -1727,7 +1729,7 @@
         },
         "case": {
           "type": "string",
-          "description": "Case; required for tantalum",
+          "description": "Case; required for tantalum; for polymer unless size is given",
           "examples": [
             "3528-21"
           ]
@@ -2375,9 +2377,16 @@
         },
         "stability": {
           "type": "string",
-          "description": "Frequency stability; required for crystal",
+          "description": "Frequency stability; required for crystal unless parabolic is given",
           "examples": [
             "±30ppm"
+          ]
+        },
+        "parabolic": {
+          "type": "string",
+          "description": "Parabolic temperature coefficient; required for crystal unless stability is given",
+          "examples": [
+            "-0.034ppm/°C²"
           ]
         },
         "esr": {
@@ -2553,6 +2562,13 @@
             "100V"
           ]
         },
+        "voltageAc": {
+          "type": "string",
+          "description": "AC voltage rating; optional",
+          "examples": [
+            "250Vac"
+          ]
+        },
         "plating": {
           "type": "string",
           "description": "Contact plating (gold, tin, silver, nickel); optional",
@@ -2629,6 +2645,13 @@
           "examples": [
             "12V"
           ]
+        },
+        "voltageAc": {
+          "type": "string",
+          "description": "AC voltage rating; optional",
+          "examples": [
+            "250Vac"
+          ]
         }
       }
     },
@@ -2645,11 +2668,13 @@
         },
         "form": {
           "type": "string",
-          "description": "Contact form (1A, 1B, 1C, 2C); required",
+          "description": "Contact form (1A, 1B, 1C, 2A, 2B, 2C); required",
           "examples": [
             "1A",
             "1B",
             "1C",
+            "2A",
+            "2B",
             "2C"
           ]
         },
@@ -2705,9 +2730,16 @@
         },
         "voltage": {
           "type": "string",
-          "description": "Rated voltage; required",
+          "description": "Rated voltage; required unless voltageAc is given",
           "examples": [
             "16V"
+          ]
+        },
+        "voltageAc": {
+          "type": "string",
+          "description": "AC voltage rating; required unless voltage is given",
+          "examples": [
+            "250Vac"
           ]
         },
         "speed": {

@@ -59,7 +59,6 @@ describe('parseQuantity: refused, never guessed', () => {
     expect(refused('16mhz', 'Hz')).toMatch(/prefix "m" is not used for a frequency/);
     expect(refused('16mHz', 'Hz')).toMatch(/prefix "m"/);
     expect(refused('1MW', 'W')).toMatch(/prefix "M"/);
-    expect(refused('1kA', 'A')).toMatch(/prefix "k"/);
   });
 
   it('refuses a bare number where convention does not fix the unit', () => {
@@ -93,7 +92,7 @@ describe('parseQuantity: refused, never guessed', () => {
   it('checks the unit and the prefix of an RKM value as it does a plain one', () => {
     expect(refused('4n7H', 'F')).toMatch(/not a capacitance \(unit "H"\)/);
     expect(refused('4K7V', 'Ω')).toMatch(/not a resistance \(unit "V"\)/);
-    expect(refused('1k5A', 'A')).toMatch(/prefix "k" is not used for a current/);
+    expect(refused('1M5A', 'A')).toMatch(/prefix "M" is not used for a current/);
     expect(refused('1M5F', 'F')).toMatch(/ambiguous.*legacy/);
   });
 
@@ -121,7 +120,7 @@ describe('parseQuantity: refused, never guessed', () => {
     const alphabet = '0123456789.,/+-±µuUmMkKgGnNpPRrFfHhVvAaWwzZ ΩΩ%eE';
     let seed = 12345;
     const rand = (): number => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-    const units: Unit[] = ['Ω', 'F', 'H', 'V', 'A', 'W', 'Hz', 'Vac', '°C', 'K', 's', 'h', 'J', 'C', 'mm', 'nm', 'N', 'cd', 'dB', 'deg', 'Ah', 'ratio%', 'number'];
+    const units: Unit[] = ['Ω', 'F', 'H', 'V', 'A', 'W', 'Hz', 'Vac', '°C', 'K', 's', 'h', 'J', 'C', 'mm', 'nm', 'N', 'cd', 'dB', 'deg', 'Ah', 'ppm/°C²', 'ratio%', 'number'];
     for (let i = 0; i < 5000; i++) {
       const len = 1 + Math.floor(rand() * 8);
       let s = '';

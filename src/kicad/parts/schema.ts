@@ -46,9 +46,12 @@ function requiredFor(category: PartCategory, name: string): 'always' | string[] 
 function need(category: PartCategory, name: string): string {
   const r = requiredFor(category, name);
   if (r === 'always') return 'required';
-  if (r.length) return `required for ${r.join(', ')}`;
+  const rest = (set: readonly string[]): string => `unless ${set.filter((n) => n !== name).join(' or ')} is given`;
   const set = REGISTRY[category].oneOf?.find((s) => s.includes(name));
-  return set ? `required unless ${set.filter((n) => n !== name).join(' or ')} is given` : 'optional';
+  if (set) return `required ${rest(set)}`;
+  const some = (REGISTRY[category].when ?? []).flatMap((w) => (w.oneOf ?? []).filter((s) => s.includes(name)).map((s) => `for ${w.is.join(', ')} ${rest(s)}`));
+  const all = [...(r.length ? [`for ${r.join(', ')}`] : []), ...some];
+  return all.length ? `required ${all.join('; ')}` : 'optional';
 }
 
 /** The values each kind of part may use, for a list only some of which fits each ("C0G, X7R for mlcc; PP for film"). */
@@ -233,7 +236,7 @@ export function requiredFieldsBrief(): string {
     const spec = REGISTRY[c];
     const named = (names: readonly string[], restrict: Readonly<Record<string, readonly string[]>> = {}): string => names.map((n) => show(fieldsOf(c).find((x) => x.name === n)!, restrict[n])).join(', ');
     const rest = [
-      ...(spec.when ?? []).filter((w) => w.require?.length).map((w) => `${w.is.join('/')}: + ${named(w.require!, w.restrict)}`),
+      ...(spec.when ?? []).filter((w) => w.require?.length).map((w) => `${w.is.join('/')}: + ${[named(w.require!, w.restrict), ...(w.oneOf ?? []).map((s) => `one of ${named(s)}`)].join(', and ')}`),
       ...(spec.oneOf ?? []).map((s) => `and one of ${named(s)}`),
     ];
     return spec.required.length ? [`${c}: ${[spec.required.map((x) => show(x)).join(', '), ...rest].join('; ')}.`] : [];

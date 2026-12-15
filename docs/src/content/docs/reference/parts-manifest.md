@@ -77,10 +77,15 @@ If you don't know a value, leave the field out. A placeholder such as `TBD` or `
 
 The top-level `requirements` takes `tempRange`, `qualifications` and `rohs`. Every part you order must meet them.
 
+An automotive standard is asked only of the parts it covers: `AEC-Q100` for ICs, `AEC-Q101` for diodes and transistors, `AEC-Q200` for passives. List each one your board needs. A better grade counts (`G0` meets `G1`). `parts check` warns about parts that no listed standard covers. Connectors, LEDs and other kinds with no standard here are not asked.
+
 ## Writing ratings
 
 - **Include the unit.** `25V`, `100nF`, `0.1W` and `1/4W` are read. `25` is not a voltage. A resistance can be plain, such as `10k` or `4K7`.
 - **Include the test condition** where the rating depends on one, after an `@`: `45mΩ @ 4.5V`. Two such ratings are compared only when their conditions match.
+- **Give a tolerance in percent, or in the part's own unit** with its sign: `±5%` or `±0.25pF`.
+- **Keep AC ratings apart:** `250Vac` goes in `voltageAc`, not `voltage`.
+- **Copy a P-channel or PNP part's minus signs, or leave them out.** `45mΩ @ -4.5V` and `45mΩ @ 4.5V` are the same.
 - **Give both ends of a range:** `1.8V..3.6V`.
 
 ## Agreement with the schematic
@@ -118,13 +123,13 @@ Assumed for refdes prefix `C`.
 | `capacitance` | capacitance | required | `10uF` | the same |
 | `voltage` | rated voltage | required | `25V` | at least |
 | `tolerance` | tolerance | required | `±10%` | at most |
-| `dielectric` | dielectric | required for mlcc, film | mlcc: `C0G`, `X5R`, `X6S`, `X7R`, `X7S`, `X7T`, `X8R`, `Y5V`, `Z5U`; film: `PP`, `PET`, `PEN`, `PPS` | the same, or a better grade |
+| `dielectric` | dielectric | required for mlcc, film | mlcc: `C0G`, `X5R`, `X6S`, `X6T`, `X7R`, `X7S`, `X7T`, `X7U`, `X8R`, `Y5V`, `Z5U`; film: `PP`, `PET`, `PEN`, `PPS` | the same, or a better grade |
 | `ripple` | ripple current | required for aluminum, polymer | `1.2A @ 100kHz, 105°C` | at least |
 | `lifetime` | lifetime | required for aluminum, polymer, supercap | `2000h @ 105°C` | at least |
-| `size` | can size | required for aluminum, polymer | `8x10mm` | the same |
+| `size` | can size | required for aluminum; for polymer unless case is given | `8x10mm` | the same |
 | `polarization` | polarization | required for aluminum, polymer | `polar`, `bipolar` | the same, or a better grade |
 | `cathode` | cathode | required for tantalum | `MnO2`, `polymer` | the same |
-| `case` | case | required for tantalum | `3528-21` | the same |
+| `case` | case | required for tantalum; for polymer unless size is given | `3528-21` | the same |
 | `esr` | ESR | required for supercap | `50mΩ @ 100kHz` | at most |
 | `thickness` | thickness | optional | `0.9mm` | at most |
 | `safetyClass` | safety class | optional | `X1`, `X2`, `Y1`, `Y2` | the same, or a better grade |
@@ -259,7 +264,8 @@ Assumed for refdes prefix `Y`.
 | `frequency` | frequency | required | `16MHz` | the same |
 | `loadCapacitance` | load capacitance | required for crystal | `12pF` | the same |
 | `tolerance` | frequency tolerance | required for crystal | `±20ppm` | at most |
-| `stability` | frequency stability | required for crystal | `±30ppm` | at most |
+| `stability` | frequency stability | required for crystal unless parabolic is given | `±30ppm` | at most |
+| `parabolic` | parabolic temperature coefficient | required for crystal unless stability is given | `-0.034ppm/°C²` | at most |
 | `esr` | ESR | required for crystal | `60Ω` | at most |
 | `mode` | oscillation mode | required for crystal | `fundamental`, `3rd-overtone` | the same |
 | `builtInCaps` | built-in capacitance | required for resonator | `15pF` | the same |
@@ -295,6 +301,7 @@ Assumed for refdes prefix `J`, `P`, `CN`, `CON`, `USB`.
 | `orientation` | orientation | required | `vertical`, `right-angle` | the same |
 | `current` | rated current | optional | `2A` | at least |
 | `voltage` | rated voltage | optional | `100V` | at least |
+| `voltageAc` | AC voltage rating | optional | `250Vac` | at least |
 | `plating` | contact plating | optional | `gold`, `tin`, `silver`, `nickel` | the same |
 | `matingMpn` | mating part number | optional | `PHR-4` | the same |
 
@@ -311,6 +318,7 @@ Assumed for refdes prefix `SW`, `S`, `BTN`.
 | `form` | contact form | required for slide, dip | `SPST`, `SPDT`, `DPDT` | the same |
 | `current` | rated current | optional | `50mA` | at least |
 | `voltage` | rated voltage | optional | `12V` | at least |
+| `voltageAc` | AC voltage rating | optional | `250Vac` | at least |
 
 ### relay
 
@@ -319,7 +327,7 @@ Assumed for refdes prefix `K`.
 | Field | Meaning | Needed | Example or values | An alternate must be |
 | --- | --- | --- | --- | --- |
 | `coilVoltage` | coil voltage | required | `5V` | the same |
-| `form` | contact form | required | `1A`, `1B`, `1C`, `2C` | the same |
+| `form` | contact form | required | `1A`, `1B`, `1C`, `2A`, `2B`, `2C` | the same |
 | `contactRatingAc` | AC contact rating | required unless contactRatingDc is given | `10A @ 250Vac` | at least |
 | `contactRatingDc` | DC contact rating | required unless contactRatingAc is given | `10A @ 30V` | at least |
 | `coilResistance` | coil resistance | optional | `70Ω` | the same |
@@ -333,7 +341,8 @@ Assumed for refdes prefix `F`.
 | --- | --- | --- | --- | --- |
 | `type` | fuse type | required | `fuse`, `resettable` | the same |
 | `current` | rated (or hold) current | required | `500mA` | the same |
-| `voltage` | rated voltage | required | `16V` | at least |
+| `voltage` | rated voltage | required unless voltageAc is given | `16V` | at least |
+| `voltageAc` | AC voltage rating | required unless voltage is given | `250Vac` | at least |
 | `speed` | speed | required for fuse | `fast`, `slow` | the same |
 | `breakingCapacity` | breaking capacity | required for fuse | `50A` | at least |
 | `tripCurrent` | trip current | required for resettable | `1A` | at most |

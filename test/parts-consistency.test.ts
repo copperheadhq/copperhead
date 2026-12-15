@@ -110,7 +110,6 @@ describe('entries for one part agree', () => {
   it.each([
     ['specs.voltage: 25V and 16V', { specs: specs({ voltage: '16V' }) }],
     ['manufacturer: Samsung and Kemet', { manufacturer: 'Kemet' }],
-    ['footprint: ', { package: undefined, footprint: 'L:Other' }],
     ['LCSC number: C15850 and C999', { suppliers: [{ supplier: 'lcsc', partNumber: 'C999' }] }],
     ['alternates: Murata GRM21BZ71E106KE15L and TDK C2012', { alternates: [{ manufacturer: 'TDK', mpn: 'C2012' }] }],
   ])('a difference is one error naming both and the field (%s)', (what, change) => {

@@ -184,7 +184,9 @@ describe('what the agent is told (stage 3)', () => {
     expect(tool).toMatch(/Never invent data/);
     for (const c of CATEGORIES) if (REGISTRY[c].required.length) expect(requiredFieldsBrief()).toContain(`${c}: ${REGISTRY[c].required[0]!.name} `);
     for (const c of ['ic', 'module', 'mechanical', 'other']) expect(requiredFieldsBrief()).not.toContain(`${c}: .`);
-    expect(requiredFieldsBrief()).toContain('mlcc: + dielectric C0G/X5R/X6S/X7R/X7S/X7T/X8R/Y5V/Z5U;');
+    expect(requiredFieldsBrief()).toContain('mlcc: + dielectric C0G/X5R/X6S/X6T/X7R/X7S/X7T/X7U/X8R/Y5V/Z5U;');
+    expect(requiredFieldsBrief()).toContain('polymer: + ripple "1.2A @ 100kHz, 105°C", lifetime "2000h @ 105°C", polarization polar/bipolar, and one of size "8x10mm", case "3528-21";');
+    expect(fieldReference()).toContain('| `size` | can size | required for aluminum; for polymer unless case is given |');
     expect(requiredFieldsBrief()).toContain('; and one of contactRatingAc "10A @ 250Vac", contactRatingDc "10A @ 30V".');
   });
 

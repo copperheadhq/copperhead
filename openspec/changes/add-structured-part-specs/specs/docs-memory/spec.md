@@ -93,12 +93,17 @@ A field of kind conditioned SHALL be written `<value> @ <condition>[, <condition
 
 ### Requirement: Common fields and project requirements
 
-A version 2 entry MAY carry `tempRange`, `qualifications`, `msl`, `rohs`, `dnp` and `lifecycle`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification (absent: gap) and SHALL be `rohs: true` when required. Mounting, pad count and a chip case the footprint name encodes SHALL NOT be stored; they are read from the footprint. A case the footprint does not determine (a tantalum or polymer capacitor's EIA metric case with height code) SHALL be stated in `specs.case`; `check` SHALL compare its EIA size with the footprint's and SHALL NOT compare the height.
+A version 2 entry MAY carry `tempRange`, `qualifications`, `msl`, `rohs`, `dnp` and `lifecycle`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification that applies to its category or a better grade of it (absent: gap; an AEC standard applies only to the kinds of part it covers, and covered parts that none of the required standards reaches SHALL be named in a warning) and SHALL be `rohs: true` when required. Mounting, pad count and a chip case the footprint name encodes SHALL NOT be stored; they are read from the footprint. A case the footprint does not determine (a tantalum or polymer capacitor's EIA metric case with height code) SHALL be stated in `specs.case`; `check` SHALL compare its EIA size with the footprint's and SHALL NOT compare the height.
 
 #### Scenario: Part narrower than the product
 
 - **WHEN** `requirements.tempRange` is `-40°C..105°C` and U3 states `0°C..70°C`
 - **THEN** the error names U3, both ranges and says the part does not cover the product's range
+
+#### Scenario: An AEC standard asks the parts it covers
+
+- **WHEN** `requirements.qualifications` is `AEC-Q100-G1, AEC-Q200-G1`, U1 lists `AEC-Q100-G0` and R1 lists `AEC-Q200-G1`
+- **THEN** neither is a gap
 
 ### Requirement: One three-valued comparator
 
@@ -119,6 +124,11 @@ A single pure function SHALL compare an original and a substitute value of one r
 - **WHEN** an X7R part's alternate states C0G, and another X7R part's alternate states Y5V
 - **THEN** the first compares match and the second mismatch
 
+#### Scenario: Tolerance in the rating's own unit
+
+- **WHEN** a 4.7pF part's tolerance is `±0.25pF` and its alternate's is `±5%`, and another such part's alternate states `±10%`
+- **THEN** the first compares match and the second mismatch
+
 #### Scenario: Different test conditions are unknown
 
 - **WHEN** an inductor states `"isat": "3A @ 30%"` and its alternate `"isat": "3.2A @ 10%"`
@@ -126,7 +136,12 @@ A single pure function SHALL compare an original and a substitute value of one r
 
 ### Requirement: Entries for one part agree
 
-Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, footprint, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. Differing footprints SHALL be a warning naming both and SHALL NOT block the export. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+
+#### Scenario: One part on two land patterns
+
+- **WHEN** Q1 and Q2 have one MPN and the footprints `TO-220-3_Vertical` and `TO-220-3_Horizontal`
+- **THEN** `parts check` warns naming both, and the export is written with one JLCPCB line for each footprint
 
 #### Scenario: Same MPN, different voltage
 

@@ -29,6 +29,11 @@ import {
   inferCategory,
   isCategory,
   parseField,
+  isNegative,
+  meetsQualification,
+  oneOfSets,
+  qualificationApplies,
+  qualifies,
   requiredFields,
   sameSpec,
   whenOf,
@@ -113,7 +118,7 @@ export const COMMON_REQUIRED = ['category', 'mpn', 'manufacturer', 'footprint', 
 
 /** The fields every category shares that a rule compares, read like any spec. */
 export const TEMP_RANGE: FieldSpec = { name: 'tempRange', label: 'temperature range', type: { kind: 'range', unit: '°C' }, rule: 'contains', example: '-40°C..125°C' };
-export const QUALIFICATION_SET: FieldSpec = { name: 'qualifications', label: 'qualifications', type: { kind: 'text', set: true }, rule: 'contains', example: 'AEC-Q200-G1' };
+export const QUALIFICATION_SET: FieldSpec = { name: 'qualifications', label: 'qualifications', type: { kind: 'text', set: true, covers: qualifies }, rule: 'contains', example: 'AEC-Q200-G1' };
 
 const LCSC_SUPPLIERS = new Set(['jlcpcb', 'lcsc']);
 const LCSC_RE = /^C\d+$/;
@@ -145,8 +150,12 @@ export const isPlaceholder = (s: string): boolean => isPlaceholderCell(s) || /^u
 
 const within = (list: readonly string[], v: string): boolean => list.includes(v);
 
-/** Read an entry's (or an alternate's) specs: unknown keys and unreadable values go to `err`, the rest come back. */
-function readSpecs(raw: Record<string, string>, category: PartCategory, where: string, err: (d: string) => void): Record<string, SpecValue> {
+/**
+ * Read an entry's (or an alternate's) specs: unknown keys and unreadable
+ * values go to `err`, the rest come back. `part` is what an alternate leaves to
+ * the part it replaces: its type and its rating.
+ */
+function readSpecs(raw: Record<string, string>, category: PartCategory, where: string, err: (d: string) => void, part: Record<string, SpecValue> = {}): Record<string, SpecValue> {
   const specs: Record<string, SpecValue> = {};
   const known = fieldsOf(category).map((x) => x.name);
   for (const [name, text] of Object.entries(raw)) {
@@ -160,8 +169,18 @@ function readSpecs(raw: Record<string, string>, category: PartCategory, where: s
       continue;
     }
     const parsed = parseField(field, text);
-    if (!parsed.ok) err(`${where}specs.${name}: ${parsed.reason}`);
-    else specs[name] = parsed.value;
+    const ac = parsed.ok ? undefined : fieldOf(category, `${name}Ac`);
+    if (parsed.ok) specs[name] = parsed.value;
+    else if (ac && parseField(ac, text).ok) err(`${where}specs.${name}: "${text}" is an AC rating; write it as specs.${ac.name}`);
+    else err(`${where}specs.${name}: ${parsed.reason}`);
+  }
+  const { primary, discriminator, negative = [] } = REGISTRY[category];
+  const rating = primary ? (specs[primary] ?? part[primary])?.value : undefined;
+  const kind = discriminator ? (specs[discriminator] ?? part[discriminator])?.text : undefined;
+  for (const [name, v] of Object.entries(specs)) {
+    // ±0.25pF on 4.7pF is ±5.3%: one measure, so either way of writing it compares
+    if (v.absolute !== undefined && rating) specs[name] = { ...v, value: Number(((v.absolute / rating) * 100).toPrecision(12)) };
+    if (kind !== undefined && isNegative(v) && !negative.includes(kind)) err(`${where}specs.${name}: "${v.raw}" has a minus sign, which only ${negative.join(', ')} ratings carry`);
   }
   return specs;
 }
@@ -309,7 +328,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
         err(`${name} is the part itself; an alternate is another maker's part`);
       }
       const altErr = (d: string): void => err(`${name}: ${d}`);
-      const altSpecs = category ? readSpecs(a.specs ?? {}, category, '', altErr) : {};
+      const altSpecs = category ? readSpecs(a.specs ?? {}, category, '', altErr, specs) : {};
       const altRange = readTempRange(a.tempRange, '', altErr);
       const altQuals = readQualifications(a.qualifications, '', altErr);
       const comparison: FieldComparison[] = [];
@@ -348,8 +367,9 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
         for (const field of requiredFields(category, kind)) {
           if (!(field.name in stated)) gap(`no specs.${field.name} (${field.label}); ${base.has(field.name) ? `a ${category}` : who} needs it, like "${field.example}"`);
         }
-        for (const set of spec!.oneOf ?? []) {
-          if (!set.some((n) => n in stated)) gap(`no ${set.map((n) => `specs.${n}`).join(' or ')}; a ${category} needs at least one, like "${fieldOf(category, set[0]!)!.example}"`);
+        for (const set of oneOfSets(category, kind)) {
+          const by = spec!.oneOf?.includes(set) ? `a ${category}` : who;
+          if (!set.some((n) => n in stated)) gap(`no ${set.map((n) => `specs.${n}`).join(' or ')}; ${by} needs at least one, like "${fieldOf(category, set[0]!)!.example}"`);
         }
       }
       if (needRange) {
@@ -358,7 +378,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
           err(`tempRange ${tempRange.raw} does not cover the product's range, ${needRange.raw}`);
         }
       }
-      const lacking = needQuals.filter((q) => !qualifications.includes(q));
+      const lacking = needQuals.filter((q) => qualificationApplies(q, category) && !meetsQualification(qualifications, q, category));
       if (lacking.length) gap(`no ${lacking.join(', ')} in "qualifications"; the project requires ${lacking.length === 1 ? 'it' : 'them'}`);
       if (needRohs && e.rohs !== true) {
         if (e.rohs === false) err('"rohs" is false; the project requires RoHS parts');
@@ -389,6 +409,13 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       rohs: e.rohs ?? null,
       lifecycle: e.lifecycle ?? null,
     });
+  }
+  // an AEC standard asks nothing of the parts another one covers: say so rather than pass them in silence
+  const asked = needQuals.filter((q) => q.startsWith('AEC-'));
+  const missed = asked.length ? records.filter((r) => r.category && !r.noPart && REGISTRY[r.category].aec && !asked.some((q) => qualificationApplies(q, r.category))) : [];
+  if (missed.length) {
+    const others = [...new Set(missed.flatMap((r) => REGISTRY[r.category!].aec!))].sort();
+    warnings.push({ detail: `requirements: ${asked.join(', ')} ${asked.length === 1 ? 'does' : 'do'} not cover ${missed.map((r) => r.ref).sort(compareRefs).join(', ')}; add ${others.join(' and ')} to ask for ${missed.length === 1 ? 'its' : 'their'} automotive grade` });
   }
   if (v2) crossEntry(records, errors, warnings);
   return { version: manifest.version, records, errors, gaps, warnings };
@@ -475,7 +502,10 @@ function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], w
       (a, b) => a.read.some((x) => b.read.some((y) => sameQuantity(x, y))),
       (v) => v.text,
     );
-    agree('footprint', (r) => r.footprint, exact, text);
+    // one part does go on two land patterns (hand-solder pads, a TO-220 standing or lying), and each is its own line on the JLCPCB file
+    const placed = same.filter((r) => r.footprint);
+    const apart = placed.find((r) => r.footprint !== placed[0]!.footprint);
+    if (apart) warnings.push({ ref: apart.ref, detail: `${placed[0]!.ref} and ${apart.ref} are one part (${by}) on two footprints, ${placed[0]!.footprint} and ${apart.footprint}; check that it fits both` });
     for (const name of new Set(same.flatMap((r) => Object.keys(r.specs)))) agree(`specs.${name}`, (r) => r.specs[name], sameSpec, (v) => v.raw);
     agree('tempRange', (r) => r.tempRange, sameSpec, (v) => v.raw);
     agree('qualifications', (r) => (r.qualifications.length ? r.qualifications : null), sameSet, list);

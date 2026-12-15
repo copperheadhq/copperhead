@@ -24,7 +24,7 @@ type PrefixedUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'W' | 'Hz';
  * ratio (a Q factor, an hFE); `ratio%` is one in percent that may pass 100 (a
  * CTR), which a tolerance may not.
  */
-type ListedUnit = 'Vac' | '°C' | 'K' | 's' | 'h' | 'J' | 'C' | 'mm' | 'nm' | 'N' | 'cd' | 'dB' | 'deg' | 'Ah' | 'ratio%' | 'number';
+type ListedUnit = 'Vac' | '°C' | 'K' | 's' | 'h' | 'J' | 'C' | 'mm' | 'nm' | 'N' | 'cd' | 'dB' | 'deg' | 'Ah' | 'ppm/°C²' | 'ratio%' | 'number';
 export type Unit = PrefixedUnit | ListedUnit;
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -50,8 +50,8 @@ const ALLOWED: Record<PrefixedUnit, readonly string[]> = {
   F: ['p', 'n', 'u', 'm', ''],
   H: ['p', 'n', 'u', 'm', ''],
   V: ['m', '', 'k'],
-  A: ['p', 'n', 'u', 'm', ''],
-  W: ['u', 'm', ''],
+  A: ['p', 'n', 'u', 'm', '', 'k'],
+  W: ['u', 'm', '', 'k'],
   Hz: ['', 'k', 'M', 'G'],
 };
 
@@ -77,7 +77,7 @@ const RKM = /^(\d+)([A-Za-z])(\d+)([A-Za-z]*)$/;
 const FRACTION = /^(\d+)\/(\d+)([A-Za-z]+)$/;
 
 /** Spelling → scale for each listed unit. Case matters: nothing here is guessed from a case slip. */
-const LISTED: Record<ListedUnit, { name: string; example: string; text: Record<string, number>; signed?: boolean }> = {
+const LISTED: Record<ListedUnit, { name: string; example: string; text: Record<string, number>; signed?: boolean; magnitude?: boolean }> = {
   Vac: { name: 'AC voltage', example: '250Vac', text: { Vac: 1, VAC: 1, Vrms: 1, VRMS: 1, kVac: 1e3, kVAC: 1e3, kVrms: 1e3, kVRMS: 1e3 } },
   '°C': { name: 'temperature', example: '105°C', text: { '°C': 1, C: 1, degC: 1 }, signed: true },
   K: { name: 'temperature difference or B-value', example: '3950K', text: { K: 1 } },
@@ -92,6 +92,8 @@ const LISTED: Record<ListedUnit, { name: string; example: string; text: Record<s
   dB: { name: 'sound level', example: '85dB', text: { dB: 1 } },
   deg: { name: 'angle', example: '120°', text: { '°': 1, deg: 1 } },
   Ah: { name: 'capacity', example: '220mAh', text: { Ah: 1, mAh: 1e-3 } },
+  // a tuning fork's frequency falls on both sides of its turnover, so its coefficient is printed with and without the minus
+  'ppm/°C²': { name: 'parabolic temperature coefficient', example: '-0.034ppm/°C²', text: { 'ppm/°C2': 1, 'ppm/C2': 1, 'ppm/K2': 1, 'ppm/°C^2': 1, 'ppm/C^2': 1, 'ppm/K^2': 1, 'ppm/(°C)2': 1 }, magnitude: true },
   'ratio%': { name: 'ratio in percent', example: '50%', text: { '%': 1 } },
   number: { name: 'plain number', example: '30', text: { '': 1 } },
 };
@@ -109,8 +111,8 @@ function parseListed(raw: string, unit: ListedUnit): Parsed<Quantity> {
     const bare = m && !m[3] ? `"${raw}" has no unit` : `"${raw}" is not ${an(spec.name)}`;
     return { ok: false, reason: `${bare}; write it like ${spec.example}` };
   }
-  if (m[1] && !spec.signed) return { ok: false, reason: `"${raw}": ${an(spec.name)} rating has no sign` };
-  const value = Number((Number(m[2]) * mul).toPrecision(12)) * (m[1] === '-' ? -1 : 1);
+  if (m[1] && !spec.signed && !(spec.magnitude && m[1] === '-')) return { ok: false, reason: `"${raw}": ${an(spec.name)} rating has no sign` };
+  const value = Number((Number(m[2]) * mul).toPrecision(12)) * (m[1] === '-' && spec.signed ? -1 : 1);
   return { ok: true, value: { value: value === 0 ? 0 : value, unit } };
 }
 

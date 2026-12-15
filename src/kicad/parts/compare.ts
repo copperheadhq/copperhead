@@ -57,8 +57,9 @@ export function compareSpec(field: Pick<FieldSpec, 'rule' | 'type'>, original: S
     }
     case 'contains': {
       if (original.range && substitute.range) return covers(substitute.range, original.range) ? MATCH : mismatch(`${b} does not cover ${a}`);
-      const have = new Set(setMembers(substitute.text));
-      const lacking = setMembers(original.text).filter((m) => !have.has(m));
+      const have = setMembers(substitute.text);
+      const meets = (field.type.kind === 'text' && field.type.covers) || ((h: string, m: string): boolean => h === m);
+      const lacking = setMembers(original.text).filter((m) => !have.some((h) => meets(h, m)));
       return lacking.length ? mismatch(`it lacks ${lacking.join(', ')}`) : MATCH;
     }
   }

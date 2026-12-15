@@ -53,17 +53,20 @@ export function isCategory(s: string): s is PartCategory {
 
 /** Kinds that hold one reading; a conditioned field is one of these plus its conditions. */
 export type PlainKind =
-  | { kind: 'quantity'; unit: Unit }
-  | { kind: 'percent' }
+  /** `sign`: a sign the datasheet may print on a magnitude (`-4.5V` on a P-channel MOSFET, `±20V`), read and set aside. */
+  | { kind: 'quantity'; unit: Unit; sign?: '-' | '±' }
+  /** `of`: the unit a tolerance may be given in instead (`±0.25pF`), as a share of the category's primary rating. */
+  | { kind: 'percent'; of?: Unit }
   | { kind: 'ppm' }
   | { kind: 'int' }
   /** Folded alias → canonical value. */
   | { kind: 'enum'; values: Record<string, string> }
   /**
    * Free text, or text of one shape: `read` returns its canonical form or
-   * null. `set` text is a comma-separated list compared as a set.
+   * null. `set` text is a comma-separated list compared as a set, whose
+   * members `covers` may rank.
    */
-  | { kind: 'text'; read?: (s: string) => string | null; set?: boolean };
+  | { kind: 'text'; read?: (s: string) => string | null; set?: boolean; covers?: (have: string, need: string) => boolean };
 
 export interface Condition {
   /** What the condition is, for the message ("gate voltage"). */
@@ -112,6 +115,10 @@ export interface SpecValue {
   value?: number;
   /** Each side of an asymmetric tolerance (`+80/-20%`); absent when both are `value`. */
   sides?: { plus: number; minus: number };
+  /** A tolerance given in the rating's own unit (`±0.25pF`), in base units; `value` is then its percentage, once the rating is known. */
+  absolute?: number;
+  /** Written with a minus sign, which only a P-type part's magnitudes carry. */
+  negative?: true;
   /** Both ends of a range, in base units. */
   range?: { min: number; max: number };
   /** A conditioned value's test conditions, in the registry's order. */
@@ -120,6 +127,7 @@ export interface SpecValue {
 
 // ---- kinds ----
 const q = (unit: Unit): PlainKind => ({ kind: 'quantity', unit });
+const signed = (unit: Unit, sign: '-' | '±' = '-'): PlainKind => ({ kind: 'quantity', unit, sign });
 const PERCENT: PlainKind = { kind: 'percent' };
 const PPM: PlainKind = { kind: 'ppm' };
 const INT: PlainKind = { kind: 'int' };
@@ -182,19 +190,21 @@ const WAVEFORM = oneOf(['10/1000us', '8/20us'], { '101000': '10/1000us', '820': 
  * class as C0G, and a reader that refused them would only teach people to
  * delete the field.
  */
-const MLCC_DIELECTRICS = ['C0G', 'X5R', 'X6S', 'X7R', 'X7S', 'X7T', 'X8R', 'Y5V', 'Z5U'] as const;
+const MLCC_DIELECTRICS = ['C0G', 'X5R', 'X6S', 'X6T', 'X7R', 'X7S', 'X7T', 'X7U', 'X8R', 'Y5V', 'Z5U'] as const;
 const FILM_DIELECTRICS = ['PP', 'PET', 'PEN', 'PPS'] as const;
 const DIELECTRIC = oneOf([...MLCC_DIELECTRICS, ...FILM_DIELECTRICS], { cog: 'C0G', np0: 'C0G', npo: 'C0G', polypropylene: 'PP', polyester: 'PET' });
 /** Class 1 replaces any class 2; within class 2, a wider temperature range and a tighter drift replace a looser one. */
 const DIELECTRIC_SUBS = {
   X5R: ['C0G', 'X7R', 'X8R'],
   X6S: ['C0G', 'X7R', 'X7S', 'X8R'],
+  X6T: ['C0G', 'X6S', 'X7R', 'X7S', 'X7T', 'X8R'],
   X7R: ['C0G', 'X8R'],
   X7S: ['C0G', 'X7R', 'X8R'],
   X7T: ['C0G', 'X7R', 'X7S', 'X8R'],
+  X7U: ['C0G', 'X7R', 'X7S', 'X7T', 'X8R'],
   X8R: ['C0G'],
-  Y5V: ['C0G', 'X5R', 'X6S', 'X7R', 'X7S', 'X7T', 'X8R'],
-  Z5U: ['C0G', 'X5R', 'X6S', 'X7R', 'X7S', 'X7T', 'X8R'],
+  Y5V: ['C0G', 'X5R', 'X6S', 'X6T', 'X7R', 'X7S', 'X7T', 'X7U', 'X8R'],
+  Z5U: ['C0G', 'X5R', 'X6S', 'X6T', 'X7R', 'X7S', 'X7T', 'X7U', 'X8R'],
 };
 
 interface FieldOptions {
@@ -212,6 +222,8 @@ const f = (name: string, label: string, type: FieldKind, example: string, opts: 
 export interface WhenRule {
   is: readonly string[];
   require?: readonly string[];
+  /** Sets of fields of which these parts must state at least one. */
+  oneOf?: readonly (readonly string[])[];
   /** Field → the values of its enum that make sense for these parts. */
   restrict?: Readonly<Record<string, readonly string[]>>;
   /** Field → the shape its text must have for these parts, and an example. */
@@ -235,9 +247,43 @@ export interface CategorySpec {
    * name different parts.
    */
   primary?: string;
+  /** The AEC standards that qualify these parts for automotive use; none where no listed one does. */
+  aec?: readonly AecStandard[];
+  /** Discriminator values whose ratings a datasheet prints negative. */
+  negative?: readonly string[];
 }
 
-const tolerance = f('tolerance', 'tolerance', PERCENT, '±10%', 'atMost');
+/** Integrated circuits, discrete semiconductors, passives. */
+export type AecStandard = 'AEC-Q100' | 'AEC-Q101' | 'AEC-Q200';
+const aecOf = (q: string): { standard: string; grade: number } | null => {
+  const m = /^(AEC-Q\d+)(?:-G(\d))?$/.exec(q);
+  return m ? { standard: m[1]!, grade: Number(m[2] ?? 0) } : null;
+};
+
+/** A part listed under `have` is also good for `need`: the same one, or the same AEC standard at a lower grade number, which is the wider temperature range. */
+export function qualifies(have: string, need: string): boolean {
+  const [h, n] = [aecOf(have), aecOf(need)];
+  return h && n ? h.standard === n.standard && h.grade <= n.grade : have === need;
+}
+
+/**
+ * Whether a project's required qualification is asked of a category: an AEC
+ * standard only of the parts it covers (no resistor is AEC-Q100), any other of
+ * every part.
+ */
+export function qualificationApplies(need: string, category: PartCategory | null): boolean {
+  const aec = aecOf(need);
+  return !aec || category === null || (REGISTRY[category].aec ?? []).some((s) => s === aec.standard);
+}
+
+/** Whether a part of `category` listed under `have` meets an applicable requirement. Where two standards cover a category, either does at the grade asked. */
+export function meetsQualification(have: readonly string[], need: string, category: PartCategory | null): boolean {
+  const aec = aecOf(need);
+  const standards: readonly string[] = (aec && category && REGISTRY[category].aec) || [];
+  return have.some((h) => qualifies(h, need) || (standards.includes(aecOf(h)?.standard ?? '') && aecOf(h)!.grade <= aec!.grade));
+}
+
+const tolerance = f('tolerance', 'tolerance', { kind: 'percent', of: 'F' }, '±10%', 'atMost');
 const HZ = (example: string): Condition => at('test frequency', q('Hz'), example);
 const VOLT = (label: string, example: string): Condition => at(label, q('V'), example);
 const AMP = (label: string, example: string): Condition => at(label, q('A'), example);
@@ -246,6 +292,7 @@ const DEG = (example: string): Condition => at('temperature', q('°C'), example)
 export const REGISTRY: Record<PartCategory, CategorySpec> = {
   capacitor: {
     infer: ['C'],
+    aec: ['AEC-Q200'],
     discriminator: 'technology',
     required: [
       f('technology', 'technology', oneOf(['mlcc', 'aluminum', 'tantalum', 'polymer', 'film', 'supercap'], {
@@ -257,7 +304,9 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
     ],
     when: [
       { is: ['mlcc'], require: ['dielectric'], restrict: { dielectric: MLCC_DIELECTRICS } },
-      { is: ['aluminum', 'polymer'], require: ['ripple', 'lifetime', 'size', 'polarization'] },
+      { is: ['aluminum'], require: ['ripple', 'lifetime', 'size', 'polarization'] },
+      // a polymer is a can (`8x10mm`) or a chip (`7343-19`)
+      { is: ['polymer'], require: ['ripple', 'lifetime', 'polarization'], oneOf: [['size', 'case']], shape: { case: { match: /-/, example: '7343-19' } } },
       { is: ['tantalum'], require: ['cathode', 'case'], shape: { case: { match: /-/, example: '3528-21' } } },
       { is: ['film'], require: ['dielectric'], restrict: { dielectric: FILM_DIELECTRICS } },
       { is: ['supercap'], require: ['esr', 'lifetime'] },
@@ -280,6 +329,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   resistor: {
     infer: ['R', 'RN'],
+    aec: ['AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'resistor type', oneOf(['general', 'array', 'current-sense'], { chip: 'general', network: 'array', shunt: 'current-sense' }), 'general'),
@@ -306,6 +356,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   inductor: {
     infer: ['L'],
+    aec: ['AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'inductor type', oneOf(['power', 'rf', 'coupled', 'common-mode'], { cmc: 'common-mode', commonmodechoke: 'common-mode' }), 'power'),
@@ -328,7 +379,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
       f('turnsRatio', 'turns ratio', RATIO, '1:1'),
       f('lines', 'line count', INT, '2'),
       f('impedance', 'common-mode impedance', cond(q('Ω'), HZ('100MHz')), '90Ω @ 100MHz', 'atLeast'),
-      f('tolerance', 'tolerance', PERCENT, '±20%', 'atMost'),
+      f('tolerance', 'tolerance', { kind: 'percent', of: 'H' }, '±20%', 'atMost'),
       f('irms', 'RMS current', cond(q('A'), at('temperature rise', q('K'), '40K')), '2A @ 40K', 'atLeast'),
       f('core', 'core material', oneOf(['ferrite', 'iron-powder', 'metal-composite', 'ceramic', 'air']), 'ferrite'),
     ],
@@ -336,6 +387,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   ferrite: {
     infer: ['FB'],
+    aec: ['AEC-Q200'],
     required: [
       f('impedance', 'impedance', cond(q('Ω'), HZ('100MHz')), '600Ω @ 100MHz'),
       f('current', 'rated current', q('A'), '500mA', 'atLeast'),
@@ -348,6 +400,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   diode: {
     infer: ['D'],
+    aec: ['AEC-Q101'],
     discriminator: 'type',
     required: [
       f('type', 'diode type', oneOf(['rectifier', 'schottky', 'zener', 'tvs', 'switching', 'bridge'], { esd: 'tvs', smallsignal: 'switching', bridgerectifier: 'bridge' }), 'schottky'),
@@ -399,14 +452,15 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   transistor: {
     infer: ['Q'],
+    aec: ['AEC-Q101'],
     discriminator: 'type',
     required: [
       f('type', 'transistor type', oneOf(['npn', 'pnp', 'n-mosfet', 'p-mosfet', 'n-jfet', 'p-jfet', 'igbt', 'digital'], {
         nmos: 'n-mosfet', nchannel: 'n-mosfet', nch: 'n-mosfet', nfet: 'n-mosfet',
         pmos: 'p-mosfet', pchannel: 'p-mosfet', pch: 'p-mosfet', pfet: 'p-mosfet', prebiased: 'digital',
       }), 'n-mosfet'),
-      f('voltage', 'Vce/Vds rating', q('V'), '30V', 'atLeast'),
-      f('current', 'Ic/Id rating', q('A'), '5A', 'atLeast'),
+      f('voltage', 'Vce/Vds rating', signed('V'), '30V', 'atLeast'),
+      f('current', 'Ic/Id rating', signed('A'), '5A', 'atLeast'),
       f('pinMap', 'pin map', PIN_MAP, '1=G,2=S,3=D'),
     ],
     when: [
@@ -415,36 +469,41 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
       { is: ['digital'], require: ['r1', 'r2'] },
     ],
     optional: [
-      f('rdsOn', 'on-resistance', cond(q('Ω'), VOLT('gate voltage', '4.5V')), '45mΩ @ 4.5V', 'atMost'),
-      f('vgsTh', 'gate threshold voltage', q('V'), '1.5V', 'atMost'),
-      f('hfe', 'current gain', cond(q('number'), AMP('collector current', '2mA')), '200 @ 2mA', 'atLeast'),
+      f('rdsOn', 'on-resistance', cond(q('Ω'), at('gate voltage', signed('V'), '4.5V')), '45mΩ @ 4.5V', 'atMost'),
+      f('vgsTh', 'gate threshold voltage', signed('V'), '1.5V', 'atMost'),
+      f('hfe', 'current gain', cond(q('number'), at('collector current', signed('A'), '2mA')), '200 @ 2mA', 'atLeast'),
       f('r1', 'base resistor', q('Ω'), '10k', { columnOnly: true }),
       f('r2', 'base-emitter resistor', q('Ω'), '47k', { columnOnly: true }),
       f('power', 'rated power', q('W'), '1W', 'atLeast'),
-      f('qg', 'gate charge', cond(q('C'), VOLT('gate voltage', '4.5V')), '10nC @ 4.5V', 'atMost'),
-      f('vgsMax', 'maximum gate voltage', q('V'), '20V', 'atLeast'),
+      f('qg', 'gate charge', cond(q('C'), at('gate voltage', signed('V'), '4.5V')), '10nC @ 4.5V', 'atMost'),
+      f('vgsMax', 'maximum gate voltage', signed('V', '±'), '20V', 'atLeast'),
     ],
+    negative: ['pnp', 'p-mosfet', 'p-jfet', 'digital'],
   },
   ic: {
     infer: ['U', 'IC'],
+    aec: ['AEC-Q100'],
     required: [],
     optional: [f('supplyRange', 'supply range', { kind: 'range', unit: 'V' }, '1.8V..3.6V'), f('outputVoltage', 'output voltage', q('V'), '3.3V')],
   },
   crystal: {
     infer: ['Y'],
+    aec: ['AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'type', oneOf(['crystal', 'resonator'], { xtal: 'crystal', ceramicresonator: 'resonator' }), 'crystal'),
       f('frequency', 'frequency', q('Hz'), '16MHz'),
     ],
     when: [
-      { is: ['crystal'], require: ['loadCapacitance', 'tolerance', 'stability', 'esr', 'mode'] },
+      { is: ['crystal'], require: ['loadCapacitance', 'tolerance', 'esr', 'mode'], oneOf: [['stability', 'parabolic']] },
       { is: ['resonator'], require: ['builtInCaps'] },
     ],
     optional: [
       f('loadCapacitance', 'load capacitance', q('F'), '12pF'),
       f('tolerance', 'frequency tolerance', PPM, '±20ppm', 'atMost'),
       f('stability', 'frequency stability', PPM, '±30ppm', 'atMost'),
+      // how a 32.768 kHz tuning fork's drift is given, in place of a ±ppm over temperature
+      f('parabolic', 'parabolic temperature coefficient', q('ppm/°C²'), '-0.034ppm/°C²', 'atMost'),
       f('esr', 'ESR', q('Ω'), '60Ω', 'atMost'),
       f('mode', 'oscillation mode', oneOf(['fundamental', '3rd-overtone'], { thirdovertone: '3rd-overtone' }), 'fundamental'),
       f('builtInCaps', 'built-in capacitance', q('F'), '15pF', { columnOnly: true }),
@@ -455,6 +514,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   oscillator: {
     infer: ['OSC'],
+    aec: ['AEC-Q100', 'AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'oscillator type', oneOf(['xo', 'tcxo', 'vcxo', 'ocxo', 'mems']), 'xo'),
@@ -484,6 +544,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
     optional: [
       f('current', 'rated current', q('A'), '2A', 'atLeast'),
       f('voltage', 'rated voltage', q('V'), '100V', 'atLeast'),
+      f('voltageAc', 'AC voltage rating', q('Vac'), '250Vac', 'atLeast'),
       f('plating', 'contact plating', oneOf(['gold', 'tin', 'silver', 'nickel']), 'tin'),
       f('matingMpn', 'mating part number', TEXT, 'PHR-4'),
     ],
@@ -503,11 +564,12 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
       f('form', 'contact form', oneOf(['SPST', 'SPDT', 'DPDT']), 'SPDT'),
       f('current', 'rated current', q('A'), '50mA', 'atLeast'),
       f('voltage', 'rated voltage', q('V'), '12V', 'atLeast'),
+      f('voltageAc', 'AC voltage rating', q('Vac'), '250Vac', 'atLeast'),
     ],
   },
   relay: {
     infer: ['K'],
-    required: [f('coilVoltage', 'coil voltage', q('V'), '5V'), f('form', 'contact form', oneOf(['1A', '1B', '1C', '2C'], { spstno: '1A', spstnc: '1B', spdt: '1C', dpdt: '2C' }), '1C')],
+    required: [f('coilVoltage', 'coil voltage', q('V'), '5V'), f('form', 'contact form', oneOf(['1A', '1B', '1C', '2A', '2B', '2C'], { spstno: '1A', spstnc: '1B', spdt: '1C', dpstno: '2A', dpstnc: '2B', dpdt: '2C' }), '1C')],
     oneOf: [['contactRatingAc', 'contactRatingDc']],
     optional: [
       f('contactRatingAc', 'AC contact rating', cond(q('A'), at('AC voltage', q('Vac'), '250Vac')), '10A @ 250Vac', 'atLeast'),
@@ -518,17 +580,20 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   fuse: {
     infer: ['F'],
+    aec: ['AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'fuse type', oneOf(['fuse', 'resettable'], { ptc: 'resettable', polyfuse: 'resettable' }), 'fuse'),
       f('current', 'rated (or hold) current', q('A'), '500mA'),
-      f('voltage', 'rated voltage', q('V'), '16V', 'atLeast'),
     ],
+    oneOf: [['voltage', 'voltageAc']],
     when: [
       { is: ['fuse'], require: ['speed', 'breakingCapacity'] },
       { is: ['resettable'], require: ['tripCurrent'] },
     ],
     optional: [
+      f('voltage', 'rated voltage', q('V'), '16V', 'atLeast'),
+      f('voltageAc', 'AC voltage rating', q('Vac'), '250Vac', 'atLeast'),
       f('speed', 'speed', oneOf(['fast', 'slow'], { fastacting: 'fast', slowblow: 'slow', timedelay: 'slow' }), 'fast'),
       f('breakingCapacity', 'breaking capacity', q('A'), '50A', 'atLeast'),
       f('tripCurrent', 'trip current', q('A'), '1A', 'atMost'),
@@ -538,6 +603,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   thermistor: {
     infer: ['RT', 'TH'],
+    aec: ['AEC-Q200'],
     discriminator: 'type',
     required: [
       f('type', 'thermistor type', oneOf(['ntc', 'ptc']), 'ntc'),
@@ -554,6 +620,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
   },
   varistor: {
     infer: [],
+    aec: ['AEC-Q200'],
     required: [
       f('acVoltage', 'maximum AC voltage', q('Vac'), '275Vac'),
       f('varistorVoltage', 'varistor voltage', q('V'), '430V'),
@@ -649,6 +716,9 @@ export function categoryFitsPrefix(category: PartCategory, prefix: string): bool
   return implied === undefined || implied === category;
 }
 
+/** The sets of fields of which one part must state at least one: the category's, and those its discriminator value adds. */
+export const oneOfSets = (category: PartCategory, discriminatorValue: string | undefined): readonly (readonly string[])[] => [...(REGISTRY[category].oneOf ?? []), ...(whenOf(category, discriminatorValue)?.oneOf ?? [])];
+
 /** Every field the category knows, required first. */
 export function fieldsOf(category: PartCategory): readonly FieldSpec[] {
   return [...REGISTRY[category].required, ...REGISTRY[category].optional];
@@ -672,6 +742,9 @@ export function requiredFields(category: PartCategory, discriminatorValue: strin
 /** An enum's canonical values, in registry order. */
 export const enumValues = (t: Extract<PlainKind, { kind: 'enum' }>): string[] => [...new Set(Object.values(t.values))];
 
+/** Whether a reading, or a condition of it, was written with a minus sign. */
+export const isNegative = (v: SpecValue): boolean => !!v.negative || (v.conditions ?? []).some(isNegative);
+
 /** A set's members, folded for comparison and in a stable order. */
 export const setMembers = (text: string): string[] =>
   [...new Set(text.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))].sort();
@@ -686,11 +759,17 @@ function parsePlain(t: PlainKind, label: string, example: string, raw: string): 
   };
   switch (t.kind) {
     case 'quantity': {
-      const r = parseQuantity(text, t.unit);
-      return r.ok ? { ok: true, value: { raw, text, value: r.value.value } } : r;
+      const sign = t.sign ? /^(?:([-−–])|±|\+\/-)\s*(?=[\d.])/.exec(text) : null;
+      const read = sign && (sign[1] || t.sign === '±') ? sign : null;
+      const r = parseQuantity(read ? text.slice(read[0].length) : text, t.unit);
+      return r.ok ? { ok: true, value: { raw, text, value: r.value.value, ...(read?.[1] ? { negative: true } : {}) } } : r;
     }
-    case 'percent':
-      return tolerance(parsePercent(text));
+    case 'percent': {
+      // the sign is required: `0.25pF` on its own is a capacitance
+      const own = t.of ? /^(?:±|\+\/?-)\s*(?=[\d.])/.exec(text) : null;
+      const r = own && parseQuantity(text.slice(own[0].length), t.of!);
+      return r?.ok ? { ok: true, value: { raw, text, absolute: r.value.value } } : tolerance(parsePercent(text));
+    }
     case 'ppm':
       return tolerance(parsePpm(text));
     case 'int':
