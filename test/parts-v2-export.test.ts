@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { parseManifest, type PartsManifest } from '../src/kicad/parts/manifest.js';
@@ -245,6 +245,22 @@ describe('export bom end to end', () => {
       globalThis.fetch = originalFetch;
     }
     expect(fetched).toBe(false);
+  });
+
+  it('with no manifest: names a missing BOM.md, and tells a drifted one to be fixed there', async () => {
+    const repo = await repoWith(null);
+    const bom = path.join(repo, 'docs', 'BOM.md');
+    await writeFile(bom, '| Refdes | Value | Footprint | MPN |\n|---|---|---|---|\n| R1 | 47k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0747KL |\n');
+    await expect(exp(repo)).rejects.toThrow(/^BOM\.md drifts from the schematic; run `copperhead check`/);
+    await rm(bom);
+    await expect(exp(repo)).rejects.toThrow(/^no docs\/BOM\.md to export/);
+  });
+
+  it('the create pipeline\'s JLCPCB emit reads the manifest, not BOM.md', async () => {
+    const repo = await repoWith(COMPLETE);
+    await rm(path.join(repo, 'docs', 'BOM.md'));
+    const out = await emitCreateJlcpcbBom(repo);
+    expect(await readFile(path.join(repo, out!), 'utf8')).toContain('C25804');
   });
 
   it('the create pipeline\'s JLCPCB emit never throws on an incomplete manifest, and falls back to BOM.md on an unreadable one', async () => {

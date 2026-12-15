@@ -90,6 +90,13 @@ describe('parseQuantity: refused, never guessed', () => {
     expect(ok('1k5V', 'V')).toBe(1500);
   });
 
+  it('checks the unit and the prefix of an RKM value as it does a plain one', () => {
+    expect(refused('4n7H', 'F')).toMatch(/not a capacitance \(unit "H"\)/);
+    expect(refused('4K7V', 'Ω')).toMatch(/not a resistance \(unit "V"\)/);
+    expect(refused('1k5A', 'A')).toMatch(/prefix "k" is not used for a current/);
+    expect(refused('1M5F', 'F')).toMatch(/ambiguous.*legacy/);
+  });
+
   it('reads RKM "R" only for ohms (an inductor "4R7" is maker-specific)', () => {
     expect(refused('4R7', 'H')).toMatch(/not an inductance/);
     expect(refused('4R7', 'F')).toMatch(/not a capacitance/);
@@ -140,7 +147,7 @@ describe('tolerances', () => {
     expect(r.ok && r.value).toBe(v);
   });
 
-  it.each(['5', '-5%', '150%', '1 ppm', '+5/+5%', '', 'tight'])('percent refuses %j', (t) => {
+  it.each(['5', '-5%', '150%', '+150/-20%', '1 ppm', '+5/+5%', '', 'tight'])('percent refuses %j', (t) => {
     expect(parsePercent(t).ok).toBe(false);
   });
 

@@ -202,3 +202,13 @@ describe('version 2 completeness (missing data)', () => {
     expect(gaps.findIndex((g) => g.startsWith('C2:'))).toBeGreaterThan(gaps.findLastIndex((g) => g.startsWith('R1:')));
   });
 });
+
+describe('missing-field examples', () => {
+  it('shows an example that fits the category, where one field name serves several', () => {
+    const part = (ref: string, category: string): Record<string, unknown> => ({ ...CAP, ref, category, value: 'X', specs: {} });
+    const crystal = gapsOf(part('Y1', 'crystal')).join('\n');
+    expect(crystal).toMatch(/specs\.tolerance .*like "±20ppm"/);
+    expect(crystal).toMatch(/specs\.frequency .*like "16MHz"/);
+    expect(gapsOf(part('Q1', 'transistor')).join('\n')).toMatch(/specs\.type .*like "n-mosfet"/);
+  });
+});

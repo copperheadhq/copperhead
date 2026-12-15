@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { expandRefs, importBom, upgradeManifest, finish } from '../src/kicad/parts/import.js';
@@ -226,6 +226,11 @@ describe('importBom: specs, without guessing', () => {
     expect(clash.notes).toEqual(['C1: the voltage column says voltage "50V" but value "10uF 25V" says "25V"; left empty']);
   });
 
+  it('keeps a disputed field empty however many more readings turn up', () => {
+    const r = one('C1§10uF 25V 50V', ' | Voltage', ' | 16V');
+    expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
+  });
+
   it('names an unreadable spec column instead of storing it', () => {
     const r = one('C1§10uF', ' | Voltage', ' | high');
     expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
@@ -272,7 +277,14 @@ describe('importBom: stops rather than writing a wrong manifest', () => {
     const r = finish(tampered, parseBom(md), [], []);
     expect(r.manifest).toBeNull();
     expect(r.errors[0]).toMatch(/would change the jlcpcb export|would change the digikey export/);
+    expect(r.errors[0]).toMatch(/line 2: was ".*RC0603FR-0710KL.*", would be ".*RC0603JR-0710KL/);
     expect(finish(good, parseBom(md), [], []).errors).toEqual([]);
+  });
+
+  it('refuses a candidate that is not a manifest, naming why', () => {
+    const r = finish({ version: 2, parts: [{ ref: 'R1' }] }, [], [], []);
+    expect(r.manifest).toBeNull();
+    expect(r.errors).toEqual([expect.stringMatching(/the imported manifest does not parse: R1: "value" must be a string/)]);
   });
 });
 
@@ -299,6 +311,11 @@ describe('upgradeManifest (version 1 → 2)', () => {
     expect(m.parts[0]).toMatchObject({ ref: 'R1', package: '0603', group: 'MCU', rationale: 'pullup', category: 'resistor', specs: { resistance: '10k' }, verified: true });
     expect(m.parts[2]).toMatchObject({ libId: 'L:MCU8', footprint: 'Package_SO:SOIC-8', category: 'ic' });
     expect(m.parts[3]).toMatchObject({ noPart: true, category: 'mechanical' });
+  });
+
+  it('names a part whose prefix does not imply a category, but not a board feature', () => {
+    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'X1', value: '16MHz' }, { ref: 'X2', value: 'logo', noPart: true }] })).manifest!;
+    expect(upgradeManifest(v1).notes).toEqual(['X1: prefix X does not imply a category; set "category"']);
   });
 
   it('keeps the old export\'s reading of an UNVERIFIED note, so the orders do not change', () => {
@@ -405,6 +422,24 @@ describe('parts commands end to end', () => {
     expect(await readFile(bom, 'utf8')).toBe(rendered);
     expect(await readFile(path.join(r, res.backups[0]!), 'utf8')).toContain('Yageo Corp');
     expect((await readdir(path.join(r, '.copperhead', 'backups'))).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('says there is no BOM.md to import, and renders a missing BOM.md with nothing to back up', async () => {
+    const r = await repo(FIXTURE);
+    const bom = path.join(r, 'docs', 'BOM.md');
+    await rm(bom);
+    await expect(runPartsImport({ repoRoot: r })).rejects.toThrow(/no docs\/BOM\.md to import/);
+    await writeFile(path.join(r, 'docs', 'parts.intent.json'), JSON.stringify({ version: 1, parts: [{ ref: 'R1', value: '10k' }] }));
+    expect(await runPartsRender(r)).toMatchObject({ changed: true, backups: [] });
+    expect(existsSync(bom)).toBe(true);
+    expect(existsSync(path.join(r, '.copperhead', 'backups'))).toBe(false);
+  });
+
+  it('parts render refuses a broken manifest and leaves BOM.md alone', async () => {
+    const r = await repo(FIXTURE);
+    await writeFile(path.join(r, 'docs', 'parts.intent.json'), '{oops');
+    await expect(runPartsRender(r)).rejects.toThrow(/not a valid parts manifest.*nothing was rendered/);
+    expect(await readFile(path.join(r, 'docs', 'BOM.md'), 'utf8')).toBe(FIXTURE);
   });
 
   it('parts check: absent, invalid, version 1, and version 2 with gaps', async () => {
