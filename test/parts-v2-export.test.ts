@@ -196,6 +196,12 @@ describe('export bom end to end', () => {
     const m = structuredClone(COMPLETE);
     Object.assign(m.parts[1]!, { dnp: true });
     const repo = await repoWith(m);
+    // until the schematic says so too, nothing is ordered: one of the two is wrong
+    await expect(exp(repo, {})).rejects.toThrow(/R2 is not fitted \(dnp\).*R2 is fitted in the schematic/);
+    const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+    const text = await readFile(sch, 'utf8');
+    const at = text.lastIndexOf('(symbol', text.indexOf('(property "Reference" "R2"'));
+    await writeFile(sch, `${text.slice(0, at)}(symbol (dnp yes)${text.slice(at + '(symbol'.length).replace('(dnp no)', '')}`);
     for (const supplier of ['jlcpcb', 'digikey', 'mouser'] as const) {
       const res = await exp(repo, { supplier });
       expect(res.csv).not.toContain('R2');

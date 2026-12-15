@@ -42,8 +42,8 @@ Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `f
 
 ## 7. Schematic agreement (D18)
 
-- [ ] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` and the symbol's property fields; read-only; fixture with each flag
-- [ ] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pins against pads through `checkPinsAgainstPads` (a DFN with an exposed pad is not drift), and stated `specs.case` against the footprint case (chip passives and tantalum) comparisons for version 2 manifests; absent symbol fields are not drift; verify in `test/drift.test.ts`
+- [x] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` (a sheet's flag covers every part under it) and the symbol's property fields; read-only; fixture with each flag (`test/fixtures/flags`)
+- [x] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pins against pads through `checkPinsAgainstPads` (a DFN with an exposed pad is not drift), and stated `specs.case` against the footprint case (chip passives and tantalum) comparisons for version 2 manifests; absent symbol fields are not drift; `draft_schematic` writes `(dnp yes)` for a `dnp` entry, and `sync` does not propose rewriting the manifest; verify in `test/drift.test.ts`
 
 ## 8. Export, schema and determinism (D8, D17, D19)
 

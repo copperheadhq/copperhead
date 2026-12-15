@@ -94,6 +94,16 @@ export interface SchematicSymbol {
   uuid: string;
   /** `(unit N)` of the placed instance; 1 for single-unit symbols. */
   unit: number;
+  /** `(dnp yes)` on the symbol or on a sheet it is drawn under, as KiCad applies it: drawn, not fitted. */
+  dnp: boolean;
+  /** False for `(in_bom no)`, on the symbol or a sheet above it. */
+  inBom: boolean;
+  /** False for `(on_board no)`, on the symbol or a sheet above it. */
+  onBoard: boolean;
+  /** Every property but Reference, Value and Footprint, as written. */
+  fields: Record<string, string>;
+  /** Pin numbers of the whole library symbol, every unit, placed or not. */
+  pins: string[];
 }
 
 export interface PinDef {
@@ -106,16 +116,31 @@ export interface PinDef {
   unit: number;
 }
 
+interface PartFlags {
+  dnp: boolean;
+  inBom: boolean;
+  onBoard: boolean;
+}
+
 interface ParsedSheet {
   filePath: string;
   sheetName: string;
   root: SexpNode[];
+  /** What the sheet symbols above this file say of every part on it. */
+  flags: PartFlags;
 }
+
+/** The flags of a symbol or sheet node, under those of the sheets above it. */
+const flagsOf = (node: SexpNode[], above: PartFlags): PartFlags => ({
+  dnp: above.dnp || atomAt(child(node, 'dnp'), 1) === 'yes',
+  inBom: above.inBom && atomAt(child(node, 'in_bom'), 1) !== 'no',
+  onBoard: above.onBoard && atomAt(child(node, 'on_board'), 1) !== 'no',
+});
 
 async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
   const seen = new Set<string>();
   const out: ParsedSheet[] = [];
-  async function load(file: string, sheetName: string): Promise<void> {
+  async function load(file: string, sheetName: string, flags: PartFlags): Promise<void> {
     const abs = path.resolve(file);
     if (seen.has(abs)) return;
     seen.add(abs);
@@ -124,14 +149,14 @@ async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
     if (root === undefined || !isList(root)) {
       throw new Error(`not a KiCad s-expression file: ${file}`);
     }
-    out.push({ filePath: abs, sheetName, root });
+    out.push({ filePath: abs, sheetName, root, flags });
     for (const sheet of children(root, 'sheet')) {
       const sub = property(sheet, 'Sheetfile') ?? property(sheet, 'Sheet file');
       const name = property(sheet, 'Sheetname') ?? property(sheet, 'Sheet name') ?? 'sheet';
-      if (sub) await load(path.resolve(path.dirname(abs), sub), name);
+      if (sub) await load(path.resolve(path.dirname(abs), sub), name, flagsOf(sheet, flags));
     }
   }
-  await load(rootSch, '/');
+  await load(rootSch, '/', { dnp: false, inBom: true, onBoard: true });
   return out;
 }
 
@@ -226,9 +251,18 @@ class UnionFind {
 
 function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol; mirror: 'x' | 'y' | null }[] {
   const out: { node: SexpNode[]; sym: SchematicSymbol; mirror: 'x' | 'y' | null }[] = [];
+  const pinDefs = libPinDefs(sheet.root);
   for (const s of children(sheet.root, 'symbol')) {
     const libId = atomAt(child(s, 'lib_id'), 1);
     if (!libId) continue; // lib_symbols entries have no lib_id child
+    const fields: Record<string, string> = {};
+    for (const p of children(s, 'property')) {
+      const k = atomAt(p, 1);
+      const v = atomAt(p, 2);
+      if (k && v !== undefined && !['Reference', 'Value', 'Footprint'].includes(k)) fields[k] = v;
+    }
+    // an edited copy of a library symbol is cached under lib_name
+    const defs = pinDefs.get(atomAt(child(s, 'lib_name'), 1) ?? libId) ?? pinDefs.get(libId) ?? [];
     const at = child(s, 'at');
     const mirrorAtom = atomAt(child(s, 'mirror'), 1);
     out.push({
@@ -247,6 +281,9 @@ function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol
         },
         uuid: atomAt(child(s, 'uuid'), 1) ?? '',
         unit: parseInt(atomAt(child(s, 'unit'), 1) ?? '1', 10) || 1,
+        ...flagsOf(s, sheet.flags),
+        fields,
+        pins: [...new Set(defs.map((p) => p.number))],
       },
     });
   }

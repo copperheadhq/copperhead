@@ -145,7 +145,7 @@ Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category
 
 ### Requirement: Manifest agrees with the schematic
 
-With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a finding of the stage-3 pin-to-pad check (`checkPinsAgainstPads`, pins matched by number, with its mechanical, shield, heatsink and exposed-pad exemptions); and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent SHALL NOT be reported. The schematic SHALL be read only.
+With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry (neither `noPart` nor `dnp`) for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a finding of the stage-3 pin-to-pad check (`checkPinsAgainstPads`, pins matched by number, with its mechanical, shield, heatsink and exposed-pad exemptions); and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent or a placeholder SHALL NOT be reported. The flags SHALL be read as KiCad applies them, a sheet's flag covering every part under it, and every unit of a multi-unit part SHALL be compared. The schematic SHALL be read only. `draft_schematic` SHALL write `(dnp yes)` for a part the manifest marks `"dnp": true`, and `sync` SHALL NOT propose changing the manifest to match a symbol's field.
 
 #### Scenario: Exposed pad is not drift
 
@@ -166,6 +166,16 @@ With a version 2 manifest and a schematic, `check` SHALL report as drift, per re
 
 - **WHEN** R7 has `"dnp": true` in the manifest and `(dnp no)` in the schematic
 - **THEN** `check` exits 1 naming R7 and both values
+
+#### Scenario: A sheet that is not fitted
+
+- **WHEN** R10 has no `dnp` in the manifest and is drawn on a sheet whose sheet symbol is `(dnp yes)`
+- **THEN** `check` reports that R10 is fitted in the manifest and not fitted in the schematic
+
+#### Scenario: Drafting a part that is not fitted
+
+- **WHEN** R2 has `"dnp": true` in the manifest and `draft_schematic` draws it
+- **THEN** its symbol is `(dnp yes)` and `check` reports no drift for R2
 
 #### Scenario: Stale symbol MPN
 

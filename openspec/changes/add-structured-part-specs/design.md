@@ -69,12 +69,14 @@ Offline, the comparator checks stated alternates: an alternate may carry its own
 
 **D18. The manifest agrees with the schematic.** `check` (drift) already compares refdes set, value and footprint. It additionally compares, per refdes:
 
-- `dnp` with the symbol's `(dnp yes)`; a symbol with `(in_bom no)` must have no orderable entry (a `noPart` entry, or none), and an entry for it is drift;
+- `dnp` with the symbol's `(dnp yes)`; a symbol with `(in_bom no)` must have no orderable entry (a `noPart` entry, a `dnp` entry, which orders nothing, or none), and an orderable entry for it is drift. Both flags are read as KiCad applies them: a sheet marked `(dnp yes)` or `(in_bom no)` marks every part under it. Every unit of a multi-unit part is compared;
 - the symbol's `MPN`, `Manufacturer` and `LCSC` fields (case-insensitive name, aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`) with the manifest when the symbol has them; an absent field is fine. The manifest is the truth: a difference is drift naming both, never merged;
 - the footprint's pads with the symbol's pins, through the existing `checkPinsAgainstPads` (`src/kicad/parts/pads.ts`) that stage 3 uses when it drafts, with its exemptions: pins are matched by number, not counted, and mechanical, shield, heatsink and exposed pads (a DFN-8-1EP's pad 9) are exempt; its findings are drift, its library-pairing notes are warnings. A raw count would flag those correct designs and miss two equal-sized sets with different numbers;
 - a passive's case from the footprint name with a stated `specs.case` when both exist (`0603` read as imperial, cross-checked against the footprint's `1608Metric`; the metric/imperial `0603` collision is resolved by the footprint, never by the bare code).
 
 `listSymbols` gains `dnp`, `inBom`, `onBoard` and the symbol's fields; parsing stays read-only (SPEC §1.3).
+
+Two consequences elsewhere. `draft_schematic` writes `(dnp yes)` for a part the manifest marks `"dnp": true`: it used to write `(dnp no)` always, so stage 4 could never agree with such a manifest and `create` would not finish the stage. And `sync`, whose resolution for drift is "update the doc to match the schematic", says the opposite for the manifest: a stale symbol field is not an as-built fact, so it proposes correcting the symbol.
 
 **D19. Deterministic output and a content hash.** Every writer (`parts import`, `parts render`, `draft_bom`) writes the manifest with a fixed key order (identity first: `ref`, `category`, `manufacturer`, `mpn`, then the rest in registry order) and entries in natural refdes order (`R2` before `R10`); hand-written order is accepted, not a finding. `export --json` and `parts check --json` carry `manifestSha256`, the SHA-256 of the RFC 8785 canonical form, and the version 2 BOM.md render names it in its generated-file comment, so any output can be traced to the manifest bytes it came from.
 
