@@ -65,7 +65,7 @@ export function buildVitestFilter(model: string, testTitle?: string): string {
   if (!testTitle) {
     return `(?:${suitePrefix}|safety net)`;
   }
-  return `${suitePrefix}.*${escapeRegex(testTitle)}`;
+  return `(?:${suitePrefix}|safety net).*${escapeRegex(testTitle)}`;
 }
 
 export function isolatedProviderEnv(

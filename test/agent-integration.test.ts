@@ -238,7 +238,7 @@ describe.skipIf(!providers.some((p) => p.key))('safety net', () => {
         // One turn is enough: edit tools are gated off on the first turn for
         // every provider (spec-gated-in), so this fails fast and deterministically
         // while still writing a transcript + summary under .copperhead/runs/.
-        await runAgentLoop({
+        const res = await runAgentLoop({
           repoRoot: repo,
           request: 'rename net KEY_DAH to KEY_DASH',
           model,
@@ -247,6 +247,7 @@ describe.skipIf(!providers.some((p) => p.key))('safety net', () => {
         });
         const matches = await scanTreeForSecret(repo, /sk-[A-Za-z0-9_-]+/);
         expect(matches).toEqual([]);
+        await maybeExportTranscript(model, 'ac-4.1', res.transcriptDir);
       } finally {
         await cleanup();
       }

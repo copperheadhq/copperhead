@@ -273,6 +273,10 @@ describe('live-acceptance helpers', () => {
     expect(new RegExp(retryFilter).test('agent loop with gpt-5 > AC-3.1: net rename (AC-3.7)')).toBe(true);
     expect(new RegExp(retryFilter).test('agent loop with claude > AC-3.1: net rename (AC-3.7)')).toBe(false);
 
+    const ac41RetryFilter = buildVitestFilter('gpt-5', 'AC-4.1: no API key material anywhere in the tree after a real run');
+    expect(new RegExp(ac41RetryFilter).test('safety net > AC-4.1: no API key material anywhere in the tree after a real run')).toBe(true);
+    expect(new RegExp(ac41RetryFilter).test('agent loop with claude > AC-3.1: net rename (AC-3.7)')).toBe(false);
+
     const openaiEnv = isolatedProviderEnv('openai', {
       OPENAI_API_KEY: 'k1',
       ANTHROPIC_API_KEY: 'k2',
