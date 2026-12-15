@@ -73,7 +73,7 @@ const UNVERIFIED_RE = /\bUNVERIFIED\b/i;
  * annotation. The manifest renderer writes `RC0603FR-0710KL (UNVERIFIED)`, and
  * a supplier matches on `RC0603FR-0710KL`; the flag travels on `unverified`.
  */
-const orderableMpn = (cell: string): string =>
+export const orderableMpn = (cell: string): string =>
   markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').replace(/\s+/g, ' ').trim();
 
 /**
@@ -84,7 +84,7 @@ const orderableMpn = (cell: string): string =>
  * group, compare and reach a supplier file as the plain number, or one part
  * splits into lines and draws "different MPNs" warnings against itself.
  */
-const markdownText = (cell: string): string => {
+export const markdownText = (cell: string): string => {
   let s = cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/`/g, '').trim();
   for (let m; (m = /^(\*\*|__|\*|_)(.+)\1$/.exec(s)); ) s = m[2]!.trim();
   return s;
@@ -97,7 +97,7 @@ const markdownText = (cell: string): string => {
  * "TBD", ...) is no LCSC number: it must not reach the upload as a part number
  * or join unrelated rows on one line (#535).
  */
-const lcscNumber = (cell: string): string => {
+export const lcscNumber = (cell: string): string => {
   const text = markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '');
   const s = text.replace(/[`*\s]/g, '').toUpperCase();
   if (isPlaceholderCell(s)) return '';
@@ -114,14 +114,23 @@ const lcscNumber = (cell: string): string => {
  * read by its own header; any other table in the file (the manifest render's
  * Substitutions, a cost roll-up) is not a list of parts and yields no rows.
  *
- * NOTE: the drift gate this exporter runs behind (checkDrift in
- * ../memory/drift.ts) reads Refdes|Value|Footprint *by position*, not by header.
- * So while this parser tolerates reordering those base columns, reordering them
- * makes checkDrift compare the wrong cells and the export refuses with a bogus
- * drift message. Keep the base three columns first and in order; only append.
+ * The drift gate this exporter runs behind (checkDrift in ../memory/drift.ts)
+ * also resolves Refdes|Value|Footprint by header (parseBomTable), so a BOM.md
+ * with its columns reordered exports and passes drift alike.
  */
 export function parseBom(md: string): BomRow[] {
-  const rows: BomRow[] = [];
+  return parseBomRecords(md).map((r) => r.row);
+}
+
+/** A parsed row with every cell of its table row, keyed by header folded to lowercase alphanumerics (first column wins). */
+export interface BomRecord {
+  row: BomRow;
+  cells: Record<string, string>;
+}
+
+/** `parseBom`, keeping each row's cells by header: what `copperhead parts import` reads columns the export does not use from. */
+export function parseBomRecords(md: string): BomRecord[] {
+  const rows: BomRecord[] = [];
   for (const tableRows of parseMarkdownTableGroups(md)) {
     const headerIdx = tableRows.findIndex((r) => r.cells.some((c) => HEADER_ALIASES[norm(c)] === 'refdes'));
     const header = headerIdx === -1 ? undefined : tableRows[headerIdx];
@@ -146,7 +155,12 @@ export function parseBom(md: string): BomRow[] {
       const noPart = isNoPartCell(mpnCell);
       const offBoard = isOffBoardCell(footprintCell);
       const mpn = noPart ? '' : orderableMpn(mpnCell);
-      rows.push({
+      const cells: Record<string, string> = {};
+      header.cells.forEach((h, i) => {
+        const k = norm(h);
+        if (k && !(k in cells)) cells[k] = (row.cells[i] ?? '').trim();
+      });
+      rows.push({ cells, row: {
         refdes,
         value: at(row, 'value'),
         footprint: offBoard ? '' : markdownText(footprintCell),
@@ -157,7 +171,7 @@ export function parseBom(md: string): BomRow[] {
         hasMpn: !isPlaceholderCell(mpn),
         offBoard,
         noPart,
-      });
+      } });
     }
   }
   return rows;

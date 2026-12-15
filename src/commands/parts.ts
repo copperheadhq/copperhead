@@ -1,0 +1,188 @@
+/**
+ * `copperhead parts import | render | check` (change add-structured-part-specs):
+ * the human commands for the parts manifest, the source of truth for parts.
+ * Deterministic, LLM-free and network-free, like `check` and `export`; this
+ * module must never import a provider.
+ */
+
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { loadConfig } from '../config.js';
+import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
+import { loadManifest, invalidManifestDetail } from '../kicad/parts/resolve.js';
+import { renderManifest } from '../kicad/parts/render.js';
+import { checkPartData, type PartRecord } from '../kicad/parts/data.js';
+import { importBom, upgradeManifest } from '../kicad/parts/import.js';
+import type { ManifestFinding } from '../kicad/parts/manifest.js';
+
+export class PartsError extends Error {}
+
+const canon = (s: string): string => s.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd()).join('\n').replace(/\n+$/, '');
+
+/** A sortable, filesystem-safe stamp; milliseconds so two runs in a second do not collide. */
+const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-');
+
+/**
+ * Copy files about to be overwritten into `.copperhead/backups/<stamp>/`,
+ * returning their repo-relative backup paths. A hand-written BOM.md can hold
+ * prose and tables no manifest carries; it is never simply overwritten.
+ */
+async function backUp(repoRoot: string, rels: string[]): Promise<string[]> {
+  const present = rels.filter((r) => existsSync(path.join(repoRoot, r)));
+  if (!present.length) return [];
+  const dirRel = path.join('.copperhead', 'backups', stamp());
+  await mkdir(path.join(repoRoot, dirRel), { recursive: true });
+  const out: string[] = [];
+  for (const rel of present) {
+    const dest = path.join(dirRel, path.basename(rel));
+    await copyFile(path.join(repoRoot, rel), path.join(repoRoot, dest));
+    out.push(dest);
+  }
+  return out;
+}
+
+export interface PartsImportOptions {
+  repoRoot: string;
+  /** Rebuild a version 2 (or unreadable) manifest from BOM.md, discarding what BOM.md does not show. */
+  force?: boolean;
+  /** Report what the import would write; write nothing. */
+  dryRun?: boolean;
+}
+
+export interface PartsImportResult {
+  /** What the manifest was built from. */
+  source: 'bom-md' | 'manifest-v1';
+  manifestPath: string;
+  bomPath: string;
+  parts: number;
+  /** Whether files were written (false on --dry-run). */
+  written: boolean;
+  /** Where the previous BOM.md and manifest were copied before being replaced. */
+  backups: string[];
+  /** What the import could not fill in. */
+  notes: string[];
+  /** What the export's completeness gate will still ask for. */
+  gaps: ManifestFinding[];
+  errors: ManifestFinding[];
+  json: string;
+}
+
+/**
+ * Build `docs/parts.intent.json` version 2 from BOM.md (no manifest yet) or
+ * from a version 1 manifest, then render BOM.md from it. Refuses to replace a
+ * version 2 manifest without `force`, and writes nothing when the import
+ * found a row it cannot represent or would change any supplier export.
+ */
+export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImportResult> {
+  const config = await loadConfig(opts.repoRoot);
+  const docsDir = path.join(opts.repoRoot, config.docs);
+  const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
+  const bomRel = path.join(config.docs, 'BOM.md');
+  const loaded = await loadManifest(docsDir);
+
+  let result;
+  let source: PartsImportResult['source'];
+  if (loaded.state === 'ok' && loaded.manifest.version < 2) {
+    result = upgradeManifest(loaded.manifest);
+    source = 'manifest-v1';
+  } else {
+    if (loaded.state === 'ok' && !opts.force) {
+      throw new PartsError(
+        `${manifestRel} is already version ${loaded.manifest.version}; edit it directly and run \`copperhead parts render\` (--force rebuilds it from BOM.md, discarding every field BOM.md does not show)`,
+      );
+    }
+    if (loaded.state === 'invalid' && !opts.force) {
+      throw new PartsError(`${manifestRel} exists but is not a valid parts manifest (${invalidManifestDetail(loaded.findings)}); fix it, or pass --force to rebuild it from BOM.md`);
+    }
+    const bomAbs = path.join(opts.repoRoot, bomRel);
+    if (!existsSync(bomAbs)) throw new PartsError(`no ${bomRel} to import`);
+    result = importBom(await readFile(bomAbs, 'utf8'));
+    source = 'bom-md';
+  }
+
+  if (!result.manifest || !result.json) {
+    throw new PartsError(`nothing was written; the import stopped on ${result.errors.length} problem(s):\n${result.errors.map((e) => `  - ${e}`).join('\n')}`);
+  }
+  const report = checkPartData(result.manifest);
+  const base: PartsImportResult = {
+    source,
+    manifestPath: manifestRel,
+    bomPath: bomRel,
+    parts: result.manifest.parts.length,
+    written: false,
+    backups: [],
+    notes: result.notes,
+    gaps: report.gaps,
+    errors: report.errors,
+    json: result.json,
+  };
+  if (opts.dryRun) return base;
+
+  const backups = await backUp(opts.repoRoot, [bomRel, manifestRel]);
+  await writeFile(path.join(opts.repoRoot, manifestRel), result.json, 'utf8');
+  await writeFile(path.join(opts.repoRoot, bomRel), renderManifest(result.manifest), 'utf8');
+  return { ...base, written: true, backups };
+}
+
+export interface PartsRenderResult {
+  bomPath: string;
+  /** False when BOM.md already was the render. */
+  changed: boolean;
+  backups: string[];
+}
+
+/** Re-render BOM.md from the manifest: the step after every edit to the manifest. */
+export async function runPartsRender(repoRoot: string): Promise<PartsRenderResult> {
+  const config = await loadConfig(repoRoot);
+  const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
+  const bomRel = path.join(config.docs, 'BOM.md');
+  const loaded = await loadManifest(path.join(repoRoot, config.docs));
+  if (loaded.state === 'absent') throw new PartsError(`no ${manifestRel}; run \`copperhead parts import\` to create it from BOM.md`);
+  if (loaded.state === 'invalid') throw new PartsError(`${manifestRel} is not a valid parts manifest (${invalidManifestDetail(loaded.findings)}); nothing was rendered`);
+  const rendered = renderManifest(loaded.manifest);
+  const bomAbs = path.join(repoRoot, bomRel);
+  if (existsSync(bomAbs) && canon(await readFile(bomAbs, 'utf8')) === canon(rendered)) return { bomPath: bomRel, changed: false, backups: [] };
+  // a BOM.md that differs from the render holds hand edits: keep a copy
+  const backups = await backUp(repoRoot, [bomRel]);
+  await writeFile(bomAbs, rendered, 'utf8');
+  return { bomPath: bomRel, changed: true, backups };
+}
+
+export interface PartsCheckResult {
+  ok: boolean;
+  manifestPath: string;
+  state: 'absent' | 'invalid' | 'ok';
+  version: number | null;
+  /** Why the file is not a manifest, when it is not. */
+  shapeFindings: ManifestFinding[];
+  errors: ManifestFinding[];
+  gaps: ManifestFinding[];
+  parts: PartRecord[];
+}
+
+/**
+ * The manifest's part data, judged as the export judges it. `ok` is false for
+ * a missing or unreadable manifest, wrong data, or missing data: the CI gate
+ * for "this BOM is ready to order". A version 1 manifest has no structured
+ * data to judge and is ok.
+ */
+export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult> {
+  const config = await loadConfig(repoRoot);
+  const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
+  const loaded = await loadManifest(path.join(repoRoot, config.docs));
+  if (loaded.state !== 'ok') {
+    return { ok: false, manifestPath: manifestRel, state: loaded.state, version: null, shapeFindings: loaded.state === 'invalid' ? loaded.findings : [], errors: [], gaps: [], parts: [] };
+  }
+  const report = checkPartData(loaded.manifest);
+  return {
+    ok: report.errors.length === 0 && report.gaps.length === 0,
+    manifestPath: manifestRel,
+    state: 'ok',
+    version: loaded.manifest.version,
+    shapeFindings: [],
+    errors: report.errors,
+    gaps: report.gaps,
+    parts: report.records,
+  };
+}

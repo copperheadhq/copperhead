@@ -26,6 +26,8 @@ With no subcommand, `copperhead` starts the interactive agent shell. Every comma
 | `sync` | Either | Verify phase no, resolve phase yes | Reconciles docs, files, and constraints. |
 | `draft` | [Design from a brief](/workflows/create-from-brief/) | No | Deterministically draws the schematic from `schematic.intent.json`. |
 | `score` | Either | No | Quantitative legibility score for the schematic (0-100, advisory). |
+| `export bom` | Either | No | Supplier order file (JLCPCB, DigiKey, Mouser) from the parts manifest or BOM.md. |
+| `parts` | Either | No | `import`, `check` and `render` the structured parts manifest `docs/parts.intent.json`. |
 | `pcb diff` | Either | No | What a layout candidate or later layout input changes on a board, one line per part. |
 | `pcb textconv` | Either | No | Prints a board one fact per line, so `git diff` shows layout changes readably. |
 
@@ -184,6 +186,44 @@ Regenerates the configured schematic deterministically from the netlist-intent I
 | --- | --- |
 | `0` | Drafted and written (also writes the vendored `sym-lib-cache/`, `sym-lib-table`, and a minimal `.kicad_pro` when absent). |
 | `1` | Intent validation failed; the numbered findings are printed and the previous schematic is untouched. |
+
+## `copperhead export bom`
+
+```bash
+copperhead export bom --supplier jlcpcb
+copperhead export bom --supplier digikey --boards 25 --spares 15
+copperhead export bom --supplier mouser --allow-incomplete
+```
+
+Writes `outputs/<supplier>-bom.csv` in the supplier's upload format. Deterministic, LLM-free, network-free. Parts come from `docs/parts.intent.json` when it exists (BOM.md must be its render), otherwise from `docs/BOM.md` with a note suggesting `parts import`. It refuses while BOM.md drifts.
+
+With a version 2 manifest the export also checks part data: wrong data (an unreadable rating, a malformed LCSC number, a category that does not fit the refdes, an unknown key) always refuses; a missing required field (manufacturer, a supplier part number, an alternate or `singleSource`, each spec the category requires) refuses unless `--allow-incomplete` is given, which exports with one `INCOMPLETE` warning per gap. `--json` adds the structured part records.
+
+| Option | Meaning |
+| --- | --- |
+| `--supplier <jlcpcb\|digikey\|mouser>` | Required. The format to write. |
+| `--boards <n>` / `--spares <percent>` | Order quantity (default 1 board, 10% spares; passives get at least 2 spare). |
+| `--include-unverified` | Include rows still flagged `UNVERIFIED` (never rows with no part number). |
+| `--allow-incomplete` | Export a version 2 manifest with missing required fields, warning for each. Never skips errors. |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Written. |
+| `1` | Nothing to export, drift, an invalid manifest, part-data errors, or missing required fields without `--allow-incomplete`. |
+
+## `copperhead parts`
+
+```bash
+copperhead parts import [--dry-run] [--force]
+copperhead parts check
+copperhead parts render
+```
+
+LLM-free and network-free.
+
+- `import` converts `docs/BOM.md`, or a version 1 manifest, into a version 2 `docs/parts.intent.json` and re-renders BOM.md. It reads ratings only where the reading is unambiguous and lists what it left for you; it splits grouped refdes rows; before writing, it checks that every supplier export orders exactly what it did before. It stops and writes nothing on an unreadable or repeated refdes, refuses to replace a version 2 or unreadable manifest without `--force`, and keeps the files it replaces under `.copperhead/backups/<time>/`. `--dry-run` prints the manifest and writes nothing.
+- `check` lists shape findings, part-data errors and missing required fields. Exit `0` when there are none, `1` otherwise.
+- `render` rewrites BOM.md from the manifest (backing up a hand-edited one) and leaves an up-to-date BOM.md alone.
 
 ## `copperhead pcb diff`
 

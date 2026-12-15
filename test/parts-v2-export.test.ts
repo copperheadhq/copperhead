@@ -1,0 +1,259 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { parseManifest, type PartsManifest } from '../src/kicad/parts/manifest.js';
+import { renderManifest } from '../src/kicad/parts/render.js';
+import { manifestRows } from '../src/kicad/parts/rows.js';
+import { buildExport, parseBom, SUPPLIERS } from '../src/kicad/bom-export.js';
+import { parseMarkdownTables } from '../src/memory/bom-table.js';
+import { runExportBom, emitCreateJlcpcbBom } from '../src/commands/export.js';
+import { runPartsRender } from '../src/commands/parts.js';
+import { configPath } from '../src/config.js';
+import { runInit } from '../src/memory/scaffold.js';
+import { tempFixtureRepo } from './helpers.js';
+
+// add-structured-part-specs, design D5: the supplier export reads the parts
+// manifest. Version 2 is gated on complete, correct part data; version 1 and
+// a repo with no manifest order exactly what they did before.
+
+function parse(obj: unknown): PartsManifest {
+  const { manifest, findings } = parseManifest(JSON.stringify(obj));
+  if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
+  return manifest;
+}
+
+/** A version 2 manifest exercising every row kind the export distinguishes. */
+const RICH = {
+  version: 2,
+  parts: [
+    {
+      ref: 'R1', value: '10k', category: 'resistor', manufacturer: 'Yageo', mpn: 'RC0603FR-0710KL', package: '0603', rationale: 'pullup | strap',
+      suppliers: [{ supplier: 'lcsc', partNumber: 'C25804' }, { supplier: 'digikey', partNumber: '311-10.0KHRCT-ND' }],
+      alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW060310K0FKEA' }], specs: { resistance: '10k', tolerance: '±1%', power: '0.1W' }, verified: true,
+    },
+    { ref: 'R2', value: '10k', manufacturer: 'yageo', mpn: 'rc0603fr-0710kl', package: '0603', verified: true },
+    { ref: 'C1', value: '100nF', package: '0402', suppliers: [{ supplier: 'jlcpcb', partNumber: 'c1525' }] },
+    { ref: 'C2', value: '100nF', package: '0402', suppliers: [{ supplier: 'lcsc', partNumber: 'C1525' }], verified: true },
+    { ref: 'U1', value: 'MCU8', category: 'ic', manufacturer: 'Acme', mpn: 'MCU8-SOIC', libId: 'L:MCU8', footprint: 'Package_SO:SOIC-8', singleSource: 'only Acme' },
+    { ref: 'BT1', value: '500mAh', manufacturer: 'PKCell', mpn: 'LP503035', offBoard: true, verified: true },
+    { ref: 'H1', value: 'MountingHole', footprint: 'MountingHole:MountingHole_3.2mm_M3', noPart: true },
+  ],
+};
+
+describe('version 2 render (BOM.md as the manifest\'s view)', () => {
+  const md = renderManifest(parse(RICH));
+
+  it('keeps the version 1 columns first and appends the structured ones', () => {
+    expect(md).toContain('| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |');
+    expect(md).toContain('| R1 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | pullup \\| strap | Device:R | Yageo | C25804 | resistor | resistance 10k · tolerance ±1% · power 0.1W | Vishay CRCW060310K0FKEA |');
+  });
+
+  it('marks an inferred category, a single source, an unverified LCSC-only part, off-board and no-part', () => {
+    expect(md).toMatch(/\| R2 \|.*\| resistor \(inferred\) \|/);
+    expect(md).toMatch(/\| U1 \|.*\(single source: only Acme\) \|/);
+    expect(md).toMatch(/\| C1 \| 100nF \|.*\|  \|  \| Device:C \|  \| C1525 \(UNVERIFIED\) \|/);
+    expect(md).toMatch(/\| C2 \|.*\| C1525 \|/);
+    expect(md).toMatch(/\| BT1 \| 500mAh \| \(off-board\) \|/);
+    expect(md).toMatch(/\| H1 \|.*\| \(no part\) \|/);
+  });
+
+  it('is deterministic: spec key order in the JSON does not change the render', () => {
+    const reordered = structuredClone(RICH);
+    reordered.parts[0]!.specs = { power: '0.1W', resistance: '10k', tolerance: '±1%' };
+    expect(renderManifest(parse(reordered))).toBe(md);
+    expect(renderManifest(parse(RICH))).toBe(md);
+  });
+
+  it('reads back with the escaped pipe kept inside its cell (every row has the header\'s cell count)', () => {
+    const rows = parseMarkdownTables(md).filter((r) => r.cells.length > 4);
+    for (const r of rows) expect(r.cells).toHaveLength(11);
+    expect(rows.find((r) => r.cells[0] === 'R1')!.cells[4]).toBe('pullup | strap');
+  });
+});
+
+describe('export rows: the manifest and its render agree', () => {
+  it('gives the same rows from the version 2 manifest as from parsing its render', () => {
+    const m = parse(RICH);
+    expect(manifestRows(m)).toEqual(parseBom(renderManifest(m)));
+  });
+
+  it('gives the same CSVs either way, for every supplier and unverified mode', () => {
+    const m = parse(RICH);
+    for (const s of SUPPLIERS) {
+      for (const includeUnverified of [false, true]) {
+        const opts = { boards: 3, spares: 10, includeUnverified };
+        expect(buildExport(manifestRows(m), s, opts).csv).toBe(buildExport(parseBom(renderManifest(m)), s, opts).csv);
+      }
+    }
+  });
+
+  it('groups case-variant MPNs, keeps an LCSC-only part on JLCPCB, and leaves off-board and no-part where they belong', () => {
+    const m = parse(RICH);
+    const jlc = buildExport(manifestRows(m), 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false });
+    expect(jlc.csv).toBe(
+      ['Comment,Designator,Footprint,LCSC Part #', '100nF,C2,Capacitor_SMD:C_0402_1005Metric,C1525', '10k,R1,Resistor_SMD:R_0603_1608Metric,C25804', '10k,R2,Resistor_SMD:R_0603_1608Metric,', ''].join('\n'),
+    );
+    expect(jlc.excluded.map((e) => `${e.row.refdes}:${e.reason}`)).toEqual(['C1:UNVERIFIED', 'U1:UNVERIFIED', 'BT1:off-board', 'H1:board feature']);
+    const dk = buildExport(manifestRows(m), 'digikey', { boards: 1, spares: 10, includeUnverified: false });
+    expect(dk.csv).toContain('RC0603FR-0710KL,Yageo,4,"R1,R2"');
+    expect(dk.csv).toContain('LP503035,PKCell,2,BT1');
+  });
+});
+
+describe('export bom end to end', () => {
+  let cleanup: (() => Promise<void>) | null = null;
+  afterEach(async () => {
+    if (cleanup) await cleanup();
+    cleanup = null;
+  });
+
+  /** The open-key fixture's three parts (drift-clean against its schematic), complete, version 2. */
+  const COMPLETE = {
+    version: 2,
+    parts: [
+      {
+        ref: 'R1', value: '10k', manufacturer: 'Yageo', mpn: 'RC0603FR-0710KL', footprint: 'Resistor_SMD:R_0603_1608Metric',
+        suppliers: [{ supplier: 'lcsc', partNumber: 'C25804' }], alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW060310K0FKEA' }],
+        specs: { resistance: '10k', tolerance: '±1%', power: '0.1W' }, verified: true,
+      },
+      {
+        ref: 'R2', value: '1k', manufacturer: 'Yageo', mpn: 'RC0603FR-071KL', footprint: 'Resistor_SMD:R_0603_1608Metric',
+        suppliers: [{ supplier: 'lcsc', partNumber: 'C21190' }], alternates: [{ manufacturer: 'Vishay', mpn: 'CRCW06031K00FKEA' }],
+        specs: { resistance: '1k', tolerance: '±1%', power: '0.1W' }, verified: true,
+      },
+      {
+        ref: 'U1', value: 'ESP32-S3-MINI', category: 'ic', manufacturer: 'Espressif', mpn: 'ESP32-S3-MINI-1-N8', footprint: 'RF_Module:ESP32-S3-MINI-1',
+        suppliers: [{ supplier: 'lcsc', partNumber: 'C2913202' }], singleSource: 'Espressif module', verified: true,
+      },
+    ],
+  };
+
+  async function repoWith(manifest: unknown | null, opts: { schematic?: boolean } = {}): Promise<string> {
+    const t = await tempFixtureRepo();
+    cleanup = t.cleanup;
+    await runInit({ repoRoot: t.repo, installHooks: false });
+    if (opts.schematic === false) {
+      const file = configPath(t.repo);
+      const config = JSON.parse(await readFile(file, 'utf8'));
+      await writeFile(file, JSON.stringify({ ...config, schematic: null }));
+    }
+    if (manifest !== null) {
+      await writeFile(path.join(t.repo, 'docs', 'parts.intent.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest, null, 2));
+      if (typeof manifest !== 'string') await runPartsRender(t.repo);
+    }
+    return t.repo;
+  }
+  const exp = (repoRoot: string, extra: Record<string, unknown> = {}) =>
+    runExportBom({ repoRoot, supplier: 'digikey', boards: 1, spares: 10, includeUnverified: false, ...extra });
+
+  it('exports a complete version 2 manifest from its structured data', async () => {
+    const repo = await repoWith(COMPLETE);
+    const res = await exp(repo);
+    expect(res.source).toBe('manifest');
+    expect(res.manifestVersion).toBe(2);
+    expect(res.warnings).toEqual([]);
+    expect(res.csv).toBe(
+      ['Manufacturer Part Number,Manufacturer,Quantity,Customer Reference', 'RC0603FR-0710KL,Yageo,3,R1', 'RC0603FR-071KL,Yageo,3,R2', 'ESP32-S3-MINI-1-N8,Espressif,2,U1', ''].join('\n'),
+    );
+    expect(res.parts!.map((p) => [p.ref, p.category, p.lcsc])).toEqual([['R1', 'resistor', 'C25804'], ['R2', 'resistor', 'C21190'], ['U1', 'ic', 'C2913202']]);
+    const jlc = await exp(repo, { supplier: 'jlcpcb' });
+    expect(jlc.csv).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
+  });
+
+  it('refuses a version 2 manifest with gaps, listing every one, and writes no file', async () => {
+    const m = structuredClone(COMPLETE);
+    delete (m.parts[0] as Record<string, unknown>).manufacturer;
+    delete (m.parts[1]!.specs as Record<string, string>).power;
+    const repo = await repoWith(m);
+    const err = await exp(repo).then(() => null, (e: Error) => e.message);
+    expect(err).toMatch(/is missing 2 required field\(s\); fill them in, or re-run with --allow-incomplete/);
+    expect(err).toContain('R1: no "manufacturer"');
+    expect(err).toContain('R2: no specs.power (rated power)');
+    expect(existsSync(path.join(repo, 'outputs', 'digikey-bom.csv'))).toBe(false);
+  });
+
+  it('exports with --allow-incomplete, one INCOMPLETE warning per gap', async () => {
+    const m = structuredClone(COMPLETE);
+    delete (m.parts[0] as Record<string, unknown>).manufacturer;
+    const repo = await repoWith(m);
+    const res = await exp(repo, { allowIncomplete: true });
+    expect(res.warnings).toEqual(['INCOMPLETE (--allow-incomplete): R1: no "manufacturer"; name who makes the part (it goes on the distributor carts)']);
+    expect(res.csv).toContain('RC0603FR-0710KL,,3,R1');
+  });
+
+  it('refuses wrong data even with --allow-incomplete', async () => {
+    const m = structuredClone(COMPLETE);
+    (m.parts[0]!.specs as Record<string, string>).power = 'a lot';
+    m.parts[1]!.suppliers = [{ supplier: 'lcsc', partNumber: 'TBD' }];
+    const repo = await repoWith(m);
+    const err = await exp(repo, { allowIncomplete: true }).then(() => null, (e: Error) => e.message);
+    expect(err).toMatch(/has 2 part data error\(s\); fix them before ordering \(--allow-incomplete does not skip these\)/);
+    expect(err).toContain('R1: specs.power');
+    expect(err).toContain('R2: lcsc part number "TBD" is not an LCSC number');
+  });
+
+  it('refuses an unreadable manifest rather than falling back to BOM.md', async () => {
+    const repo = await repoWith(null);
+    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), '{"version": 2, "parts": [');
+    const err = await exp(repo).then(() => null, (e: Error) => e.message);
+    expect(err).toMatch(/parts\.intent\.json is not a valid parts manifest \(parts manifest is not valid JSON/);
+  });
+
+  it.each([true, false])('refuses a hand-edited BOM.md (schematic configured: %s)', async (schematic) => {
+    const repo = await repoWith(COMPLETE, { schematic });
+    const bom = path.join(repo, 'docs', 'BOM.md');
+    await writeFile(bom, (await readFile(bom, 'utf8')).replace('RC0603FR-071KL', 'RC0603JR-071KL'));
+    const err = await exp(repo).then(() => null, (e: Error) => e.message);
+    expect(err).toMatch(/BOM\.md drifts; edit docs\/parts\.intent\.json \(never BOM\.md, which is its render\), run `copperhead parts render`/);
+    expect(err).toContain('R2 MPN RC0603JR-071KL');
+  });
+
+  it('keeps the BOM.md path in a repo with no manifest: same CSV, plus a migration note', async () => {
+    const repo = await repoWith(null);
+    const bom = await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8');
+    const res = await exp(repo);
+    expect(res.source).toBe('bom-md');
+    expect(res.parts).toBeNull();
+    expect(res.csv).toBe(buildExport(parseBom(bom), 'digikey', { boards: 1, spares: 10, includeUnverified: false }).csv);
+    expect(res.warnings[0]).toMatch(/^NOTE: exported from BOM\.md because there is no docs\/parts\.intent\.json; run `copperhead parts import`/);
+  });
+
+  it('exports a version 1 manifest exactly as its BOM.md render, with no completeness gate', async () => {
+    const v1 = { version: 1, parts: COMPLETE.parts.map(({ ref, value, mpn, footprint, verified }) => ({ ref, value, mpn, footprint, verified })) };
+    const repo = await repoWith(v1);
+    const bom = await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8');
+    for (const supplier of SUPPLIERS) {
+      const res = await exp(repo, { supplier });
+      expect(res.source).toBe('manifest');
+      expect(res.manifestVersion).toBe(1);
+      expect(res.csv).toBe(buildExport(parseBom(bom), supplier, { boards: 1, spares: 10, includeUnverified: false }).csv);
+    }
+  });
+
+  it('makes zero network calls exporting a version 2 manifest', async () => {
+    const repo = await repoWith(COMPLETE);
+    const originalFetch = globalThis.fetch;
+    let fetched = false;
+    globalThis.fetch = (async () => {
+      fetched = true;
+      throw new Error('network access attempted during export');
+    }) as typeof fetch;
+    try {
+      await exp(repo);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    expect(fetched).toBe(false);
+  });
+
+  it('the create pipeline\'s JLCPCB emit never throws on an incomplete manifest, and falls back to BOM.md on an unreadable one', async () => {
+    const m = structuredClone(COMPLETE);
+    delete (m.parts[0] as Record<string, unknown>).manufacturer;
+    const repo = await repoWith(m);
+    const out = await emitCreateJlcpcbBom(repo);
+    expect(await readFile(path.join(repo, out!), 'utf8')).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
+    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), 'not json');
+    await expect(emitCreateJlcpcbBom(repo)).resolves.toBe(path.join('outputs', 'jlcpcb-bom.csv'));
+  });
+});

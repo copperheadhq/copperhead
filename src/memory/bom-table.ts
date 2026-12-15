@@ -16,11 +16,11 @@ export interface TableRow {
    * doc may legitimately be written either way.
    */
   function splitRow(line: string): string[] {
-    return line
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
+    // `\|` is a literal pipe inside a cell (GFM), which is how the manifest
+    // renderer escapes one: splitting on it would shift every later cell.
+    let s = line.replace(/^\|/, '');
+    if (/(?<!\\)\|$/.test(s)) s = s.slice(0, -1);
+    return s.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
   }
 
   /** `|---|:--:|` and friends: the row separating a header from its data. */

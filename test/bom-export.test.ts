@@ -239,6 +239,22 @@ describe('export command end-to-end (supplier-bom-export)', () => {
     expect(existsSync(path.join(repo, 'outputs', 'digikey-bom.csv'))).toBe(false);
   });
 
+  it('exports a BOM.md whose base columns are reordered (drift reads columns by header, not position)', async () => {
+    const t = await tempFixtureRepo();
+    cleanup = t.cleanup;
+    await runInit({ repoRoot: t.repo, installHooks: false });
+    const reordered = `| MPN | Footprint | Value | Refdes | Manufacturer | LCSC |
+|---|---|---|---|---|---|
+| RC0603FR-0710KL | Resistor_SMD:R_0603_1608Metric | 10k | R1 | Yageo | C25804 |
+| RC0603FR-071KL | Resistor_SMD:R_0603_1608Metric | 1k | R2 | Yageo | C21190 |
+| ESP32-S3-MINI-1-N8 | RF_Module:ESP32-S3-MINI-1 | ESP32-S3-MINI | U1 | Espressif | C2913202 |
+`;
+    await writeFile(path.join(t.repo, 'docs', 'BOM.md'), reordered, 'utf8');
+    const res = await runExportBom({ repoRoot: t.repo, supplier: 'jlcpcb', boards: 1, spares: 10, includeUnverified: false });
+    expect(res.csv).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
+    expect(res.included.map((r) => r.refdes)).toEqual(['R1', 'R2', 'U1']);
+  });
+
   it('errors when there is no BOM.md to export', async () => {
     const t = await tempFixtureRepo();
     cleanup = t.cleanup;

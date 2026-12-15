@@ -18,6 +18,7 @@ import { checkPinsAgainstPads } from './pads.js';
 import { isPassivePrefix, knownPackages, passiveDefault } from './passives.js';
 import { refPrefix, type ManifestFinding, type PartsManifest } from './manifest.js';
 import { resolveParts, type ResolvedPart as BaseResolvedPart } from './resolve.js';
+import { checkPartData } from './data.js';
 
 export { resolveParts } from './resolve.js';
 
@@ -187,6 +188,11 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
       add(s.ref, `substitution for ${s.ref}: "chosen" is ${JSON.stringify(s.chosen)} but the entry carries value ${JSON.stringify(p.value)}${p.mpn ? `, mpn ${JSON.stringify(p.mpn)}` : ''}; they must agree`);
     }
   }
+
+  // version 2 part data that is wrong (an unknown category, a spec with no
+  // unit, an LCSC number that is not one) is refused here as anywhere else;
+  // data that is merely missing is the export's gate, not the stage's
+  if (manifest.version >= 2) for (const f of checkPartData(manifest).errors) add(f.ref, f.detail);
 
   // coverage the other way: a heading with no part is reported, not refused
   // (an "Overview" heading is legitimately empty; a large manifest written per

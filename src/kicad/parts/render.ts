@@ -14,6 +14,8 @@ import path from 'node:path';
 import { OFF_BOARD_MARKER, NO_PART_MARKER, parseBomTable, normalizeValue, normalizeFootprint } from '../../memory/bom-table.js';
 import { MANIFEST_FILENAME, type PartsManifest, type Substitution } from './manifest.js';
 import { resolveParts, loadManifest, invalidManifestDetail, type ResolvedPart } from './resolve.js';
+import { checkPartData, type PartRecord } from './data.js';
+import { REGISTRY } from './categories.js';
 
 export { readManifest, manifestPath } from './resolve.js';
 
@@ -37,8 +39,64 @@ export function renderBom(parts: ResolvedPart[], substitutions: Substitution[] =
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * A version 2 render: the version 1 columns, unchanged and in order, then the
+ * structured data appended (Manufacturer, LCSC, Category, Specs, Alternates),
+ * so every positional reader of the first columns still reads the same cells
+ * and the supplier export's header reader picks up Manufacturer and LCSC.
+ *
+ * The UNVERIFIED flag travels on the MPN cell, or on the LCSC cell for a part
+ * ordered by LCSC number alone, so a reader of this file and the export of
+ * the manifest flag the same rows.
+ */
+export function renderBomV2(parts: ResolvedPart[], records: PartRecord[], manifest: PartsManifest): string {
+  const lines = [
+    '# BOM',
+    '',
+    RENDER_HEADER,
+    '',
+    '| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  const entries = new Map(manifest.parts.map((e) => [e.ref, e]));
+  for (const [i, p] of parts.entries()) {
+    const rec = records[i]!;
+    const entry = entries.get(p.ref)!;
+    const footprint = p.offBoard ? OFF_BOARD_MARKER : cell(p.footprint);
+    const flag = !p.verified && !p.noPart;
+    const mpn = p.noPart ? NO_PART_MARKER : p.mpn ? (flag ? `${cell(p.mpn)} (UNVERIFIED)` : cell(p.mpn)) : '';
+    const lcsc = rec.lcsc ? (flag && !p.mpn ? `${rec.lcsc} (UNVERIFIED)` : rec.lcsc) : '';
+    const symbol = p.offBoard ? '' : cell(p.libId);
+    // the category as the manifest states it, or as inferred (marked), so a reader sees which
+    const category = entry.category ?? (rec.category ? `${rec.category} (inferred)` : '');
+    const alternates = rec.singleSource
+      ? `(single source: ${cell(rec.singleSource)})`
+      : rec.alternates.map((a) => `${cell(a.manufacturer)} ${cell(a.mpn)}`).join('; ');
+    lines.push(
+      `| ${cell(p.ref)} | ${cell(p.value)} | ${footprint} | ${mpn} | ${cell(p.rationale)} | ${symbol} | ${cell(entry.manufacturer)} | ${lcsc} | ${cell(category)} | ${specsCell(entry.specs ?? {}, rec)} | ${alternates} |`,
+    );
+  }
+  const substitutions = manifest.substitutions ?? [];
+  if (substitutions.length) {
+    lines.push('', '## Substitutions', '', '| Part | Wanted | Chosen | Reason |', '| --- | --- | --- | --- |');
+    for (const s of substitutions) lines.push(`| ${cell(s.ref)} | ${cell(s.wanted)} | ${cell(s.chosen)} | ${cell(s.reason)} |`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Specs as written, `name value`, in the registry's field order and then any other key alphabetically: deterministic. */
+function specsCell(specs: Record<string, string>, rec: PartRecord): string {
+  const order = rec.category ? [...REGISTRY[rec.category].required, ...REGISTRY[rec.category].optional].map((f) => f.name) : [];
+  const keys = Object.keys(specs);
+  const known = order.filter((k) => keys.includes(k));
+  const rest = keys.filter((k) => !order.includes(k)).sort();
+  return [...known, ...rest].map((k) => `${cell(k)} ${cell(specs[k])}`).join(' · ');
+}
+
 export function renderManifest(manifest: PartsManifest): string {
-  return renderBom(resolveParts(manifest), manifest.substitutions ?? []);
+  const parts = resolveParts(manifest);
+  if (manifest.version >= 2) return renderBomV2(parts, checkPartData(manifest).records, manifest);
+  return renderBom(parts, manifest.substitutions ?? []);
 }
 
 /** Line-ending and trailing-whitespace insensitive equality for the drift comparison. */
