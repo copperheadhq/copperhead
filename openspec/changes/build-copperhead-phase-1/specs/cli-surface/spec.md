@@ -28,6 +28,25 @@ The `copperhead` CLI SHALL provide the commands `create --brief <file>`, `init [
 - **WHEN** `check` runs on a schematic with an unconnected pin
 - **THEN** it exits non-zero and prints the violation with its sheet and location
 
+### Requirement: Interactive shell commands and narrow terminals
+In the interactive shell, `/check` SHALL NOT report "all green" under an error-severity legibility finding, `/model <id>` SHALL switch to a known id and refuse any other, and the startup banner and idle footer SHALL fit the terminal width.
+
+#### Scenario: Check passes the gates with a legibility error
+- **WHEN** `/check` finds ERC, DRC and drift clean and an error-severity legibility finding
+- **THEN** the summary line says the gates passed and counts the legibility errors, and the gate result is unchanged
+
+#### Scenario: Model named on the command line
+- **WHEN** `/model gpt-5`, a `chatgpt-*` or `ft:` id, or a prefixed id such as `claude-code:<model>` is entered
+- **THEN** the session switches to it without opening the picker
+
+#### Scenario: Unknown model name
+- **WHEN** `/model bogus`, or a prefix with no model after it such as `codex:`, is entered
+- **THEN** the shell refuses it, lists the choices, and keeps the current model
+
+#### Scenario: Narrow terminal
+- **WHEN** the shell starts in a 40-column terminal
+- **THEN** no banner row wraps, and the idle footer keeps the quit key whole
+
 ### Requirement: JSON output mode
 With `--json`, commands SHALL emit machine-readable results with stable keys.
 

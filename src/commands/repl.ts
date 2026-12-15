@@ -16,11 +16,11 @@ import { loadConfig } from '../config.js';
 import { branchName, headCommit, isDirty, isGitRepo, uncommittedCount } from '../util/git.js';
 import { shortPath } from '../util/paths.js';
 import { redactSecrets } from '../util/redact.js';
-import { pickModel, type SelectItem } from '../util/select.js';
+import { MODEL_CHOICES, pickModel, type SelectItem } from '../util/select.js';
 import { KeyReader, PASTE_OFF, PASTE_ON, promptWithSlashHints } from '../util/live-prompt.js';
 import { TerminalDock } from '../util/dock.js';
 import { DockRenderer } from '../agent/dock-renderer.js';
-import { callout } from '../agent/box.js';
+import { callout, truncateVisible, visibleWidth } from '../agent/box.js';
 import { runCheck } from './check.js';
 import { demoTourText } from './demo.js';
 import {
@@ -208,22 +208,81 @@ function metaRow(label: string, value: string): string {
   return `  ${dim(label.padEnd(10))} ${value}`;
 }
 
-/** Exported for tests. Claude Code-style lockup: mark left, three meta lines right. */
-export function banner(opts: ReplOptions): string[] {
+/** The idle footer hint: the fullest wording that fits `width`, so the quit key is never cut off. */
+export function idleHint(width = Infinity): string {
+  const quit = 'ctrl+c twice to quit';
+  const fits = [`/ for commands · pgup history · ${quit}`, `/ for commands · ${quit}`];
+  // Two columns of indent and the empty last column.
+  return fits.find((h) => visibleWidth(h) <= width - 3) ?? quit;
+}
+
+/** The longest tail of `text` that fits `width` columns, marked with a leading ellipsis. */
+function keepTail(text: string, width: number): string {
+  if (visibleWidth(text) <= width) return text;
+  const chars = [...text];
+  while (chars.length && visibleWidth(chars.join('')) >= width) chars.shift();
+  return `…${chars.join('')}`;
+}
+
+/** Word-wrap plain text to `width` columns; a word longer than that is split. */
+function wrapWords(text: string, width: number): string[] {
+  const rows: string[] = [];
+  let row = '';
+  for (const word of text.trim().split(' ')) {
+    const next = row ? `${row} ${word}` : word;
+    if (visibleWidth(next) <= width) {
+      row = next;
+      continue;
+    }
+    if (row) rows.push(row);
+    row = word;
+    while (visibleWidth(row) > width) {
+      rows.push(row.slice(0, width));
+      row = row.slice(width);
+    }
+  }
+  return [...rows, row];
+}
+
+/**
+ * Whether `/model <name>` may switch to `name`. The provider factory hands any
+ * unrecognised id to OpenAI, so a typo is refused here instead.
+ */
+function isKnownModel(name: string): boolean {
+  return (
+    MODEL_CHOICES.some((c) => c.value === name) ||
+    /^(codex|claude-code|cursor|compat):\S+$/.test(name) ||
+    /^(claude|gpt-|chatgpt-|o\d)[\w.-]*$/.test(name) ||
+    // OpenAI fine-tunes: ft:<base>:<org>:<suffix>:<id>.
+    /^ft:\S+$/.test(name)
+  );
+}
+
+/**
+ * Exported for tests. Claude Code-style lockup: mark left, three meta lines right.
+ * With a terminal `width`, every row stays inside it so nothing wraps into the mark.
+ */
+export function banner(opts: ReplOptions, width = Infinity): string[] {
   const repo = shortPath(path.resolve(opts.repoRoot));
   const mark = fiducialMark();
+  // The last column is left empty: writing into it makes some terminals wrap.
+  const room = Math.max(1, width - 1 - Math.max(...mark.map(visibleWidth)) - 2);
+  const model = `${opts.model} via ${opts.modelSource}`;
+  const withKicad = `${model} · kicad-cli ${opts.kicadCliVersion}`;
   const info = [
-    `${bold('copperhead')} ${dim(`v${opts.version}`)}`,
-    dim(`${opts.model} via ${opts.modelSource} · kicad-cli ${opts.kicadCliVersion}`),
-    dim(repo),
+    truncateVisible(`${bold('copperhead')} ${dim(`v${opts.version}`)}`, room),
+    dim(truncateVisible(visibleWidth(withKicad) <= room ? withKicad : model, room)),
+    dim(keepTail(repo, room)),
   ];
   const lines = ['', ...mark.map((m, i) => `${copper(m)}  ${info[i]!}`), ''];
   if (!existsSync(path.join(path.resolve(opts.repoRoot), '.copperhead'))) {
+    // Five columns go to the callout's bar, the body's indent and the empty last column.
+    const fit = (text: string): string[] => wrapWords(text, Math.max(1, width - 5));
     lines.push(
       ...callout('info', 'New repository?', [
-        ' `copperhead init` scaffolds docs/ from an existing schematic',
-        ' `copperhead demo` runs the USB-C breakout create pipeline',
-        copper('Docs: https://docs.copperhead.sh'),
+        ...fit('`copperhead init` scaffolds docs/ from an existing schematic').map((l) => ` ${l}`),
+        ...fit('`copperhead demo` runs the USB-C breakout create pipeline').map((l) => ` ${l}`),
+        ...fit('Docs: https://docs.copperhead.sh').map(copper),
       ]),
       '',
     );
@@ -353,7 +412,11 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     opts.runCheckCmd ??
     (async () => {
       const res = await runCheck(opts.repoRoot, log);
-      log(res.ok ? ok('check: all green') : warn('check: failures reported above'));
+      // Legibility does not gate `res.ok`, but "all green" under an [error] line contradicts the report.
+      const errors = res.legibility?.counts.error ?? 0;
+      if (!res.ok) log(warn('check: failures reported above'));
+      else if (errors) log(warn(`check: gates passed, but ${errors} error-severity legibility finding${errors === 1 ? '' : 's'} above`));
+      else log(ok('check: all green'));
     });
 
   if (!tty) {
@@ -398,7 +461,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   // animation plays in place once the prompt is up. First run in a repo
   // (no .copperhead/ yet) uses the slow, recordable timing.
   const firstRun = !existsSync(path.join(path.resolve(opts.repoRoot), '.copperhead'));
-  for (const line of banner(opts)) log(line);
+  for (const line of banner(opts, (output as NodeJS.WriteStream).columns)) log(line);
 
   let turns = 0;
   const handleRequest = async (request: string): Promise<void> => {
@@ -460,19 +523,24 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     }
     if (cmd === '/clear' || cmd === '/cls') {
       (output as NodeJS.WritableStream).write('\x1b[2J\x1b[H');
-      for (const line of banner(opts)) log(line);
+      for (const line of banner(opts, (output as NodeJS.WriteStream).columns)) log(line);
       return 'continue';
     }
     if (cmd === '/model') {
-      // Claude Code-style option picker: switch the session model in place.
+      // `/model <id>` switches directly; bare `/model` opens the option picker.
       log('');
-      const chosen = await pickModel({
-        output: output as NodeJS.WriteStream,
-        keys: sessionKeys(),
-      });
+      const named = args.trim();
+      if (named && !isKnownModel(named)) {
+        const choices = MODEL_CHOICES.map((c) => c.value).join(', ');
+        log(err(`  unknown model "${named}"`));
+        log(dim(`  use ${choices}, or an id such as claude-code:<model>`));
+        log('');
+        return 'continue';
+      }
+      const chosen = named || (await pickModel({ output: output as NodeJS.WriteStream, keys: sessionKeys() }));
       if (chosen && chosen !== opts.model) {
         opts.model = chosen;
-        opts.modelSource = 'picker';
+        opts.modelSource = named ? 'command' : 'picker';
         log(ok(`  model switched to ${chosen}`));
       } else {
         log(metaRow('model', `${opts.model}  ${dim(`via ${opts.modelSource}`)}`));
@@ -623,7 +691,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       dock,
       placeholder: `Try "${example}"`,
       status: () => ({
-        left: dim('/ for commands · pgup history · ctrl+c twice to quit'),
+        left: dim(idleHint((output as NodeJS.WriteStream).columns)),
         right: dim(`In ${path.basename(path.resolve(opts.repoRoot))}`),
       }),
       meta: metaLine,
