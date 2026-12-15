@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
@@ -56,6 +56,36 @@ describe('stage commits leave the run logs and .env out (bug 3)', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps .env and the run logs out even when .gitignore cannot be written', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const ignore = path.join(repo, '.gitignore');
+    try {
+      await writeFile(ignore, 'build/\n', 'utf8');
+      await execa('git', ['add', '.gitignore'], { cwd: repo });
+      await execa('git', ['commit', '-qm', 'ignore'], { cwd: repo });
+      await chmod(ignore, 0o444);
+      await mkdir(path.join(repo, '.copperhead', 'runs', 'r1'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'runs', 'r1', 'summary.md'), 'run\n', 'utf8');
+      await writeFile(path.join(repo, '.env'), 'OPENAI_API_KEY=not-a-real-key\n', 'utf8');
+      await writeFile(path.join(repo, 'notes.md'), 'a design change\n', 'utf8');
+      await commitAll(repo, 'do: change');
+      expect(await readFile(ignore, 'utf8')).toBe('build/\n');
+      const tracked = (await execa('git', ['ls-files'], { cwd: repo })).stdout.split('\n');
+      expect(tracked).toContain('notes.md');
+      expect(tracked.filter((f) => f.startsWith('.copperhead/runs/') || f === '.env')).toEqual([]);
+      // and a .env the user tracks on purpose is still committed as they changed it
+      await chmod(ignore, 0o644);
+      await execa('git', ['add', '-f', '.env'], { cwd: repo });
+      await execa('git', ['commit', '-qm', 'track env on purpose'], { cwd: repo });
+      await writeFile(path.join(repo, '.env'), 'OPENAI_API_KEY=changed\n', 'utf8');
+      await commitAll(repo, 'do: again');
+      expect((await execa('git', ['show', 'HEAD:.env'], { cwd: repo })).stdout).toBe('OPENAI_API_KEY=changed');
+    } finally {
+      await chmod(ignore, 0o644).catch(() => {});
+      await cleanup();
+    }
+  });
+
   it('init writes the ignore lines, once', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
@@ -76,13 +106,18 @@ describe('a run refuses up front when git cannot commit (bug 4)', () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'ch-ident-'));
     try {
       await execa('git', ['init', '-q'], { cwd: dir });
+      // a repo-local identity, so the first check does not depend on the host's
+      await execa('git', ['config', 'user.name', 'T'], { cwd: dir });
+      await execa('git', ['config', 'user.email', 't@example.com'], { cwd: dir });
       await writeFile(path.join(dir, 'a.txt'), 'a', 'utf8');
       await execa('git', ['add', '-A'], { cwd: dir });
-      await execa('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init'], { cwd: dir });
+      await execa('git', ['commit', '-qm', 'init'], { cwd: dir });
       expect(await commitIdentityProblem(dir)).toBeNull();
 
+      await execa('git', ['config', '--unset', 'user.name'], { cwd: dir });
+      await execa('git', ['config', '--unset', 'user.email'], { cwd: dir });
       noIdentity(dir);
-      expect(await commitIdentityProblem(dir)).toMatch(/email/i);
+      expect(await commitIdentityProblem(dir)).toMatch(/email|ident/i);
       const err = await gitPreflight(dir).then(() => null, (e: Error) => e);
       expect(err?.message).toMatch(/git cannot make a commit here/);
       expect(err?.message).toMatch(/git config --global user\.email/);

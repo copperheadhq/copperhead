@@ -484,9 +484,24 @@ export async function uncommittedCount(repo: string): Promise<number> {
   return status ? status.split('\n').length : 0;
 }
 
+/**
+ * Untracked files under `.env` and `.copperhead/runs/` that `.gitignore` does
+ * not cover. Empty once ensureIgnored has written its lines; not when it could
+ * not (a read-only `.gitignore`, say), which it never reports.
+ */
+async function unignoredSecrets(repo: string): Promise<string[]> {
+  const out = await git(repo, ['ls-files', '--others', '--exclude-standard', '--', '.env', '.copperhead/runs']);
+  return out.split('\n').filter(Boolean);
+}
+
 export async function commitAll(repo: string, message: string): Promise<string> {
   await ensureIgnored(repo, GIT_ADD_EXCLUDES);
+  // the ignore lines are best-effort, so the commit itself keeps a new .env or
+  // run log out: they are unstaged after `add -A` (an exclude pathspec would
+  // also skip a copy the user deliberately tracks)
+  const keepOut = await unignoredSecrets(repo);
   await git(repo, ['add', '-A']);
+  if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
   await git(repo, ['commit', '-m', message]);
   return git(repo, ['rev-parse', 'HEAD']);
 }
