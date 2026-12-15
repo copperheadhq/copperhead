@@ -1,5 +1,7 @@
 # add-part-research-tools: Design
 
+> **Status (2026-12-14):** D1, D3, D7, D8 and D9 were amended by add-part-verification (PR #585), which builds the egress module and the redaction rules, owns part status and lifecycle, and records which supplier data may be committed. The rest predates the version 2 parts manifest and needs a refresh against it before implementation.
+
 ## Context
 
 Phase 1 ships with a hard "no network tools" rail (SPEC.md §7): the agent designs from trained knowledge, flags every new part `UNVERIFIED`, and cites datasheets it never fetched. This change opens a narrow, auditable network surface so `do`/`create` can ground part selection in real data, while `check` stays contractually LLM-free and network-free (AC-2.1). Phase-1 architecture this builds on: the tool families in `src/agent/tools.ts`, the constraint registry with `source`/`affects` dual-write (design.md D-series of build-copperhead-phase-1), the obligations ledger, and transcript writing with redaction.
@@ -18,21 +20,23 @@ Phase 1 ships with a hard "no network tools" rail (SPEC.md §7): the agent desig
 - No live network calls in `check`/`verify`, ever; it reads cached snapshots only
 - No scraping of arbitrary web pages; `web_search` returns metadata (title, URL, snippet), and full-content fetching is limited to datasheet PDFs from allowlisted hosts
 - No automated ordering, cart, or BOM-push integrations (still Phase 3)
-- No claim that `VERIFIED(datasheet)` equals engineer sign-off; it means "key parameters confirmed against the cited cached document"
+- No part status of its own: a passing datasheet citation is evidence, not a verdict (D8)
 
 ## Decisions
 
 ### D1. Single egress module enforces the boundary
 
-All network I/O lives in `src/research/net.ts`; it is the only module allowed to use `fetch`. It enforces the host allowlist (from config, with a shipped default list of supplier and manufacturer domains), re-validates the host after every redirect, applies timeouts and a response size cap, and appends every request (method, URL, status, bytes, duration) to the run transcript's network log. Research tool implementations may only import the egress module, and `src/kicad/`, `src/memory/`, and the `check` command path have a lint/test rule forbidding any import of `src/research/`. Alternative considered: per-tool fetch with a shared helper; rejected because the boundary must be provable by a single choke point, mirroring how spec gating makes edit tools structurally absent rather than discouraged.
+All network I/O lives in `src/research/net.ts`; it is the only module allowed to use `fetch`. add-part-verification builds it (its D13) for `parts verify`, with named profiles and the rules every profile shares (HTTPS only, private addresses refused, timeouts, streamed size cap, retry). This change adds the `research` profile: hosts from `research.allowHosts` (an exact host, or `*.example.com`, which matches subdomains of `example.com` at a label boundary and never `example.com` itself or `badexample.com`), redirects followed with the host re-validated on every hop, `application/pdf` bodies up to `research.maxPdfMB` for `fetch_datasheet` and JSON for search, and every request (method, URL, status, bytes, duration) appended to the run transcript's network log. Research tools reach the network only through this profile. The offline-path guard is add-part-verification's import-graph test: `net.ts` and `src/research/sources/` must be unreachable from `src/kicad/`, `src/memory/` and the `check` command path; the research tool modules are added to the set it checks. Alternative considered: per-tool fetch with a shared helper; rejected because the boundary must be provable by a single choke point, mirroring how spec gating makes edit tools structurally absent rather than discouraged.
 
 ### D2. Key-presence gating, same pattern as spec gating
 
 Research tools appear in the agent's tool list only when `research.enabled` is true in config AND the relevant API keys exist in env vars. No keys means the tools are structurally absent and the agent behaves exactly as today (parts stay `UNVERIFIED`). This keeps offline runs, CI, and the fixture tests byte-identical to Phase-1 behavior with zero configuration. Alternative: always-present tools that error at call time; rejected because absent-by-construction is the project's established gating idiom and avoids wasted agent turns.
 
-### D3. Part data behind a `PartDataProvider` interface; Nexar first
+### D3. Part data behind a `PartDataProvider` interface; the verification sources first
 
-`search_parts` dispatches through a provider interface (same shape as the LLM `Provider` abstraction): `search(query|mpn|parametrics) → PartResult[]` with normalized fields (MPN, manufacturer, lifecycle status, stock by distributor, price breaks, datasheet URL). First implementation: Nexar (Octopart) because one API aggregates availability and pricing across distributors and returns canonical datasheet URLs. Alternatives: Digi-Key or Mouser APIs (free but single-distributor coverage), JLC (needed later for the assembly story, added as a second provider when Phase 3 lands). Keys via env only (`NEXAR_CLIENT_ID`/`NEXAR_CLIENT_SECRET`), joining the redaction pattern set.
+`search_parts` dispatches through a provider interface (same shape as the LLM `Provider` abstraction): `search(query|mpn|parametrics) → PartResult[]` with normalized fields (MPN, manufacturer, lifecycle status, stock by distributor, price breaks, datasheet URL). The providers are the sources add-part-verification supports, reusing its `src/research/sources/` modules and credentials: DigiKey by default (free, self-service keys, keyword search, stock and pricing), LCSC and JLCPCB when their keys are set. Lifecycle in a result informs the agent's choice; the verdict on it is the verification record's.
+
+Nexar was the first choice in an earlier draft, for its cross-distributor coverage. add-part-verification's terms research rules it out as a default: storage is capped at 24 hours, distribution is forbidden, and the free tier is 100 parts for the life of the app, so committing its data (D7) would break its terms on the first commit and the quota would run out after about one board. If it is ever added, it is opt-in, kept in memory or a local store for at most 24 hours, and never written to a committed file. Mouser is out for the reason given there (its terms forbid storing any response). Keys via env only, under the shared redaction rules (D9).
 
 ### D4. `web_search` is metadata-only, provider-pluggable
 
@@ -48,11 +52,15 @@ At cache time the fetcher extracts text (per page, `pdftotext`-style via a pure-
 
 ### D7. Sourceability snapshots in constraints.json, validated offline
 
-When `search_parts` informs a selection, the same tool turn dual-writes a sourcing snapshot into `.copperhead/constraints.json`: `{ "sourcing.<refdes>": { mpn, lifecycle, stockTotal, price1k, retrieved, source: "nexar", affects: ["<refdes>"] } }` plus the human-readable line in BOM.md. `check` validates sourceability mechanically and offline: every BOM row with an MPN has a snapshot, lifecycle is not EOL/obsolete, stock was nonzero at retrieval, and the snapshot is younger than `research.stalenessDays` (default 30). Staleness and zero-stock are warnings by default; `check --strict-sourcing` promotes them to failures. Requirement violations (e.g. an EOL part) follow the existing `sync` truth-precedence rule: flagged for the human, never silently resolved.
+When `search_parts` informs a selection, the same tool turn dual-writes a sourcing snapshot into `.copperhead/constraints.json`: `{ "sourcing.<refdes>": { mpn, stockTotal, price1k, retrieved, source, affects: ["<refdes>"] } }` plus the human-readable line in BOM.md. A snapshot commits values only at its source's commit level (add-part-verification D10): `lcsc` and `jlcpcb` snapshots carry `stockTotal` and `price1k` with the source URL; a `digikey` snapshot carries `mpn`, `retrieved`, `source` and the evidence hash only, because DigiKey's agreement forbids disclosing its data. So a part sourced only from DigiKey has no committed stock figure, and its stock check reports "not checkable" rather than passing. `check` validates sourceability mechanically and offline: every BOM row with an MPN has a snapshot, stock was nonzero at retrieval where the snapshot states it, and the snapshot is younger than `research.stalenessDays` (default 30, stock and price only). Staleness and zero-stock are warnings by default; `check --strict-sourcing` promotes them to failures.
 
-### D8. `VERIFIED(datasheet)` upgrade semantics
+Lifecycle is not snapshotted and not checked here. The verification record is the only lifecycle verdict, with its own age setting (`policy.lifecycleMaxAgeDays`); an obsolete part is CONFLICT there unless a human accepts it with a reason. One `check` run therefore cannot report a part as both active and obsolete.
 
-A BOM row upgrades from `UNVERIFIED` to `VERIFIED(datasheet)` only when the agent cites, for each parameter that drove the selection (the ones tied to budgets/constraints), the cached datasheet path and section. The drift checker validates the citation mechanically: the cited file exists, its hash matches the index, and the cited section string occurs in the extracted text. It does not validate the engineering claim itself; the flag's definition is "evidence attached and checkable", and the human remains reviewer of record. Absence of evidence never blocks a run; it just leaves `UNVERIFIED` standing.
+### D8. Datasheet citations are evidence, not a status
+
+The agent cites, for each parameter that drove a selection (the ones tied to budgets/constraints), the cached datasheet path and section. The drift checker validates the citation mechanically: the cited file exists, its hash matches the index, and the cited section string occurs in the extracted text. It does not validate the engineering claim itself, and the human remains reviewer of record.
+
+An earlier draft turned passing citations into a `VERIFIED(datasheet)` flag on BOM.md rows. It is dropped: add-part-verification's VERIFIED / CONFLICT / UNCONFIRMED is the only part status, and a second "verified" word would let a BOM show VERIFIED on a part that record blocks. New parts stay flagged `UNVERIFIED` as today. A passing citation can later become a second evidence kind in that record (`source: "datasheet"`, locator = file + page + quote, evidence = hash of the extracted text, as its D10 leaves room for), compared through the same comparator; this change does not implement that. The datasheet pinout check (add-datasheet-pinout-check) uses the same citation shape.
 
 ### D9. Config and secrets
 
@@ -61,15 +69,17 @@ A BOM row upgrades from `UNVERIFIED` to `VERIFIED(datasheet)` only when the agen
 ```json
 "research": {
   "enabled": true,
-  "provider": "nexar",
+  "provider": "digikey",
   "searchProvider": "brave",
-  "allowHosts": ["api.nexar.com", "api.search.brave.com", "*.mouser.com", "*.digikey.com", "*.espressif.com", "..."],
+  "allowHosts": ["api.search.brave.com", "*.digikey.com", "*.espressif.com", "..."],
   "stalenessDays": 30,
   "maxPdfMB": 10
 }
 ```
 
-Missing block means disabled (backward compatible; existing repos are untouched until they opt in). All provider keys live in env vars only; the transcript redaction pattern set is generalized beyond `sk-...` to also match the configured providers' key formats and any env var whose name ends in `_KEY`, `_SECRET`, or `_TOKEN`.
+Missing block means disabled (backward compatible; existing repos are untouched until they opt in). `allowHosts` governs the `research` profile only (datasheet and search hosts); the part-data sources' API hosts are fixed in code by add-part-verification. All provider keys live in env vars only.
+
+Secrets use the one rule set add-part-verification builds in `redact.ts` (its D14), with this change's key names added (`BRAVE_API_KEY` and any search provider's): a secret is anything matching `sk-…` or a token pattern, the value of any env var ending in `_KEY`, `_SECRET` or `_TOKEN`, and the literal value of every configured credential, including names the suffix rule misses (`DIGIKEY_CLIENT_ID`). Transcripts and summaries redact and continue; the datasheet index, sourcing snapshots in `constraints.json` and every other committed file fail closed.
 
 ### D10. Prompt-injection containment for fetched text
 
@@ -77,12 +87,12 @@ Extracted datasheet text and search snippets are untrusted input. The system pro
 
 ## Risks / Trade-offs
 
-- [PDF text extraction mangles tables] → citations require section markers that survive extraction; `VERIFIED(datasheet)` checks only evidence-presence, and the flag vocabulary keeps the human in the loop for the engineering judgment
+- [PDF text extraction mangles tables] → citations require section markers that survive extraction; the citation check proves only that the evidence is present, and the human stays in the loop for the engineering judgment
 - [Repo bloat from committed PDFs] → 10 MB per-file cap, dedupe by hash, and a documented git-lfs migration path in `.copperhead/README.md` if a repo's cache grows large
 - [Supplier API terms/rate limits] → provider interface isolates any single vendor; egress module centralizes backoff; snapshots make repeated runs cheap (cache hit = no call)
 - [Allowlist bypass via redirect chains] → egress module re-validates the host on every hop and refuses cross-host redirects to non-allowlisted domains
 - [Stale sourcing data misleading the agent] → `retrieved` timestamps surfaced in the system prompt next to each snapshot; staleness warnings in `check`
-- [AC-2.1 regression risk] → the existing no-network assertion test stays, plus a new static check that the `check` code path cannot import `src/research/`
+- [AC-2.1 regression risk] → the existing no-network assertion test stays, plus add-part-verification's import-graph test that `net.ts` and `src/research/sources/` are unreachable from the `check` code path
 
 ## Migration Plan
 
@@ -94,4 +104,5 @@ Extracted datasheet text and search snippets are untrusted input. The system pro
 
 - Default `web_search` provider: Brave is assumed for key simplicity; Tavily or SerpAPI would be drop-in via `SearchProvider`. Decide at implementation by key availability.
 - Should `fetch_datasheet` accept non-PDF app notes (HTML)? Deferred: PDF-only in this change; HTML fetching widens the injection surface (D10) for little grounding value.
+- Whether datasheet PDFs should be committed (D5). add-part-verification keeps supplier responses out of git for licensing reasons; the same question applies to vendor PDFs, whose terms vary. One option: commit `index.json` (URL, hash, title) and the cited quotes, keep PDFs and their `.pdf.txt` in a gitignored store by default with committing as an opt-in. The cost: on a fresh clone the citation check (D8) and the datasheet pinout check, which reads the `.pdf.txt`, would report citations as not checkable instead of passing. Decide when this change is refreshed.
 - Whether `create` should require sourceability snapshots for all BOM rows before the outputs stage (a new pipeline gate) or keep it advisory. This change keeps it advisory; revisit after first real `create` runs with research enabled.
