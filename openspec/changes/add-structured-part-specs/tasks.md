@@ -1,31 +1,31 @@
 # add-structured-part-specs: Tasks
 
-Status (2026-12-09): groups 1–4 (first pass) are implemented on branch `feat/structured-part-specs`, not yet merged; their boxes record that work. Groups 5–9 (identity hardening from the part-identity research, design D8–D19) are planned and not started.
+Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `feat/structured-part-specs`, not yet pushed or merged; their boxes stay open until that code reaches `main`. Groups 5–9 (identity hardening from the part-identity research, design D8–D19) are planned and not started.
 
 ## 1. Data model
 
-- [x] 1.1 `units.ts`: `parseQuantity`, `parsePercent`, `parsePpm`, `sameQuantity`; per-unit prefixes, RKM, fractions, unit-omission rule; verify with `test/parts-units.test.ts` (tables, refusals, 5000-string fuzz)
-- [x] 1.2 `categories.ts`: the registry, inference, prefix fit, `parseField`; verify with `test/parts-categories.test.ts` looping every category and field
-- [x] 1.3 `manifest.ts`: version 2 keys, type-only shape checks, version 1 untouched; verify in `test/parts-v2-manifest.test.ts`
-- [x] 1.4 `data.ts`: `checkPartData` errors and gaps; the stage-3 validator adds the errors (`test/parts-manifest.test.ts`)
+- [ ] 1.1 `units.ts`: `parseQuantity`, `parsePercent`, `parsePpm`, `sameQuantity`; per-unit prefixes, RKM, fractions, unit-omission rule; verify with `test/parts-units.test.ts` (tables, refusals, 5000-string fuzz)
+- [ ] 1.2 `categories.ts`: the registry, inference, prefix fit, `parseField`; verify with `test/parts-categories.test.ts` looping every category and field
+- [ ] 1.3 `manifest.ts`: version 2 keys, type-only shape checks, version 1 untouched; verify in `test/parts-v2-manifest.test.ts`
+- [ ] 1.4 `data.ts`: `checkPartData` errors and gaps; the stage-3 validator adds the errors (`test/parts-manifest.test.ts`)
 
 ## 2. Render and export
 
-- [x] 2.1 `render.ts`: version 2 columns; version 1 byte-identical
-- [x] 2.2 `rows.ts`: manifest → export rows, equal to reading the render for every supplier and mode
-- [x] 2.3 `commands/export.ts`: manifest source, BOM.md fallback with note, invalid-manifest refusal, error/gap gate, `--allow-incomplete`, structured `--json`; `emitCreateJlcpcbBom` never throws; verify in `test/parts-v2-export.test.ts`
-- [x] 2.4 `bom-table.ts`: an escaped `\|` stays in its cell (`test/bom-table.test.ts`)
+- [ ] 2.1 `render.ts`: version 2 columns; version 1 byte-identical
+- [ ] 2.2 `rows.ts`: manifest → export rows, equal to reading the render for every supplier and mode
+- [ ] 2.3 `commands/export.ts`: manifest source, BOM.md fallback with note, invalid-manifest refusal, error/gap gate, `--allow-incomplete`, structured `--json`; `emitCreateJlcpcbBom` never throws; verify in `test/parts-v2-export.test.ts`
+- [ ] 2.4 `bom-table.ts`: an escaped `\|` stays in its cell (`test/bom-table.test.ts`); open PR #464 fixes the same bug in the same file, so whichever lands second drops its copy
 
 ## 3. Commands
 
-- [x] 3.1 `import.ts` + `parts import`: refdes expansion, spec reading without guessing, CSV self-check, backups, `--dry-run`, `--force`; verify in `test/parts-import.test.ts`
-- [x] 3.2 `parts check`, `parts render`; CLI exit codes end to end in `test/parts-cli.test.ts`
+- [ ] 3.1 `import.ts` + `parts import`: refdes expansion, spec reading without guessing, CSV self-check, backups, `--dry-run`, `--force`; verify in `test/parts-import.test.ts`
+- [ ] 3.2 `parts check`, `parts render`; CLI exit codes end to end in `test/parts-cli.test.ts`
 
 ## 4. Spec and docs
 
-- [x] 4.1 SPEC.md: §3 CLI surface, AC-19.10, AC-19.15–AC-19.20
-- [x] 4.2 README export section (and the stale "drift reads by position" note); docs site CLI reference
-- [x] 4.3 `openspec validate add-structured-part-specs` (valid; advisory long-requirement warnings only)
+- [ ] 4.1 SPEC.md: §3 CLI surface, AC-19.10, AC-19.15–AC-19.20
+- [ ] 4.2 README export section (and the stale "drift reads by position" note); docs site CLI reference
+- [ ] 4.3 `openspec validate add-structured-part-specs` (valid; advisory long-requirement warnings only)
 
 ## 5. Registry and field kinds (second pass, design D3, D4, D9, D10)
 

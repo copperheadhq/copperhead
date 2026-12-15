@@ -4,7 +4,7 @@
 
 See proposal.md. The manifest is already the stage-3 artifact and BOM.md its render (structured-part-selection D1, D2). This change adds order data to the manifest and makes the export read it. Both SPEC §1.3 invariants hold: nothing here touches a KiCad file, and `check`/`export` stay LLM-free and network-free.
 
-The first implementation pass (tasks groups 1–4) shipped D1–D7 with a thin registry: two to four fields per category, nothing required for an IC or a connector, no conditional fields, no substitution rules and no check against the schematic's DNP flags. Research on part identity (distributor parametric attributes, manufacturer ordering codes, CM BOM guidelines, IPC-2581, IEC 61360/ECLASS, CycloneDX, Nexar's spec model, KiCad's symbol flags) showed where that pass would still let a wrong order through. D8–D19 close those holes. Version 2 has not been released, so its shape may still change without a migration.
+The first implementation pass (tasks groups 1–4, written on a branch, not yet merged) implements D1–D7 with a thin registry: two to four fields per category, nothing required for an IC or a connector, no conditional fields, no substitution rules and no check against the schematic's DNP flags. Research on part identity (distributor parametric attributes, manufacturer ordering codes, CM BOM guidelines, IPC-2581, IEC 61360/ECLASS, CycloneDX, Nexar's spec model, KiCad's symbol flags) showed where that pass would still let a wrong order through. D8–D19 close those holes. Version 2 has not been released, so its shape may still change without a migration.
 
 ## Goals / Non-Goals
 

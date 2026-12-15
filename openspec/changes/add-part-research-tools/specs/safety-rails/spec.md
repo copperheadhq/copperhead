@@ -3,11 +3,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: Path sandboxing
-All file tools SHALL resolve paths relative to the repo root and reject any path escaping it. Network access SHALL exist only through the single egress module `src/research/net.ts`, used by `parts verify` and the research tools, each through its own profile (per the part-verification and part-research capabilities); every other module and the entire `check`/`verify` code path SHALL be network-free by construction.
+All file tools SHALL resolve paths relative to the repo root and reject any path escaping it, also through a symbolic link. Network access SHALL exist only through the single egress module `src/research/net.ts`, used by `parts verify` and the research tools, each through its own profile (per the part-verification and part-research capabilities); every other module and the entire `check`/`verify` code path SHALL be network-free by construction.
 
 #### Scenario: Traversal rejected (AC-4.2)
 - **WHEN** a tool call targets a path outside the repo root (e.g. `../../etc/hosts`)
 - **THEN** the call is rejected with an error and no file outside the repo is read or written
+
+#### Scenario: Symbolic link out of the repo rejected (AC-4.2)
+- **WHEN** a tool call targets a path that passes through a symbolic link leading outside the repo root: a link to a folder or file outside, a link to a file that does not exist yet, a link whose target has `..` after another link, a chain of more than 40 links, or a path that cannot be checked (a loop of links, a path too long for the system, a folder that cannot be read)
+- **THEN** the call is rejected with an error and no file outside the repo is read, written or changed, and `search` does not follow symbolic links
 
 #### Scenario: No network outside the egress module
 - **WHEN** the static import check runs over the codebase
