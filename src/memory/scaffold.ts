@@ -6,6 +6,7 @@ import { listSymbols, pinNets, type SchematicSymbol, type PinNet } from '../kica
 import { configPath, loadConfig, type CopperheadConfig } from '../config.js';
 import { resolveInRepo } from '../util/paths.js';
 import { ROUTER_DEFAULTS } from '../routing-engine/index.js';
+import { ensureIgnored, GIT_ADD_EXCLUDES } from '../util/git.js';
 
 export class InitError extends Error {}
 
@@ -279,6 +280,12 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   await writeFile(cfgPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
   // generated documentation, always refreshed (design D12)
   await writeFile(path.join(repoRoot, '.copperhead', 'README.md'), copperheadReadme(config), 'utf8');
+
+  // the run logs and .env stay out of every commit from the first one on
+  // (AC-4.3); stage commits also ensure this, but `init` is where a project starts
+  const hadIgnore = existsSync(path.join(repoRoot, '.gitignore'));
+  const ignored = await ensureIgnored(repoRoot, GIT_ADD_EXCLUDES);
+  if (ignored.length) result.created.push(hadIgnore ? `.gitignore (added ${ignored.join(', ')})` : '.gitignore');
 
   if (opts.installHooks !== false) {
     const hook = await installPreCommitHook(repoRoot);
