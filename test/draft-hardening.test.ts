@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { mkdtemp, cp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { SymbolSource, SymbolResolutionError, extractSymbolBlock, powerSymbolSource, powerNetToken } from '../src/kicad/draft/symsource.js';
+import { SymbolSource, SymbolResolutionError, extractSymbolBlock, overlayProperties, powerSymbolSource, powerNetToken } from '../src/kicad/draft/symsource.js';
 import { draftSchematicToText, draftSchematic } from '../src/kicad/draft/draft.js';
 import { kicadLoadError, runErc } from '../src/kicad/cli.js';
 import { findMergedNets, findLabelOverlaps } from '../src/kicad/draft/engine.js';
@@ -43,12 +43,62 @@ describe('derived (extends) symbols', () => {
       // treat it exactly like the part it extends.
       expect(derived.pins.map((p) => p.number)).toEqual(base.pins.map((p) => p.number));
       expect(derived.body).toEqual(base.body);
-      // sourceText is the base block verbatim; the emitter renames it to the
-      // derived lib_id on the way into lib_symbols.
-      expect(derived.sourceText).toBe(base.sourceText);
+      // sourceText is the base block with the derived entry's own properties
+      // in place of the base's (0.15.0 test report, bug 9: AO3401A was stored
+      // as TP0610T); the emitter renames it to the derived lib_id on the way
+      // into lib_symbols.
+      const prop = (t: string, n: string) => new RegExp(`\\(property "${n}" "([^"]*)"`).exec(t)?.[1];
+      expect(prop(derived.sourceText, 'Value')).toBe('R_Small_Derived');
+      expect(prop(base.sourceText, 'Value')).toBe('R');
+      expect(prop(derived.sourceText, 'ki_description')).toBe('derived-from-R fixture for the extends path');
+      // everything but the properties is the base's, byte for byte
+      const geometry = (t: string) => t.replace(/\n\s*\(property "[^"]*" [^\n]*/g, '');
+      expect(geometry(derived.sourceText)).toBe(geometry(base.sourceText));
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
+  });
+
+  it('overlays a library variant\'s multi-line properties on its base, adding the ones the base lacks', () => {
+    const base = [
+      '\t(symbol "TP0610T"',
+      '\t\t(property "Value" "TP0610T"',
+      '\t\t\t(at 5.08 0 0)',
+      '\t\t)',
+      '\t\t(property "Datasheet" "http://www.vishay.com/docs/70209/70209.pdf"',
+      '\t\t\t(hide yes)',
+      '\t\t)',
+      '\t\t(symbol "TP0610T_0_1"',
+      '\t\t\t(polyline (pts (xy 0 0) (xy 1 1)))',
+      '\t\t)',
+      '\t)',
+    ].join('\n');
+    const variant = [
+      '\t(symbol "AO3401A"',
+      '\t\t(extends "TP0610T")',
+      '\t\t(property "Value" "AO3401A"',
+      '\t\t\t(at 5.08 0 0)',
+      '\t\t)',
+      '\t\t(property "Datasheet" "http://www.aosmd.com/pdfs/datasheet/AO3401A.pdf"',
+      '\t\t\t(hide yes)',
+      '\t\t)',
+      '\t\t(property "Description" "-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"',
+      '\t\t\t(hide yes)',
+      '\t\t)',
+      '\t)',
+    ].join('\n');
+    const out = overlayProperties(base, variant);
+    expect(out).toBe(
+      base
+        .replace('"Value" "TP0610T"', '"Value" "AO3401A"')
+        .replace('http://www.vishay.com/docs/70209/70209.pdf', 'http://www.aosmd.com/pdfs/datasheet/AO3401A.pdf')
+        .replace(
+          '\t\t\t(hide yes)\n\t\t)\n\t\t(symbol',
+          '\t\t\t(hide yes)\n\t\t)\n\t\t(property "Description" "-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"\n\t\t\t(hide yes)\n\t\t)\n\t\t(symbol',
+        ),
+    );
+    expect(out).not.toContain('extends');
+    expect(overlayProperties(base, '\t(symbol "X"\n\t\t(extends "TP0610T")\n\t)')).toBe(base);
   });
 
   it('a drafted sheet with a derived symbol loads in KiCad and matches its vendored copy', async () => {
