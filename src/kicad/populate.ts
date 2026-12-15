@@ -5,6 +5,7 @@ import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
 import { childSpans, listEnd, type Span } from './spans.js';
 import { exportNetlist, kicadLoadError } from './cli.js';
 import { uuidv5 } from '../util/uuid.js';
+import { boardVersion } from './zones.js';
 import {
   FootprintResolver,
   formatPadMismatch,
@@ -211,6 +212,27 @@ export interface Instance {
   sheetfile: string;
   /** pad number → [net code, net name] */
   padNet: (pad: string) => [number, string] | undefined;
+  /** The board's file format version (`(version 20240108)`); 0 or absent: unknown, nothing is dropped. */
+  boardVersion?: number;
+}
+
+/**
+ * Footprint settings a newer KiCad writes into every library footprint, with
+ * the first board format that reads them. At their default value they say
+ * nothing, so a board in an older format drops them: kept, a KiCad 10 library
+ * footprint makes a board labelled KiCad 8 that KiCad 9 cannot open (0.15.0
+ * test report, bug 12). A non-default value is kept, since dropping it would
+ * change the part.
+ */
+const NEWER_FOOTPRINT_DEFAULTS: { tag: string; value: string; since: number }[] = [
+  { tag: 'embedded_fonts', value: 'no', since: 20241229 }, // KiCad 9
+  { tag: 'duplicate_pad_numbers_are_jumpers', value: 'no', since: 20260206 }, // KiCad 10
+];
+
+function unreadableDefault(tag: string, text: string, boardVersion: number | undefined): boolean {
+  if (!boardVersion) return false;
+  const known = NEWER_FOOTPRINT_DEFAULTS.find((d) => d.tag === tag);
+  return !!known && boardVersion < known.since && new RegExp(`^\\(${tag}\\s+${known.value}\\s*\\)$`).test(text);
 }
 
 /**
@@ -235,6 +257,8 @@ export function instantiateFootprint(modText: string, inst: Instance): string {
     // library-only header lines, and the KiCad 5 edit timestamps (`tedit`,
     // `tstamp`) a board no longer carries
     if (['version', 'generator', 'generator_version', 'uuid', 'at', 'tedit', 'tstamp'].includes(s.tag)) continue;
+    // a newer library's default-valued setting the board's format cannot read
+    if (unreadableDefault(s.tag, t, inst.boardVersion)) continue;
     // Object ids inside the footprint (pads, graphics, zones; about a fifth of
     // the stock library carries them) must be unique on the board, and two
     // instances of one footprint would otherwise share every one. KiCad gives
@@ -778,6 +802,7 @@ export async function populateBoard(opts: PopulateOptions): Promise<PopulateResu
       sheetname: p.sheetname,
       sheetfile: p.sheetfile,
       padNet: (pad) => netOf.get(`${p.ref}\0${pad}`),
+      boardVersion: boardVersion(boardText),
     });
   });
   const usedW = Math.max(...order.map((_, i) => origins[i]!.x + boxes[i]!.w));

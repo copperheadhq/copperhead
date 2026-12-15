@@ -14,6 +14,10 @@
  * own text, by the same span-splicing the other writers use (SPEC §1.3), and
  * checks that KiCad reads the result back with exactly the fills it computed.
  * It returns text; callers decide whether to write it.
+ *
+ * KiCad 10's kicad-cli refills and saves in its DRC; KiCad 9's cannot, so there
+ * the scratch copy is filled by KiCad's own Python (src/kicad/refill-zones.py,
+ * the same ZONE_FILLER) and then checked with a plain DRC.
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -21,8 +25,23 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
+import { refillPython, refillWithPython } from './python.js';
 import type { CheckReport } from './report.js';
 import { childSpans, type Span } from './spans.js';
+
+/** A scratch-copy refill: fills every zone of the file, saves it over itself, and returns KiCad's DRC of the result. */
+type Refill = (scratch: string) => Promise<CheckReport>;
+
+/** How this machine refills zones: kicad-cli itself, else KiCad's Python (KiCad 9), else null. */
+async function zoneRefiller(): Promise<Refill | null> {
+  if (await zoneRefillSupported()) return refillAndSave;
+  const python = await refillPython();
+  if (!python) return null;
+  return async (scratch) => {
+    await refillWithPython(python, scratch);
+    return runDrc(scratch);
+  };
+}
 
 export class ZoneFillError extends Error {
   override name = 'ZoneFillError';
@@ -34,7 +53,9 @@ export class ZoneRefillUnavailableError extends ZoneFillError {
   constructor(message?: string) {
     super(
       message ??
-        'this kicad-cli cannot refill zones (its `pcb drc` has no --refill-zones/--save-board; KiCad 9 or later has them)',
+        'this KiCad cannot refill zones: its kicad-cli has no `pcb drc --refill-zones --save-board` (KiCad 10 added them), ' +
+          "and no Python with KiCad's pcbnew module, the same release as kicad-cli, was found to fill them with " +
+          '(KiCad 9 bundles one; set COPPERHEAD_KICAD_PYTHON to point at it)',
     );
   }
 }
@@ -577,8 +598,9 @@ export async function refilledReport(boardPath: string, text: string): Promise<C
   const zones = listZones(text);
   if (!zones.some((z) => z.fillable)) return null;
   if (zones.some((z) => z.teardrop)) throw new ZoneRefillUnavailableError(TEARDROP_ZONES);
-  if (!(await zoneRefillSupported())) throw new ZoneRefillUnavailableError();
-  return inScratchProject(boardPath, assignZoneIds(text), refillAndSave);
+  const refill = await zoneRefiller();
+  if (!refill) throw new ZoneRefillUnavailableError();
+  return inScratchProject(boardPath, assignZoneIds(text), refill);
 }
 
 /**
@@ -651,10 +673,11 @@ export async function refreshZoneFills(
     return { text: original, changed: false, zones: [], idsAssigned: false, report: null };
   }
   if (zones.some((z) => z.teardrop)) throw new ZoneRefillUnavailableError(TEARDROP_ZONES);
-  if (!(await zoneRefillSupported())) throw new ZoneRefillUnavailableError();
+  const refill = await zoneRefiller();
+  if (!refill) throw new ZoneRefillUnavailableError();
   const withIds = assignZoneIds(original);
   return inScratchProject(boardPath, withIds, async (scratch) => {
-    const report = await refillAndSave(scratch);
+    const report = await refill(scratch);
     const refilled = await readFile(scratch, 'utf8');
     const splice = spliceZoneFills(withIds, refilled);
     // a splice that changed nothing returns the board's own fills, already as KiCad computes them
