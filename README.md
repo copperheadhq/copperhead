@@ -64,7 +64,7 @@ The script is conservative by design: it never runs `sudo` and never edits shell
 
 `create` places the parts, then hands routing to an external autorouter: copperhead never routes by itself and never has the model hand-write tracks. It exports the placed board through KiCad's own `pcbnew` (the Python that ships with KiCad), runs Freerouting headless on a scratch copy, and splices only the new tracks and vias into your board, after DRC passes. In a `do` run, the agent can call `auto_route` after moving parts.
 
-1. Use KiCad 9 or later. Routing runs KiCad's own Python, found beside `kicad-cli` (set `COPPERHEAD_KICAD_PYTHON` to point at it elsewhere; on Linux, also install your distribution's `python3-pcbnew` package). Its `pcbnew` must be the same KiCad release as `kicad-cli`.
+1. Use KiCad 9 or later. Routing runs KiCad's own Python, found beside `kicad-cli` (set `COPPERHEAD_KICAD_PYTHON` to point at it elsewhere; on Linux, also install your distribution's `python3-pcbnew` package). Its `pcbnew` must be the same KiCad release as `kicad-cli`. On KiCad 9, whose `kicad-cli` cannot refill copper pours, copperhead refills them through the same Python.
 2. Install the Java runtime your Freerouting release needs: Java 25 or later for Freerouting 2.6 (for example [Eclipse Temurin](https://adoptium.net/)). Put it on PATH or set `JAVA_HOME`; `copperhead doctor` says if the Java it finds is too old for your jar.
 3. Download a Freerouting release jar and point copperhead at it, in `.copperhead/config.json`:
 

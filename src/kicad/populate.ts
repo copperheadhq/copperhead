@@ -5,6 +5,7 @@ import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
 import { childSpans, listEnd, type Span } from './spans.js';
 import { exportNetlist, kicadLoadError } from './cli.js';
 import { uuidv5 } from '../util/uuid.js';
+import { boardVersion } from './zones.js';
 import {
   FootprintResolver,
   formatPadMismatch,
@@ -211,6 +212,27 @@ export interface Instance {
   sheetfile: string;
   /** pad number → [net code, net name] */
   padNet: (pad: string) => [number, string] | undefined;
+  /** The board's file format version (`(version 20240108)`); 0 or absent: unknown, nothing is dropped. */
+  boardVersion?: number;
+}
+
+/**
+ * Footprint settings a newer KiCad writes into every library footprint, with
+ * the first board format that reads them. At their default value they say
+ * nothing, so a board in an older format drops them: kept, a KiCad 10 library
+ * footprint makes a board labelled KiCad 8 that KiCad 9 cannot open (0.15.0
+ * test report, bug 12). A non-default value is kept, since dropping it would
+ * change the part.
+ */
+const NEWER_FOOTPRINT_DEFAULTS: { tag: string; value: string; since: number }[] = [
+  { tag: 'embedded_fonts', value: 'no', since: 20241229 }, // KiCad 9
+  { tag: 'duplicate_pad_numbers_are_jumpers', value: 'no', since: 20260206 }, // KiCad 10
+];
+
+function unreadableDefault(tag: string, text: string, boardVersion: number | undefined): boolean {
+  if (!boardVersion) return false;
+  const known = NEWER_FOOTPRINT_DEFAULTS.find((d) => d.tag === tag);
+  return !!known && boardVersion < known.since && new RegExp(`^\\(${tag}\\s+${known.value}\\s*\\)$`).test(text);
 }
 
 /**
@@ -235,6 +257,8 @@ export function instantiateFootprint(modText: string, inst: Instance): string {
     // library-only header lines, and the KiCad 5 edit timestamps (`tedit`,
     // `tstamp`) a board no longer carries
     if (['version', 'generator', 'generator_version', 'uuid', 'at', 'tedit', 'tstamp'].includes(s.tag)) continue;
+    // a newer library's default-valued setting the board's format cannot read
+    if (unreadableDefault(s.tag, t, inst.boardVersion)) continue;
     // Object ids inside the footprint (pads, graphics, zones; about a fifth of
     // the stock library carries them) must be unique on the board, and two
     // instances of one footprint would otherwise share every one. KiCad gives
@@ -456,13 +480,17 @@ function outlineBox(boardText: string, open: number): Bounds | null {
 type Segment = [number, number, number, number];
 
 /**
- * Edge.Cuts as straight segments: lines, rectangles, polygons, arcs (sampled
- * through their midpoint), and circles (as 32-gons). Enough to tell whether a
- * packed part lies inside an outline populate cannot resize.
+ * One Edge.Cuts drawing as straight segments, by kind (`line`, `rect`,
+ * `circle`, `poly`, `arc`, from a gr_ or fp_ tag), in the coordinates it is
+ * written in. Curves are sampled with their chords, which lie inside the true
+ * edge: by default 32 per circle and 16 per arc, which is enough to keep a
+ * packed part inside the outline; given `maxSagitta`, enough chords that none
+ * strays further than that from the curve (a completion gate must not call a
+ * pad near a curved edge off the board).
  */
-function outlineSegments(boardText: string, open: number): Segment[] {
+function shapeSegments(kind: string, t: string, maxSagitta?: number): Segment[] {
   const segs: Segment[] = [];
-  const pt = (t: string, k: string): [number, number] | null => {
+  const pt = (k: string): [number, number] | null => {
     const m = new RegExp(`\\(${k}\\s+(-?[\\d.]+)\\s+(-?[\\d.]+)\\)`).exec(t);
     return m ? [Number(m[1]), Number(m[2])] : null;
   };
@@ -473,57 +501,77 @@ function outlineSegments(boardText: string, open: number): Segment[] {
       segs.push([a[0], a[1], b[0], b[1]]);
     }
   };
-  for (const span of childSpans(boardText, open)) {
-    if (!/^gr_(line|arc|circle|poly|rect)$/.test(span.tag)) continue;
-    const t = boardText.slice(span.start, span.end);
-    if (!/\(layer\s+"?Edge\.Cuts"?\)/.test(t)) continue;
-    const start = pt(t, 'start');
-    const end = pt(t, 'end');
-    if (span.tag === 'gr_line' && start && end) segs.push([start[0], start[1], end[0], end[1]]);
-    else if (span.tag === 'gr_rect' && start && end) {
-      ring([start, [end[0], start[1]], end, [start[0], end[1]]]);
-    } else if (span.tag === 'gr_circle') {
-      const c = pt(t, 'center');
-      if (!c || !end) continue;
-      const r = Math.hypot(end[0] - c[0], end[1] - c[1]);
-      ring(Array.from({ length: 32 }, (_, i) => [c[0] + r * Math.cos((i * Math.PI) / 16), c[1] + r * Math.sin((i * Math.PI) / 16)]));
-    } else if (span.tag === 'gr_poly') {
-      ring([...t.matchAll(/\(xy\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]));
-    } else if (span.tag === 'gr_arc' && start && end) {
-      const mid = pt(t, 'mid');
-      if (!mid) {
-        segs.push([start[0], start[1], end[0], end[1]]);
-        continue;
-      }
-      // the circle through start, mid, end; sample from start to end through mid
-      const [ax, ay] = start;
-      const [bx, by] = mid;
-      const [cx, cy] = end;
-      const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
-      if (Math.abs(d) < 1e-9) {
-        segs.push([ax, ay, bx, by], [bx, by, cx, cy]);
-        continue;
-      }
-      const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
-      const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
-      const r = Math.hypot(ax - ux, ay - uy);
-      const ang = (x: number, y: number): number => Math.atan2(y - uy, x - ux);
-      const a0 = ang(ax, ay);
-      let sweep = ang(cx, cy) - a0;
-      let toMid = ang(bx, by) - a0;
-      const norm = (v: number): number => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-      sweep = norm(sweep);
-      toMid = norm(toMid);
-      if (toMid > sweep) sweep -= 2 * Math.PI; // mid lies the other way round
-      const n = 16;
-      let prev: [number, number] = [ax, ay];
-      for (let i = 1; i <= n; i++) {
-        const a = a0 + (sweep * i) / n;
-        const next: [number, number] = i === n ? [cx, cy] : [ux + r * Math.cos(a), uy + r * Math.sin(a)];
-        segs.push([prev[0], prev[1], next[0], next[1]]);
-        prev = next;
-      }
+  /** Chords for `sweep` radians of a radius-r curve: never fewer than `coarse`. */
+  const steps = (r: number, sweep: number, coarse: number): number => {
+    if (!maxSagitta || r <= maxSagitta) return coarse;
+    const per = 2 * Math.acos(1 - maxSagitta / r);
+    return Math.min(4096, Math.max(coarse, Math.ceil(Math.abs(sweep) / per)));
+  };
+  const start = pt('start');
+  const end = pt('end');
+  if (kind === 'line' && start && end) segs.push([start[0], start[1], end[0], end[1]]);
+  else if (kind === 'rect' && start && end) {
+    ring([start, [end[0], start[1]], end, [start[0], end[1]]]);
+  } else if (kind === 'circle') {
+    const c = pt('center');
+    if (!c || !end) return segs;
+    const r = Math.hypot(end[0] - c[0], end[1] - c[1]);
+    const n = steps(r, 2 * Math.PI, 32);
+    ring(Array.from({ length: n }, (_, i) => [c[0] + r * Math.cos((2 * Math.PI * i) / n), c[1] + r * Math.sin((2 * Math.PI * i) / n)]));
+  } else if (kind === 'poly') {
+    ring([...t.matchAll(/\(xy\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]));
+  } else if (kind === 'arc' && start && end) {
+    const mid = pt('mid');
+    if (!mid) {
+      segs.push([start[0], start[1], end[0], end[1]]);
+      return segs;
     }
+    // the circle through start, mid, end; sample from start to end through mid
+    const [ax, ay] = start;
+    const [bx, by] = mid;
+    const [cx, cy] = end;
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-9) {
+      segs.push([ax, ay, bx, by], [bx, by, cx, cy]);
+      return segs;
+    }
+    const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
+    const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+    const r = Math.hypot(ax - ux, ay - uy);
+    const ang = (x: number, y: number): number => Math.atan2(y - uy, x - ux);
+    const a0 = ang(ax, ay);
+    let sweep = ang(cx, cy) - a0;
+    let toMid = ang(bx, by) - a0;
+    const norm = (v: number): number => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    sweep = norm(sweep);
+    toMid = norm(toMid);
+    if (toMid > sweep) sweep -= 2 * Math.PI; // mid lies the other way round
+    const n = steps(r, sweep, 16);
+    let prev: [number, number] = [ax, ay];
+    for (let i = 1; i <= n; i++) {
+      const a = a0 + (sweep * i) / n;
+      const next: [number, number] = i === n ? [cx, cy] : [ux + r * Math.cos(a), uy + r * Math.sin(a)];
+      segs.push([prev[0], prev[1], next[0], next[1]]);
+      prev = next;
+    }
+  }
+  return segs;
+}
+
+const EDGE_CUTS = /\(layer\s+"?Edge\.Cuts"?\)/;
+
+/**
+ * The board's own Edge.Cuts drawings (top-level gr_ items) as straight
+ * segments; see shapeSegments for how curves are sampled. Enough to tell
+ * whether a packed part lies inside an outline populate cannot resize.
+ */
+function outlineSegments(boardText: string, open: number, maxSagitta?: number): Segment[] {
+  const segs: Segment[] = [];
+  for (const span of childSpans(boardText, open)) {
+    const kind = /^gr_(line|arc|circle|poly|rect)$/.exec(span.tag)?.[1];
+    if (!kind) continue;
+    const t = boardText.slice(span.start, span.end);
+    if (EDGE_CUTS.test(t)) segs.push(...shapeSegments(kind, t, maxSagitta));
   }
   return segs;
 }
@@ -535,6 +583,77 @@ function insideOutline(segs: Segment[], x: number, y: number): boolean {
     if (y1 > y !== y2 > y && x < x1 + ((y - y1) * (x2 - x1)) / (y2 - y1)) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * How far, in mm, a sampled curve of the outline may stray from the true one
+ * in the on-board gate: chords lie inside the edge, so this is the most a pad
+ * centre right at a curved edge can be misjudged by.
+ */
+const GATE_SAGITTA = 0.005;
+
+/**
+ * A footprint-local point in board coordinates: KiCad's Y points down, and a
+ * positive angle turns counter-clockwise on screen.
+ */
+function placeOnBoard(fx: number, fy: number, rot: number): (x: number, y: number) => [number, number] {
+  const c = Math.cos((rot * Math.PI) / 180);
+  const s = Math.sin((rot * Math.PI) / 180);
+  return (x, y) => [fx + x * c + y * s, fy - x * s + y * c];
+}
+
+/**
+ * Footprints with a copper pad whose centre lies outside the board's Edge.Cuts
+ * outline, each with those pads ("R2.1"). KiCad's DRC has no such check: its
+ * board-edge clearance only looks at copper near the edge, so a part left
+ * wholly off the board passes DRC, and the router cannot reach its pads. A
+ * pad's (at …) is relative to its footprint and turns with it. The outline is
+ * the board's own Edge.Cuts drawings and those footprints draw (a slot), with
+ * curves sampled to within GATE_SAGITTA. A board with no outline of its own
+ * returns none, since there is nothing to be outside of.
+ * Non-plated holes are left out: a connector's locating peg may sit past the
+ * edge on purpose.
+ */
+export function padsOutsideOutline(boardText: string): { ref: string; pads: string[] }[] {
+  const open = boardText.indexOf('(kicad_pcb');
+  if (open < 0) return [];
+  const segs = outlineSegments(boardText, open, GATE_SAGITTA);
+  if (!segs.length) return [];
+  // a cutout a footprint draws (a connector's slot) is board edge too, turned
+  // into board coordinates as its pads are
+  for (const fp of childSpans(boardText, open)) {
+    if (fp.tag !== 'footprint') continue;
+    const kids = childSpans(boardText, fp.start);
+    const at = kids.find((k) => k.tag === 'at');
+    const [fx = 0, fy = 0, rot = 0] = at ? (boardText.slice(at.start, at.end).match(/-?[\d.]+/g)?.map(Number) ?? []) : [];
+    const toBoard = placeOnBoard(fx, fy, rot);
+    for (const k of kids) {
+      const kind = /^fp_(line|arc|circle|poly|rect)$/.exec(k.tag)?.[1];
+      if (!kind) continue;
+      const t = boardText.slice(k.start, k.end);
+      if (!EDGE_CUTS.test(t)) continue;
+      for (const [x1, y1, x2, y2] of shapeSegments(kind, t, GATE_SAGITTA)) segs.push([...toBoard(x1, y1), ...toBoard(x2, y2)]);
+    }
+  }
+  const root = parseSexp(boardText)[0];
+  if (!root || !isList(root)) return [];
+  const nums = (n: SexpNode[] | undefined): number[] => (n ?? []).slice(1).map((a) => Number(a)).filter(Number.isFinite);
+  const out: { ref: string; pads: string[] }[] = [];
+  for (const fp of children(root, 'footprint')) {
+    let ref = '';
+    for (const p of children(fp, 'property')) if (atom(p, 1) === 'Reference') ref = atom(p, 2) ?? '';
+    if (!ref) for (const t of children(fp, 'fp_text')) if (atom(t, 1) === 'reference') ref = atom(t, 2) ?? '';
+    const [fx = 0, fy = 0, rot = 0] = nums(child(fp, 'at'));
+    const toBoard = placeOnBoard(fx, fy, rot);
+    const pads: string[] = [];
+    for (const pad of children(fp, 'pad')) {
+      if (atom(pad, 2) === 'np_thru_hole') continue;
+      const [px = 0, py = 0] = nums(child(pad, 'at'));
+      if (!insideOutline(segs, ...toBoard(px, py))) pads.push(`${ref}.${atom(pad, 1) ?? '?'}`);
+    }
+    if (pads.length) out.push({ ref, pads });
+  }
+  return out;
 }
 
 /** Does any outline segment cross into the box? */
@@ -683,6 +802,7 @@ export async function populateBoard(opts: PopulateOptions): Promise<PopulateResu
       sheetname: p.sheetname,
       sheetfile: p.sheetfile,
       padNet: (pad) => netOf.get(`${p.ref}\0${pad}`),
+      boardVersion: boardVersion(boardText),
     });
   });
   const usedW = Math.max(...order.map((_, i) => origins[i]!.x + boxes[i]!.w));

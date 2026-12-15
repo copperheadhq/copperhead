@@ -740,6 +740,30 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
     }
   });
 
+  it('a part moved off the board does not complete it, though DRC passes (AC-15.46)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      const board = path.join(repo, PCB);
+      const populated = await readFile(board, 'utf8');
+      // C1 parked 5 mm below the outline, as a live run left two resistors
+      const end = /\(gr_rect\s+\(start [-\d.]+ [-\d.]+\)\s+\(end ([-\d.]+) ([-\d.]+)\)/.exec(populated)!;
+      await writeFile(board, moveFootprint(populated, 'C1', Number(end[1]) - 5, Number(end[2]) + 5), 'utf8');
+      await withLayoutDoc(repo);
+      // what KiCad says about it: nothing
+      expect((await runDrc(board)).ok).toBe(true);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /^the layout-draft contract is not met: 1 part\(s\) have pads outside the Edge\.Cuts outline: C1 \(C1\.1, C1\.2\)\. DRC does not report a part left off the board/,
+      );
+      await writeFile(board, populated, 'utf8');
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('a board that fails DRC does not complete it, even with every part and the LAYOUT.md section', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
@@ -1138,6 +1162,59 @@ describe('populate edge cases (#314)', () => {
       expect(await kicadLoadError(board)).toBeNull();
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // 0.15.0 test report, bug 12: a KiCad 10 library footprint on a board labelled
+  // KiCad 8 carried a setting KiCad 9 cannot parse, so KiCad 9 could not open it
+  const KICAD10_MOD = `(footprint "R_0603_1608Metric"
+	(version 20260206)
+	(generator "pcbnew")
+	(layer "F.Cu")
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(pad "1" smd roundrect (at -0.7875 0) (size 0.875 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
+	(embedded_fonts no)
+)
+`;
+  const at = (boardVersion?: number) =>
+    instantiateFootprint(KICAD10_MOD, {
+      fpId: 'Resistor_SMD:R_0603_1608Metric',
+      ref: 'R1',
+      value: '10k',
+      uuid: '00000000-0000-0000-0000-000000000001',
+      at: { x: 110, y: 110 },
+      path: '/x',
+      sheetname: '/',
+      sheetfile: 'demo.kicad_sch',
+      padNet: () => undefined,
+      boardVersion,
+    });
+
+  it('drops a newer KiCad\'s default-valued footprint settings that the board\'s format cannot read', () => {
+    const v8 = at(20240108);
+    expect(v8).not.toContain('duplicate_pad_numbers_are_jumpers');
+    expect(v8).not.toContain('embedded_fonts');
+    const v9 = at(20241229);
+    expect(v9).not.toContain('duplicate_pad_numbers_are_jumpers');
+    expect(v9).toContain('(embedded_fonts no)');
+    for (const v of [20260206, undefined]) {
+      expect(at(v)).toContain('(duplicate_pad_numbers_are_jumpers no)');
+      expect(at(v)).toContain('(embedded_fonts no)');
+    }
+    // a non-default value changes the part, so it stays even on an old board
+    const jumpers = instantiateFootprint(KICAD10_MOD.replace('jumpers no', 'jumpers yes'), {
+      fpId: 'x:y', ref: 'JP1', value: 'J', uuid: '00000000-0000-0000-0000-000000000002', at: { x: 0, y: 0 },
+      path: '/y', sheetname: '/', sheetfile: 'demo.kicad_sch', padNet: () => undefined, boardVersion: 20240108,
+    });
+    expect(jumpers).toContain('(duplicate_pad_numbers_are_jumpers yes)');
+  });
+
+  it('the routing fixtures labelled KiCad 8 carry no KiCad 10 footprint settings', async () => {
+    for (const f of ['placed', 'prerouted']) {
+      const text = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route', `${f}.kicad_pcb`), 'utf8');
+      expect(text).toMatch(/\(version 20240108\)/);
+      expect(text).not.toContain('duplicate_pad_numbers_are_jumpers');
     }
   });
 
