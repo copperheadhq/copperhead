@@ -1,6 +1,6 @@
 # add-structured-part-specs: Tasks
 
-Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `feat/structured-part-specs`, not yet pushed or merged; their boxes stay open until that code reaches `main`. Groups 5–9 (identity hardening from the part-identity research, design D8–D19) are planned and not started.
+Status (2026-12-15): all groups are implemented on `feat/parts-manifest-v2` with their tests. The stage-3 prompt change (9.2) is covered by text tests only and has not been run against a live model.
 
 ## 1. Data model
 
