@@ -91,6 +91,8 @@ copperhead init [--path <dir>] [--force] [--no-hooks]
 
 Reports each file as `created`, `unchanged`, or `REFUSED`. Exits 1 if anything was refused, 0 otherwise.
 
+The pre-commit hook runs `copperhead check` from the PATH, or the copperhead that ran `init` when the PATH has none. Re-running `init` points a hook it wrote at the copperhead running it; a hook you have edited, or one `init` did not write, is left as it is.
+
 ## `copperhead do`
 
 The core loop: propose, edit, verify, propagate, commit.
