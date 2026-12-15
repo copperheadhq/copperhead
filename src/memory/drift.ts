@@ -74,6 +74,7 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
   if (!symbols.length) return mismatches;
   const byRef = new Map<string, SchematicSymbol>(symbols.map((s) => [s.ref, s]));
 
+  const manifest = await readManifest(path.join(repoRoot, docsDir));
   const bomPath = path.join(repoRoot, docsDir, 'BOM.md');
   if (existsSync(bomPath)) {
     // Resolve BOM columns by header name via the shared parseBomTable (F5), so
@@ -109,7 +110,8 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
       }
     }
     for (const sym of symbols) {
-      if (!seen.has(sym.ref)) {
+      // with a version 2 manifest, a symbol KiCad leaves out of the BOM needs no entry (design D18)
+      if (!seen.has(sym.ref) && (sym.inBom || (manifest?.version ?? 1) < 2)) {
         mismatches.push({ doc: 'BOM.md', claim: `${sym.ref} absent`, actual: `${sym.ref} (${sym.value}) in schematic` });
       }
     }
@@ -118,7 +120,6 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
   // A version 2 manifest also says which parts are fitted and who makes them,
   // so it is held to the symbols' flags and fields. An invalid manifest is
   // already drift, above; version 1 carries none of this and compares nothing.
-  const manifest = await readManifest(path.join(repoRoot, docsDir));
   if (manifest) {
     const a = await schematicAgreement(manifest, symbols, async () => opts.footprints ?? (await FootprintResolver.create({ projectDir: path.dirname(schPath) })));
     mismatches.push(...a.mismatches);

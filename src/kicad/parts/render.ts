@@ -146,6 +146,14 @@ export async function manifestDrift(docsDir: string): Promise<{ doc: string; cla
   for (const ref of have.keys()) {
     if (!want.has(ref)) out.push({ doc: 'BOM.md', claim: `${ref} exists`, actual: `${ref} not in ${MANIFEST_FILENAME}` });
   }
+  if (!out.length && manifest.version >= 2) {
+    // the columns version 2 adds, and the rationale and symbol: name the part, not the cell
+    const rows = (md: string): Map<string, string> => new Map(canon(md).split('\n').flatMap((l) => (/^\|\s*([A-Za-z]+\d+[A-Za-z]?)\s*\|/.exec(l) ? [[l.split('|')[1]!.trim(), l] as const] : [])));
+    const mine = rows(text);
+    for (const [ref, line] of rows(rendered)) {
+      if (want.has(ref) && mine.get(ref) !== line) out.push({ doc: 'BOM.md', claim: `${ref} row as edited`, actual: `${ref} has other data in ${MANIFEST_FILENAME}; edit it there and render again` });
+    }
+  }
   if (!out.length) out.push({ doc: 'BOM.md', claim: 'is its manifest render', actual: `differs from the render of ${MANIFEST_FILENAME} outside the table; run draft_bom to re-render it` });
   return out;
 }

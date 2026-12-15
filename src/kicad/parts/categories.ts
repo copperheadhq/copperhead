@@ -14,6 +14,7 @@ import {
   parseQuantity,
   parseRange,
   sameQuantity,
+  toleranceSides,
   type Parsed,
   type Unit,
 } from './units.js';
@@ -109,6 +110,8 @@ export interface SpecValue {
   text: string;
   /** Base-unit number for a quantity, percent, ppm or int (a conditioned value's rating); absent otherwise. */
   value?: number;
+  /** Each side of an asymmetric tolerance (`+80/-20%`); absent when both are `value`. */
+  sides?: { plus: number; minus: number };
   /** Both ends of a range, in base units. */
   range?: { min: number; max: number };
   /** A conditioned value's test conditions, in the registry's order. */
@@ -677,15 +680,19 @@ function parsePlain(t: PlainKind, label: string, example: string, raw: string): 
   const text = raw.trim();
   if (!text) return { ok: false, reason: `${label} is empty` };
   const number = (r: Parsed<number>): Parsed<SpecValue> => (r.ok ? { ok: true, value: { raw, text, value: r.value } } : r);
+  const tolerance = (r: Parsed<number>): Parsed<SpecValue> => {
+    const sides = r.ok ? toleranceSides(text) : null;
+    return r.ok ? { ok: true, value: { raw, text, value: r.value, ...(sides ? { sides } : {}) } } : r;
+  };
   switch (t.kind) {
     case 'quantity': {
       const r = parseQuantity(text, t.unit);
       return r.ok ? { ok: true, value: { raw, text, value: r.value.value } } : r;
     }
     case 'percent':
-      return number(parsePercent(text));
+      return tolerance(parsePercent(text));
     case 'ppm':
-      return number(parsePpm(text));
+      return tolerance(parsePpm(text));
     case 'int':
       return number(parseCount(text));
     case 'enum': {
@@ -748,9 +755,36 @@ export function bareRating(field: FieldSpec, raw: string): SpecValue | null {
   return r.ok ? r.value : null;
 }
 
+/** How far a tolerance reaches each way. */
+export const bothSides = (v: SpecValue): { plus: number; minus: number } | null => v.sides ?? (v.value === undefined ? null : { plus: v.value, minus: v.value });
+
+/**
+ * The part's own rating in its Value cell, which often says more (`10uF 25V`,
+ * `22k 1%`, `1uF/25V X5R`): every reading it could be, or none. A bare number
+ * is a rating only when it comes first and is not a chip size.
+ */
+export function ratingsInValue(category: PartCategory, value: string): number[] {
+  const primary = REGISTRY[category].primary;
+  if (!primary) return [];
+  const field = fieldOf(category, primary)!;
+  const read = (s: string): number[] => {
+    const r = parseField(field, s);
+    return r.ok && r.value.value !== undefined ? [r.value.value] : [];
+  };
+  const whole = read(value);
+  if (whole.length) return whole;
+  const tokens = value.replace(/\b\d+\/\d+\s*W\b/gi, ' ').split(/[\s,;/]+/).filter(Boolean);
+  return tokens.flatMap((t, i) => (/^[\d.]+$/.test(t) && (i > 0 || CHIP_SIZE.test(t)) ? [] : read(t)));
+}
+const CHIP_SIZE = /^(0\d{3,4}|1206|1210|1806|1812|2010|2220|2512)$/;
+
 /** Two readings of one field say the same thing, conditions included. */
 export function sameSpec(a: SpecValue, b: SpecValue): boolean {
   if (a.range || b.range) return !!a.range && !!b.range && sameQuantity(a.range.min, b.range.min) && sameQuantity(a.range.max, b.range.max);
+  if (a.sides || b.sides) {
+    const [x, y] = [bothSides(a), bothSides(b)];
+    return !!x && !!y && sameQuantity(x.plus, y.plus) && sameQuantity(x.minus, y.minus) && sameConditions(a, b);
+  }
   const same = a.value !== undefined && b.value !== undefined ? sameQuantity(a.value, b.value) : a.value === b.value && a.text.toUpperCase() === b.text.toUpperCase();
   return same && sameConditions(a, b);
 }

@@ -13,7 +13,7 @@ import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { loadManifest, invalidManifestDetail } from '../kicad/parts/resolve.js';
 import { renderManifest } from '../kicad/parts/render.js';
 import { checkPartData, type PartRecord } from '../kicad/parts/data.js';
-import { importBom, upgradeManifest } from '../kicad/parts/import.js';
+import { importBom, unreadV1Keys, upgradeManifest } from '../kicad/parts/import.js';
 import type { ManifestFinding } from '../kicad/parts/manifest.js';
 
 export class PartsError extends Error {}
@@ -85,6 +85,7 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
   let source: PartsImportResult['source'];
   if (loaded.state === 'ok' && loaded.manifest.version < 2) {
     result = upgradeManifest(loaded.manifest);
+    result.notes.push(...unreadV1Keys(await readFile(path.join(opts.repoRoot, manifestRel), 'utf8')));
     source = 'manifest-v1';
   } else {
     if (loaded.state === 'ok' && !opts.force) {

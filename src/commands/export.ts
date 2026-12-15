@@ -136,7 +136,7 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
     boards: opts.boards,
     spares: opts.spares,
     includeUnverified: opts.includeUnverified,
-    ...((src.manifestVersion ?? 1) >= 2 ? { identity: PART_IDENTITY } : {}),
+    ...((src.manifestVersion ?? 1) >= 2 ? { identity: PART_IDENTITY, partsFile: path.join(config.docs, MANIFEST_FILENAME) } : {}),
   });
   const result = { ...built, warnings: [...src.notes, ...built.warnings] };
 

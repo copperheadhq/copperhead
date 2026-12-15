@@ -19,7 +19,7 @@
  */
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
-import { lcscNumber } from '../bom-export.js';
+import { lcscNumber, orderableMpn } from '../bom-export.js';
 import {
   CATEGORIES,
   REGISTRY,
@@ -35,6 +35,7 @@ import {
   type FieldSpec,
   type PartCategory,
   type SpecValue,
+  ratingsInValue,
 } from './categories.js';
 import { compareSpec, type Comparison } from './compare.js';
 import { lookalikeKey, manufacturerKey, mpnKey, sameManufacturer } from './manufacturers.js';
@@ -270,8 +271,8 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       const primary = spec!.primary;
       const own = primary ? specs[primary] : undefined;
       if (primary && own?.value !== undefined) {
-        const fromValue = parseField(fieldOf(category, primary)!, e.value);
-        if (fromValue.ok && fromValue.value.value !== undefined && !sameQuantity(fromValue.value.value, own.value)) {
+        const inValue = ratingsInValue(category, e.value);
+        if (inValue.length && !inValue.some((v) => sameQuantity(v, own.value!))) {
           err(`value "${e.value}" and specs.${primary} "${own.raw}" disagree; the sheet and the order would name different parts`);
         }
       }
@@ -399,6 +400,12 @@ function placeholders(e: PartEntry, err: (d: string) => void): void {
     if (v !== undefined && isPlaceholder(v)) err(`${name} "${v}" is a placeholder; leave the field out until it is known`);
   };
   for (const k of ['mpn', 'manufacturer', 'footprint', 'singleSource'] as const) look(`"${k}"`, e[k]);
+  // the order file would strip these, so two entries could be one order line and two parts here
+  const bare = (name: string, v: string | undefined): void => {
+    if (v !== undefined && !isPlaceholder(v) && mpnKey(orderableMpn(v)) !== mpnKey(v)) err(`${name} "${v}" is more than a part number; write "${orderableMpn(v)}", and say whether it was checked with "verified"`);
+  };
+  bare('"mpn"', e.mpn);
+  for (const a of e.alternates ?? []) bare('alternate "mpn"', a.mpn);
   for (const s of e.suppliers ?? []) look(`${s.supplier} part number`, s.partNumber);
   for (const a of e.alternates ?? []) {
     look('alternate "mpn"', a.mpn);
@@ -432,9 +439,12 @@ function groups(records: readonly PartRecord[], key: (r: PartRecord) => string |
  * of the two under both refdes.
  */
 function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], warnings: ManifestFinding[]): void {
-  const parts = records.filter((r) => !r.noPart && r.mpn && !isPlaceholder(r.mpn)).sort((a, b) => compareRefs(a.ref, b.ref));
-  const byMpn = groups(parts, (r) => mpnKey(r.mpn!));
-  for (const same of byMpn.values()) {
+  const bought = records.filter((r) => !r.noPart).sort((a, b) => compareRefs(a.ref, b.ref));
+  const parts = bought.filter((r) => r.mpn && !isPlaceholder(r.mpn));
+  // one part: the same MPN, or the same LCSC number where an MPN is missing to tell them apart
+  const oneMpn = [...groups(parts, (r) => mpnKey(r.mpn!)).values()].map((same) => ({ same, by: `MPN ${same[0]!.mpn}` }));
+  const oneLcsc = [...groups(bought, (r) => r.lcsc)].filter(([, same]) => same.some((r) => !parts.includes(r))).map(([lcsc, same]) => ({ same, by: `LCSC number ${lcsc}` }));
+  for (const { same, by } of [...oneMpn, ...oneLcsc]) {
     if (same.length < 2) continue;
     const agree = <T>(field: string, of: (r: PartRecord) => T | null | undefined, eq: (a: T, b: T) => boolean, show: (v: T) => string): void => {
       const stating = same.flatMap((r) => {
@@ -446,7 +456,7 @@ function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], w
       if (first && other) {
         errors.push({
           ref: other.ref,
-          detail: `${first.ref} and ${other.ref} are one part (MPN ${same[0]!.mpn}) but disagree on ${field}: ${show(first.v)} and ${show(other.v)}`,
+          detail: `${first.ref} and ${other.ref} are one part (${by}) but disagree on ${field}: ${show(first.v)} and ${show(other.v)}`,
         });
       }
     };
@@ -456,6 +466,15 @@ function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], w
     const sameSet = (a: string[], b: string[]): boolean => [...a].sort().join('\0') === [...b].sort().join('\0');
     agree('manufacturer', (r) => r.manufacturer, sameManufacturer, text);
     agree('category', (r) => r.category as string | null, exact, text);
+    agree(
+      'value',
+      (r) => {
+        const read = r.category ? ratingsInValue(r.category, r.value) : [];
+        return read.length ? { text: r.value, read } : null;
+      },
+      (a, b) => a.read.some((x) => b.read.some((y) => sameQuantity(x, y))),
+      (v) => v.text,
+    );
     agree('footprint', (r) => r.footprint, exact, text);
     for (const name of new Set(same.flatMap((r) => Object.keys(r.specs)))) agree(`specs.${name}`, (r) => r.specs[name], sameSpec, (v) => v.raw);
     agree('tempRange', (r) => r.tempRange, sameSpec, (v) => v.raw);

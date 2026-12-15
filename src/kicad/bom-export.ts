@@ -253,6 +253,8 @@ export interface ExportOptions {
    * done; a version 2 manifest passes `PART_IDENTITY`.
    */
   identity?: PartIdentity;
+  /** The file a warning tells the user to edit; BOM.md unless the parts come from a version 2 manifest. */
+  partsFile?: string;
 }
 
 export interface PartIdentity {
@@ -343,14 +345,14 @@ function buildWarnings(
   excluded: ExportResult['excluded'],
   opts: ExportOptions,
 ): string[] {
-  const { includeUnverified } = opts;
+  const { includeUnverified, partsFile = 'BOM.md' } = opts;
   const warnings: string[] = [];
   for (const { row, reason } of excluded) {
     // Nothing to buy and nothing to fix: a mounting hole or a part left off this build is not a warning.
     if (reason === 'board feature' || reason === 'not fitted') continue;
     const hint =
       reason === 'no MPN'
-        ? 'add an MPN in BOM.md — unorderable without one'
+        ? `add an MPN in ${partsFile} — unorderable without one`
         : reason === 'off-board'
           ? 'not placed on the board; order it from a distributor (digikey | mouser export)'
           : 'verify against the datasheet or re-run with --include-unverified';
@@ -388,12 +390,12 @@ function buildWarnings(
     const lcscOnly = included.filter((r) => !r.hasMpn).map((r) => `${r.refdes} (LCSC ${r.lcsc})`);
     if (lcscOnly.length) {
       warnings.push(
-        `NOTE: no MPN for ${lcscOnly.join(', ')} — placed by LCSC number; the digikey and mouser exports exclude ${lcscOnly.length === 1 ? 'it' : 'them'} until BOM.md names an MPN`,
+        `NOTE: no MPN for ${lcscOnly.join(', ')} — placed by LCSC number; the digikey and mouser exports exclude ${lcscOnly.length === 1 ? 'it' : 'them'} until ${partsFile} names an MPN`,
       );
     }
-    warnings.push(...lcscConsistencyWarnings(included.filter((r) => r.hasMpn), opts.identity ?? AS_WRITTEN));
+    warnings.push(...lcscConsistencyWarnings(included.filter((r) => r.hasMpn), opts.identity ?? AS_WRITTEN).map((w) => w.replace(/BOM\.md/g, partsFile)));
   } else {
-    warnings.push(...manufacturerWarnings(included, opts.identity ?? AS_WRITTEN));
+    warnings.push(...manufacturerWarnings(included, opts.identity ?? AS_WRITTEN).map((w) => w.replace(/BOM\.md/g, partsFile)));
   }
   return warnings;
 }

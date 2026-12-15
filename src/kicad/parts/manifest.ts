@@ -114,7 +114,7 @@ export interface PartEntry {
 }
 
 /** Every key a version 2 entry may carry. `verification` is reserved for the web part check and read by nothing yet. */
-const V1_KEYS = ['ref', 'value', 'group', 'libId', 'footprint', 'package', 'mpn', 'rationale', 'verified', 'offBoard', 'noPart'];
+export const V1_KEYS = ['ref', 'value', 'group', 'libId', 'footprint', 'package', 'mpn', 'rationale', 'verified', 'offBoard', 'noPart'];
 const V2_KEYS = new Set([...V1_KEYS, 'category', 'manufacturer', 'specs', 'alternates', 'suppliers', 'singleSource', 'tempRange', 'qualifications', 'msl', 'rohs', 'dnp', 'lifecycle', 'verification']);
 
 /** Every top-level key of a version 2 manifest, in the order writers put them. */

@@ -8,7 +8,7 @@
  * (add-part-verification) feeds catalog values into the same function.
  */
 
-import { sameConditions, sameSpec, setMembers, type FieldSpec, type Rule, type SpecValue } from './categories.js';
+import { bothSides, sameConditions, sameSpec, setMembers, type FieldSpec, type Rule, type SpecValue } from './categories.js';
 import { sameQuantity } from './units.js';
 
 export type Verdict = 'match' | 'mismatch' | 'unknown';
@@ -45,6 +45,12 @@ export function compareSpec(field: Pick<FieldSpec, 'rule' | 'type'>, original: S
       const x = original.value;
       const y = substitute.value;
       if (x === undefined || y === undefined) return { result: 'unknown', reason: 'it is not a number' };
+      if (original.sides || substitute.sides) {
+        // each way on its own: ±20% is tighter than +30/-10% upwards and looser downwards
+        const [p, s] = [bothSides(original)!, bothSides(substitute)!];
+        const fits = (of: number, by: number): boolean => sameQuantity(of, by) || (rule === 'atMost' ? by < of : by > of);
+        return fits(p.plus, s.plus) && fits(p.minus, s.minus) ? MATCH : mismatch(`${b} reaches ${rule === 'atMost' ? 'further' : 'less far'} than ${a} on one side`);
+      }
       if (sameQuantity(x, y)) return MATCH;
       if (rule === 'atLeast') return y > x ? MATCH : mismatch(`${b} is less than ${a}`);
       return y < x ? MATCH : mismatch(`${b} is more than ${a}`);

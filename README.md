@@ -203,7 +203,7 @@ copperhead parts schema             # print the manifest's JSON Schema, for live
 copperhead export bom --supplier jlcpcb --allow-incomplete
 ```
 
-`parts import` reads ratings out of Value cells and spec columns only where the reading is unambiguous, splits grouped rows (`C5-C8`) into one entry each, and checks before writing that every supplier export would order exactly what it ordered before; it stops and writes nothing on a refdes it cannot read or one listed twice. It refuses to replace a version 2 manifest without `--force`. Previous files are kept under `.copperhead/backups/<time>/`.
+`parts import` reads ratings out of Value cells and spec columns only where the reading is unambiguous, splits grouped rows (`C5-C8`) into one entry each, and checks before writing that every supplier export would order exactly what it ordered before, except that a grouped row now counts every part it names (a BOM.md export counts `C5-C8` as one); it stops and writes nothing on a refdes it cannot read or one listed twice. It refuses to replace a version 2 manifest without `--force`. Previous files are kept under `.copperhead/backups/<time>/`.
 
 A rating that depends on a test condition states it (`45mΩ @ 4.5V`), a part marked `"dnp": true` is ordered nowhere, and a top-level `requirements` (`{"tempRange": "-40°C..85°C", "rohs": true}`) is held against every part. `copperhead check` also compares the manifest with the schematic, so a part must be marked not fitted in both. Every field, per category: [the parts manifest reference](docs/src/content/docs/reference/parts-manifest.md).
 

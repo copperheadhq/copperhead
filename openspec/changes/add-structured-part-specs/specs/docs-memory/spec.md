@@ -65,12 +65,12 @@ A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and A
 
 ### Requirement: `parts import`, `parts check`, `parts render`
 
-`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source, apart from a placeholder manufacturer or footprint left blank and MPNs that differ only in spacing joined on one line, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, and SHALL write nothing with `--dry-run`. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
+`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source with grouped rows split into the parts they name (which a cart then counts one by one), apart from a placeholder manufacturer or footprint left blank and MPNs that differ only in spacing joined on one line, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, and SHALL write nothing with `--dry-run`. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
 
 #### Scenario: Import keeps the order
 
 - **WHEN** `parts import` runs on a BOM.md with decorated LCSC cells and a grouped `C5-C8` row
-- **THEN** the manifest has C5, C6, C7 and C8 as separate entries with normalized LCSC numbers, and every supplier CSV is unchanged
+- **THEN** the manifest has C5, C6, C7 and C8 as separate entries with normalized LCSC numbers, every supplier CSV has the same order lines, and the note says the carts now count four parts for that row
 
 #### Scenario: Ambiguous token is left for the user
 
@@ -109,6 +109,11 @@ A single pure function SHALL compare an original and a substitute value of one r
 - **WHEN** C5 is 10uF 25V X7R and its alternate states `"voltage": "16V"`
 - **THEN** the error names C5, the alternate and says 16V is less than 25V
 
+#### Scenario: Asymmetric tolerance
+
+- **WHEN** a part's tolerance is `+30/-10%` and its alternate's is `±20%`
+- **THEN** the comparison is a mismatch
+
 #### Scenario: Dielectric upgrade allowed, downgrade refused
 
 - **WHEN** an X7R part's alternate states C0G, and another X7R part's alternate states Y5V
@@ -127,6 +132,16 @@ Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category
 
 - **WHEN** C5 and C9 both have MPN `CL21A106KAYNNNE` and specs.voltage `25V` and `16V`
 - **THEN** the error names C5 and C9 and the voltage field
+
+#### Scenario: One LCSC number, no MPN
+
+- **WHEN** R1 is 10k and R2 is 22k, both with LCSC number C25804 and at least one without an MPN
+- **THEN** the error names R1, R2 and the number
+
+#### Scenario: Value and spec disagree
+
+- **WHEN** R1 has value `22k 1%` and `specs.resistance` `10k`
+- **THEN** the error names both
 
 #### Scenario: One entry says less
 

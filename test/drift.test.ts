@@ -304,6 +304,13 @@ describe('where the comparison applies', () => {
     expect((await (await repo([R], stale, { pads })).drift()).length).toBeGreaterThan(1);
   });
 
+  it('a symbol KiCad leaves out of the BOM needs no version 2 entry; version 1 is unchanged', async () => {
+    const drawn: Sym[] = [{ ref: 'R1' }, { ref: 'TP1', flags: '(in_bom no)' }];
+    expect(await (await repo([R], drawn)).drift()).toEqual([]);
+    expect(await (await repo([R], [{ ref: 'R1' }, { ref: 'TP1' }])).drift()).toEqual([expect.stringMatching(/TP1 absent/)]);
+    expect(await (await repo([{ ref: 'R1', value: '10k', package: '0603', mpn: 'M' }], drawn, { version: 1 })).drift()).toEqual([expect.stringMatching(/TP1 absent/)]);
+  });
+
   it('a refdes missing from the schematic is reported once, by the BOM.md comparison', async () => {
     const r = await repo([R, { ...R, ref: 'R2' }], [{ ref: 'R1' }]);
     expect(await r.drift()).toEqual(['BOM.md: R2 exists | R2 not in schematic']);

@@ -235,7 +235,7 @@ describe('export bom end to end', () => {
       const strip = ({ ref, value, footprint, mpn }: (typeof m.parts)[number]) => ({ ref, value, footprint, mpn, verified: true });
       if (version === 1) return { version, parts: m.parts.map(strip) };
       // one part must say one thing: what differs between a 10k and a 1k entry is left out
-      for (const p of [m.parts[0]!, m.parts[1]!]) Object.assign(p, { specs: {}, suppliers: [], alternates: [], singleSource: 'x' });
+      for (const p of [m.parts[0]!, m.parts[1]!]) Object.assign(p, { category: 'other', specs: {}, suppliers: [], alternates: [], singleSource: 'x' });
       return m;
     };
     const lines = async (repo: string) => (await exp(repo, { allowIncomplete: true })).lines.map((l) => l.refdes);

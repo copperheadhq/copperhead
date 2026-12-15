@@ -166,7 +166,7 @@ describe('importBom: what it reads', () => {
   it('splits grouped rows one entry per refdes, and says so', () => {
     const r = importBom(CORPUS['grouped refdes, off-board and no-part rows']!);
     expect(r.manifest!.parts.map((p) => p.ref)).toEqual(['BT1', 'C5', 'C6', 'C7', 'C8', 'H1', 'R1', 'R2']);
-    expect(r.notes).toContain('row "C5-C8" was split into C5, C6, C7, C8, one entry each');
+    expect(r.notes).toContain('row "C5-C8" was split into C5, C6, C7, C8, one entry each; the old DigiKey and Mouser files counted the row as 1 part per board, the new ones count 4');
     const bt = r.manifest!.parts.find((p) => p.ref === 'BT1')!;
     expect(bt).toMatchObject({ offBoard: true, mpn: 'LP503035' });
     expect(bt.footprint).toBeUndefined();

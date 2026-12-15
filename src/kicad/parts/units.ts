@@ -121,9 +121,9 @@ export const unitExample = (u: Unit): string => (isListed(u) ? LISTED[u].example
 /** "a" or "an" before a unit name. */
 const an = (word: string): string => (/^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`);
 
-/** Whitespace removed, encodings folded (µ→u, Ω→ohm). */
+/** Encodings folded (µ→u, Ω→ohm) and whitespace removed, except before a number that follows another word: `0805 22k` is never 80.5 MΩ, nor `10k 0603` 10.06 kΩ. */
 function compact(text: string): string {
-  return foldEncodings(text).replace(/\s+/g, '');
+  return foldEncodings(text).replace(/(?<![\w.])\s+|\s+(?![\d.])/g, '');
 }
 
 function prefixProblem(unit: PrefixedUnit, prefix: string, raw: string): string | null {
@@ -210,7 +210,8 @@ export function sameQuantity(a: number, b: number): boolean {
 
 /**
  * A tolerance in percent: `1%`, `±1%`, `+/-0.5 %`, or an asymmetric
- * `+80/-20%` (read as its larger side, the bound a comparison needs).
+ * `+80/-20%` (read as its larger side; `toleranceSides` gives both, which a
+ * comparison needs).
  */
 export function parsePercent(text: string): Parsed<number> {
   return parseTolerance(text, '%', 100);
@@ -219,6 +220,14 @@ export function parsePercent(text: string): Parsed<number> {
 /** A tolerance or stability in parts per million: `±20ppm`, `10 ppm`. */
 export function parsePpm(text: string): Parsed<number> {
   return parseTolerance(text, 'ppm', 1e6);
+}
+
+/** The two sides of an asymmetric tolerance (`+80/-20%`), or null when both sides are one number. */
+export function toleranceSides(text: string): { plus: number; minus: number } | null {
+  const m = new RegExp(`^([+-])${NUM}(?:%|ppm)?/([+-])${NUM}(?:%|ppm)$`, 'i').exec(compact(text.trim()));
+  if (!m || m[1] === m[3]) return null;
+  const [first, second] = [Number(m[2]), Number(m[4])];
+  return m[1] === '+' ? { plus: first, minus: second } : { plus: second, minus: first };
 }
 
 function parseTolerance(text: string, suffix: '%' | 'ppm', max: number): Parsed<number> {

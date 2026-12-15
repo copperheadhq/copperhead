@@ -18,12 +18,12 @@
  */
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
-import { buildExport, markdownText, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
-import { REGISTRY, bareRating, fieldsOf, inferCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
+import { buildExport, markdownText, orderableMpn, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
+import { REGISTRY, bareRating, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
 import { TEMP_RANGE, isPlaceholder } from './data.js';
 import { formatManifest } from './format.js';
 import { PART_IDENTITY, mpnKey } from './manufacturers.js';
-import { MANIFEST_VERSION, parseManifest, refPrefix, type PartsManifest } from './manifest.js';
+import { MANIFEST_VERSION, V1_KEYS, parseManifest, refPrefix, type PartsManifest } from './manifest.js';
 import { manifestRows } from './rows.js';
 import { renderManifest } from './render.js';
 
@@ -81,6 +81,8 @@ const COLUMNS = {
   mouser: ['mouser', 'mouserpartnumber', 'mouserpn', 'mouserpart'],
   tempRange: ['temprange', 'temperaturerange', 'operatingtemperature', 'operatingtemp'],
   dnp: ['dnp', 'dnf', 'donotpopulate', 'donotplace', 'donotfit', 'notfitted'],
+  category: ['category'],
+  specs: ['specs'],
   alternates: ['alternate', 'alternates', 'backup', 'secondsource', 'altmpn'],
 } as const;
 
@@ -124,6 +126,14 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
     if (parsed.ok) offer(field.name, text, parsed.value, `the ${field.name} column`);
     else notes.push(`${ref}: the ${field.name} column "${text}" was not read (${parsed.reason})`);
   }
+  // the Specs cell of a version 2 render: `resistance 10k · tolerance ±1%`
+  for (const item of cellOf(cells, COLUMNS.specs).split('·').map((s) => s.trim()).filter(Boolean)) {
+    const [, name = '', text = ''] = /^(\S+)\s+(.+)$/.exec(item) ?? [];
+    const field = fields.find((x) => x.name === name);
+    const parsed = field && parseField(field, text);
+    if (parsed?.ok) offer(name, text, parsed.value, 'the Specs column');
+    else notes.push(`${ref}: "${item}" in the Specs column was not read as a ${category} spec`);
+  }
   const primary = REGISTRY[category].primary;
   // `600R @ 100MHz` is one rating: its condition must not be read as a rating of its own
   for (const tok of value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean)) {
@@ -152,11 +162,25 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   return specs;
 }
 
+/**
+ * A row's category: its Category cell (a version 2 render has one), else what
+ * the refdes implies. `D` implies a diode, so an LED footprint or symbol, which
+ * is certain, is believed over it.
+ */
+function categoryOf(ref: string, cells: Record<string, string>, footprint: string, notes: string[]): PartCategory | null {
+  const prefix = refPrefix(ref);
+  const stated = cellOf(cells, COLUMNS.category).replace(/\s*\(inferred\)$/, '').toLowerCase();
+  if (isCategory(stated) && categoryFitsPrefix(stated, prefix)) return stated;
+  const implied = prefix === 'D' && (/^LED_/.test(footprint) || /^[^:]+:LED/.test(cellOf(cells, COLUMNS.libId))) ? 'led' : inferCategory(prefix);
+  if (stated && implied) notes.push(`${ref}: the Category column "${stated}" is not a category for this refdes; read as ${implied}`);
+  return implied;
+}
+
 /** A version 2 entry with empty fields left out; `formatManifest` puts the keys in order. */
 function entry(fields: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) {
-    if (v === undefined || v === '' || v === false) continue;
+    if (v === undefined || (v === '' && k !== 'value') || v === false) continue; // an empty Value cell is still the part's value
     if (Array.isArray(v) && !v.length) continue;
     if (v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) continue;
     out[k] = v;
@@ -239,7 +263,16 @@ export function importBom(md: string): ImportResult {
       errors.push(`row "${row.refdes}": ${expanded.error}`);
       continue;
     }
-    if (expanded.refs.length > 1) notes.push(`row "${row.refdes}" was split into ${expanded.refs.join(', ')}, one entry each`);
+    const count = expanded.refs.length;
+    if (count > 1) {
+      notes.push(
+        `row "${row.refdes}" was split into ${expanded.refs.join(', ')}, one entry each${row.hasMpn ? `; the old DigiKey and Mouser files counted the row as 1 part per board, the new ones count ${count}` : ''}`,
+      );
+    }
+    if (row.lcsc && !row.noPart && !/^C\d+$/.test(row.lcsc)) {
+      errors.push(`row "${row.refdes}": the LCSC cell "${row.lcsc}" is not one LCSC number (C and digits, like C25804); correct it or clear the cell`);
+      continue;
+    }
     const alternatesText = cellOf(cells, COLUMNS.alternates);
     for (const ref of expanded.refs) {
       const prior = seen.get(ref.toUpperCase());
@@ -262,16 +295,17 @@ export function importBom(md: string): ImportResult {
       const range = rangeText ? parseField(TEMP_RANGE, rangeText) : null;
       if (range && !range.ok) notes.push(`${ref}: the temperature column "${rangeText}" was not read (${range.reason})`);
 
-      const category = inferCategory(refPrefix(ref));
+      const category = categoryOf(ref, cells, footprint, notes);
       if (!category && !row.noPart) notes.push(`${ref}: prefix ${refPrefix(ref)} does not imply a category; set "category"`);
       const specs = category ? specsFrom(ref, category, row.value, cells, notes) : {};
+      const singleSource = /^\(single source: (.+)\)$/.exec(alternatesText)?.[1] ?? '';
       const suppliers: { supplier: string; partNumber: string }[] = [];
       if (row.lcsc) suppliers.push({ supplier: 'lcsc', partNumber: row.lcsc });
       const dk = cellOf(cells, COLUMNS.digikey);
       if (dk) suppliers.push({ supplier: 'digikey', partNumber: dk });
       const mo = cellOf(cells, COLUMNS.mouser);
       if (mo) suppliers.push({ supplier: 'mouser', partNumber: mo });
-      if (alternatesText) notes.push(`${ref}: the alternates text "${alternatesText}" was not read; add each as {"manufacturer", "mpn"}`);
+      if (alternatesText && !singleSource) notes.push(`${ref}: the alternates text "${alternatesText}" was not read; add each as {"manufacturer", "mpn"}`);
 
       parts.push(
         entry({
@@ -284,6 +318,7 @@ export function importBom(md: string): ImportResult {
           libId: cellOf(cells, COLUMNS.libId),
           footprint,
           suppliers,
+          singleSource,
           specs,
           tempRange: range?.ok ? rangeText : '',
           dnp: row.dnp,
@@ -309,16 +344,20 @@ export function importBom(md: string): ImportResult {
 export function upgradeManifest(v1: PartsManifest): ImportResult {
   const errors: string[] = [];
   const notes: string[] = [];
-  const expected = manifestRows(v1);
+  // a "-" footprint is left blank, as an import leaves it
+  const blank = new Set(v1.parts.filter((e) => e.footprint !== undefined && isPlaceholder(e.footprint)).map((e) => e.ref));
+  for (const ref of blank) notes.push(`${ref}: its footprint is a placeholder; left out, so the JLCPCB file shows it blank`);
+  const expected = manifestRows(v1).map((r) => (blank.has(r.refdes) ? { ...r, footprint: '' } : r));
   const flagged = new Map(expected.map((r) => [r.refdes, r.unverified]));
   const parts = v1.parts.map((e) => {
-    const category = inferCategory(refPrefix(e.ref));
+    const category = categoryOf(e.ref, { symbol: e.libId ?? '' }, e.footprint ?? '', notes);
     if (!category && !e.noPart) notes.push(`${e.ref}: prefix ${refPrefix(e.ref)} does not imply a category; set "category"`);
     const specs = category ? specsFrom(e.ref, category, e.value, {}, notes) : {};
     const hasOrderable = !isPlaceholderCell(e.mpn);
     return entry({
       ...e,
-      mpn: isPlaceholderCell(e.mpn) ? '' : e.mpn,
+      mpn: isPlaceholderCell(e.mpn) ? '' : orderableMpn(e.mpn!),
+      footprint: blank.has(e.ref) ? '' : e.footprint,
       category: category ?? undefined,
       specs,
       verified: hasOrderable ? !flagged.get(e.ref) : e.verified === true,
@@ -326,6 +365,15 @@ export function upgradeManifest(v1: PartsManifest): ImportResult {
   });
   noteSpacing(expected, notes);
   return finish({ version: MANIFEST_VERSION, parts, ...(v1.substitutions?.length ? { substitutions: v1.substitutions } : {}) }, expected, errors, notes);
+}
+
+/** The keys a version 1 manifest's entries carry that version 1 never read, so an upgrade does not keep them: named, since a hand may have added them. */
+export function unreadV1Keys(json: string): string[] {
+  const { parts } = JSON.parse(json) as { parts: Record<string, unknown>[] };
+  return parts.flatMap((p) => {
+    const extra = Object.keys(p).filter((k) => !V1_KEYS.includes(k));
+    return extra.length ? [`${String(p.ref)}: ${extra.map((k) => `"${k}"`).join(', ')} ${extra.length === 1 ? 'was' : 'were'} never read in version 1 and not kept; add to the new manifest what still holds`] : [];
+  });
 }
 
 /** Every category with required specs, for help text. */
