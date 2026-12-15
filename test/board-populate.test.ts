@@ -740,6 +740,30 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
     }
   });
 
+  it('a part moved off the board does not complete it, though DRC passes (AC-15.46)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      const board = path.join(repo, PCB);
+      const populated = await readFile(board, 'utf8');
+      // C1 parked 5 mm below the outline, as a live run left two resistors
+      const end = /\(gr_rect\s+\(start [-\d.]+ [-\d.]+\)\s+\(end ([-\d.]+) ([-\d.]+)\)/.exec(populated)!;
+      await writeFile(board, moveFootprint(populated, 'C1', Number(end[1]) - 5, Number(end[2]) + 5), 'utf8');
+      await withLayoutDoc(repo);
+      // what KiCad says about it: nothing
+      expect((await runDrc(board)).ok).toBe(true);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /^the layout-draft contract is not met: 1 part\(s\) have pads outside the Edge\.Cuts outline: C1 \(C1\.1, C1\.2\)\. DRC does not report a part left off the board/,
+      );
+      await writeFile(board, populated, 'utf8');
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('a board that fails DRC does not complete it, even with every part and the LAYOUT.md section', async () => {
     const { repo, cleanup } = await draftedProject();
     try {

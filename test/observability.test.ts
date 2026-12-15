@@ -808,3 +808,85 @@ describe('interactive chrome theme (AC-8.8/8.9)', () => {
     r.finish('done');
   });
 });
+
+describe('a refusal in the reply that unlocked the tools it lacked (#606)', () => {
+  const usage = { inputTokens: 100, outputTokens: 10 };
+  const propose = { id: 'p', name: 'propose_change', args: { id: 'outputs', why: 'w', what_changes: '- outputs/', tasks: '- [ ] export' } };
+  const validate = { id: 'v', name: 'validate_change', args: {} };
+  const refuse = (id: string) => ({ id, name: 'finish', args: { outcome: 'refuse', summary: 'the catalog has no Gerber export tool' } });
+  /** Records each turn's messages and tool list, replaying `turns` (the last repeats). */
+  const recording = (turns: Turn[]) => {
+    const seen: { messages: Msg[]; tools: string[] }[] = [];
+    const provider: Provider = {
+      name: 'scripted',
+      chat: async (messages, tools) => {
+        seen.push({ messages: [...messages], tools: tools.map((t) => t.name) });
+        return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+      },
+    };
+    return { seen, provider };
+  };
+
+  it('is answered, not run, naming the tools that appeared; a refusal in a later reply ends the run', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // the live stage 6 reply: propose, validate, then refuse for want of export_outputs
+      const { seen, provider } = recording([
+        { text: 'The catalog lacks Gerber export tools.', toolCalls: [propose, validate, refuse('early')], usage },
+        { text: null, toolCalls: [refuse('later')], usage },
+      ]);
+      const lines: string[] = [];
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 4 }));
+      expect(res.outcome).toBe('refused');
+      expect(seen).toHaveLength(2);
+      expect(seen[0]!.tools).not.toContain('export_outputs');
+      expect(seen[1]!.tools).toContain('export_outputs');
+      // the prompt says the gated tools appear only after validation
+      const system = String(seen[0]!.messages.find((m) => m.role === 'system')?.content);
+      expect(system).toMatch(/export_outputs[^\n]*is absent from your tool list until validation passes/);
+      expect(system).toContain('never refuse for want of a tool before validate_change has passed');
+
+      const events = await transcriptEvents(res.transcriptDir);
+      const held = events.find((e) => e.type === 'tool-not-run');
+      expect(held?.data).toMatchObject({ name: 'finish' });
+      expect(held?.data.result).toMatch(/^not run: this refusal was written before validate_change in this reply unlocked .*"export_outputs"/);
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name)).toEqual(['propose_change', 'validate_change', 'finish']);
+      const result = seen[1]!.messages.find((m) => m.role === 'tool' && m.toolCallId === 'early');
+      expect(result?.content).toMatch(/Look at the tools you have now/);
+      expect(lines.some((l) => /held back: written before .*export_outputs.* unlocked/.test(l))).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('ends the run when the reply unlocked nothing', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // validate_change with no proposal fails, so the catalog is unchanged
+      const { seen, provider } = recording([{ text: null, toolCalls: [validate, refuse('fin')], usage }]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      expect(res.outcome).toBe('refused');
+      expect(seen).toHaveLength(1);
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'tool-not-run')).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not hold back a done in the reply that unlocked tools', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const done = { id: 'fin', name: 'finish', args: { outcome: 'done', summary: 'nothing to change' } };
+      const { seen, provider } = recording([{ text: null, toolCalls: [propose, validate, done], usage }, finishTurn('done', 'again')]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'tool-not-run')).toBe(false);
+      // the first reply's finish was dispatched, whatever its own gates then said
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name).slice(0, 3)).toEqual(['propose_change', 'validate_change', 'finish']);
+      expect(seen[0]!.tools).not.toContain('export_outputs');
+    } finally {
+      await cleanup();
+    }
+  });
+});
