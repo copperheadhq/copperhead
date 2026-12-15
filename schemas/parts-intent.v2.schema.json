@@ -1,0 +1,2986 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "copperhead parts manifest, version 2",
+  "description": "docs/parts.intent.json. Generated from copperhead's part registry. Units, missing fields and agreement between entries are checked by `copperhead parts check`.",
+  "type": "object",
+  "required": [
+    "version",
+    "parts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "This schema, so an editor can check the file"
+    },
+    "version": {
+      "const": 2
+    },
+    "requirements": {
+      "type": "object",
+      "description": "What the board needs of every part on it",
+      "additionalProperties": false,
+      "properties": {
+        "tempRange": {
+          "type": "string",
+          "description": "Every part must cover this range",
+          "examples": [
+            "-40°C..85°C"
+          ],
+          "pattern": "\\S"
+        },
+        "qualifications": {
+          "type": "array",
+          "items": {
+            "description": "A qualification the part is listed under",
+            "anyOf": [
+              {
+                "enum": [
+                  "AEC-Q100-G0",
+                  "AEC-Q100-G1",
+                  "AEC-Q100-G2",
+                  "AEC-Q100-G3",
+                  "AEC-Q101",
+                  "AEC-Q200-G0",
+                  "AEC-Q200-G1",
+                  "AEC-Q200-G2",
+                  "AEC-Q200-G3",
+                  "AEC-Q200-G4",
+                  "UL",
+                  "ENEC",
+                  "VDE",
+                  "CQC"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^\\s*([aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]101|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]4|[uU][lL]|[eE][nN][eE][cC]|[vV][dD][eE]|[cC][qQ][cC])\\s*$"
+              }
+            ]
+          }
+        },
+        "rohs": {
+          "type": "boolean",
+          "description": "Every part must be RoHS compliant"
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "description": "One entry per refdes",
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    },
+    "substitutions": {
+      "type": "array",
+      "description": "Parts that replaced one the design asked for",
+      "items": {
+        "type": "object",
+        "required": [
+          "ref",
+          "wanted",
+          "chosen",
+          "reason"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The refdes",
+            "pattern": "\\S"
+          },
+          "wanted": {
+            "type": "string",
+            "description": "The part asked for",
+            "pattern": "\\S"
+          },
+          "chosen": {
+            "type": "string",
+            "description": "The part used",
+            "pattern": "\\S"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why",
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "required": [
+        "ref",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "type": "string",
+          "pattern": "^\\s*[A-Za-z]+\\d+[A-Za-z]?\\s*$",
+          "description": "One reference designator; one entry per part, never a group like C5-C8",
+          "examples": [
+            "U1",
+            "R12"
+          ]
+        },
+        "category": {
+          "description": "What kind of part this is; may be left out when the refdes says so (R, C, L, D, Q, U...)",
+          "anyOf": [
+            {
+              "enum": [
+                "capacitor",
+                "resistor",
+                "inductor",
+                "ferrite",
+                "diode",
+                "led",
+                "transistor",
+                "ic",
+                "crystal",
+                "oscillator",
+                "connector",
+                "switch",
+                "relay",
+                "fuse",
+                "thermistor",
+                "varistor",
+                "optocoupler",
+                "buzzer",
+                "battery",
+                "module",
+                "mechanical",
+                "other"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*([cC][aA][pP][aA][cC][iI][tT][oO][rR]|[rR][eE][sS][iI][sS][tT][oO][rR]|[iI][nN][dD][uU][cC][tT][oO][rR]|[fF][eE][rR][rR][iI][tT][eE]|[dD][iI][oO][dD][eE]|[lL][eE][dD]|[tT][rR][aA][nN][sS][iI][sS][tT][oO][rR]|[iI][cC]|[cC][rR][yY][sS][tT][aA][lL]|[oO][sS][cC][iI][lL][lL][aA][tT][oO][rR]|[cC][oO][nN][nN][eE][cC][tT][oO][rR]|[sS][wW][iI][tT][cC][hH]|[rR][eE][lL][aA][yY]|[fF][uU][sS][eE]|[tT][hH][eE][rR][mM][iI][sS][tT][oO][rR]|[vV][aA][rR][iI][sS][tT][oO][rR]|[oO][pP][tT][oO][cC][oO][uU][pP][lL][eE][rR]|[bB][uU][zZ][zZ][eE][rR]|[bB][aA][tT][tT][eE][rR][yY]|[mM][oO][dD][uU][lL][eE]|[mM][eE][cC][hH][aA][nN][iI][cC][aA][lL]|[oO][tT][hH][eE][rR])?\\s*$"
+            }
+          ]
+        },
+        "manufacturer": {
+          "type": "string",
+          "description": "Who makes the part",
+          "examples": [
+            "Yageo"
+          ]
+        },
+        "mpn": {
+          "type": "string",
+          "description": "The manufacturer part number, exactly as ordered",
+          "examples": [
+            "RC0603FR-0710KL"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": "The component value as drawn on the schematic; never a description",
+          "examples": [
+            "10k",
+            "STM32F103C8T6"
+          ]
+        },
+        "group": {
+          "type": "string",
+          "description": "The SUBSYSTEMS.md heading this part belongs to"
+        },
+        "libId": {
+          "type": "string",
+          "description": "The KiCad symbol",
+          "examples": [
+            "Device:R"
+          ]
+        },
+        "footprint": {
+          "type": "string",
+          "description": "The KiCad footprint",
+          "examples": [
+            "Resistor_SMD:R_0603_1608Metric"
+          ]
+        },
+        "package": {
+          "type": "string",
+          "description": "A passive's package, instead of libId and footprint",
+          "examples": [
+            "0603",
+            "SOD-123"
+          ]
+        },
+        "suppliers": {
+          "type": "array",
+          "description": "Where the part is bought, with that supplier's own part number",
+          "items": {
+            "type": "object",
+            "required": [
+              "supplier",
+              "partNumber"
+            ],
+            "properties": {
+              "supplier": {
+                "description": "jlcpcb and lcsc both take the LCSC number",
+                "anyOf": [
+                  {
+                    "enum": [
+                      "jlcpcb",
+                      "lcsc",
+                      "digikey",
+                      "mouser",
+                      "other"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*([jJ][lL][cC][pP][cC][bB]|[lL][cC][sS][cC]|[dD][iI][gG][iI][kK][eE][yY]|[mM][oO][uU][sS][eE][rR]|[oO][tT][hH][eE][rR])\\s*$"
+                  }
+                ]
+              },
+              "partNumber": {
+                "type": "string",
+                "description": "The supplier's part number; for jlcpcb and lcsc, C and digits",
+                "examples": [
+                  "C25804"
+                ],
+                "pattern": "\\S"
+              },
+              "packaging": {
+                "description": "How it is delivered",
+                "anyOf": [
+                  {
+                    "enum": [
+                      "cut_tape",
+                      "reel",
+                      "tray",
+                      "tube",
+                      "bulk"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*([cC][uU][tT]_[tT][aA][pP][eE]|[rR][eE][eE][lL]|[tT][rR][aA][yY]|[tT][uU][bB][eE]|[bB][uU][lL][kK])?\\s*$"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "alternates": {
+          "type": "array",
+          "description": "Other makers' parts that can replace this one; whatever an alternate states must be as good",
+          "items": {
+            "type": "object",
+            "required": [
+              "manufacturer",
+              "mpn"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "manufacturer": {
+                "type": "string",
+                "description": "Who makes the alternate",
+                "pattern": "\\S"
+              },
+              "mpn": {
+                "type": "string",
+                "description": "Its part number",
+                "pattern": "\\S"
+              },
+              "specs": {
+                "type": "object",
+                "description": "Its ratings, in the same fields as the part's",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "tempRange": {
+                "type": "string",
+                "description": "Its operating temperature range",
+                "examples": [
+                  "-40°C..125°C"
+                ]
+              },
+              "qualifications": {
+                "type": "array",
+                "items": {
+                  "description": "A qualification the part is listed under",
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "AEC-Q100-G0",
+                        "AEC-Q100-G1",
+                        "AEC-Q100-G2",
+                        "AEC-Q100-G3",
+                        "AEC-Q101",
+                        "AEC-Q200-G0",
+                        "AEC-Q200-G1",
+                        "AEC-Q200-G2",
+                        "AEC-Q200-G3",
+                        "AEC-Q200-G4",
+                        "UL",
+                        "ENEC",
+                        "VDE",
+                        "CQC"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^\\s*([aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]101|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]4|[uU][lL]|[eE][nN][eE][cC]|[vV][dD][eE]|[cC][qQ][cC])\\s*$"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "singleSource": {
+          "type": "string",
+          "description": "Why the part has no alternate; instead of \"alternates\""
+        },
+        "specs": {
+          "type": "object",
+          "description": "Ratings with their units; the fields depend on the category",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tempRange": {
+          "type": "string",
+          "description": "Operating temperature range",
+          "examples": [
+            "-40°C..125°C"
+          ]
+        },
+        "qualifications": {
+          "type": "array",
+          "items": {
+            "description": "A qualification the part is listed under",
+            "anyOf": [
+              {
+                "enum": [
+                  "AEC-Q100-G0",
+                  "AEC-Q100-G1",
+                  "AEC-Q100-G2",
+                  "AEC-Q100-G3",
+                  "AEC-Q101",
+                  "AEC-Q200-G0",
+                  "AEC-Q200-G1",
+                  "AEC-Q200-G2",
+                  "AEC-Q200-G3",
+                  "AEC-Q200-G4",
+                  "UL",
+                  "ENEC",
+                  "VDE",
+                  "CQC"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^\\s*([aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]100(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]101|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]0|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]1|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]2|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]3|[aA][eE][cC](-|\\s+)[qQ]200(-|\\s+)[gG]4|[uU][lL]|[eE][nN][eE][cC]|[vV][dD][eE]|[cC][qQ][cC])\\s*$"
+              }
+            ]
+          }
+        },
+        "msl": {
+          "description": "Moisture sensitivity level",
+          "anyOf": [
+            {
+              "enum": [
+                "1",
+                "2",
+                "2a",
+                "3",
+                "4",
+                "5",
+                "5a",
+                "6"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*(1|2|2[aA]|3|4|5|5[aA]|6)?\\s*$"
+            }
+          ]
+        },
+        "rohs": {
+          "type": "boolean",
+          "description": "The part is RoHS compliant"
+        },
+        "lifecycle": {
+          "type": "object",
+          "description": "Where the part stood when it was chosen; \"obsolete\" is an error",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "description": "nrnd: not recommended for new designs; ltb: last-time buy",
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "nrnd",
+                    "ltb",
+                    "obsolete"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*([aA][cC][tT][iI][vV][eE]|[nN][rR][nN][dD]|[lL][tT][bB]|[oO][bB][sS][oO][lL][eE][tT][eE])\\s*$"
+                }
+              ]
+            },
+            "asOf": {
+              "type": "string",
+              "pattern": "^\\s*(\\d{4}-\\d{2}-\\d{2})?\\s*$",
+              "description": "The day it was read",
+              "examples": [
+                "2026-12-01"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "description": "Where it was read"
+            }
+          }
+        },
+        "rationale": {
+          "type": "string",
+          "description": "Why this part"
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "The part number was checked against a datasheet; false renders it UNVERIFIED"
+        },
+        "dnp": {
+          "type": "boolean",
+          "description": "Not fitted: kept in the manifest, ordered nowhere; the schematic symbol must say the same"
+        },
+        "offBoard": {
+          "type": "boolean",
+          "description": "Bought, but not placed on the board (a battery with leads, a cable)"
+        },
+        "noPart": {
+          "type": "boolean",
+          "description": "On the board, with nothing to buy (a mounting hole, a fiducial)"
+        },
+        "verification": {
+          "description": "Reserved"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([cC][aA][pP][aA][cC][iI][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([cC])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/capacitorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/capacitorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([rR][eE][sS][iI][sS][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([rR]|[rR][nN])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/resistorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/resistorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([iI][nN][dD][uU][cC][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([lL])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/inductorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/inductorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([fF][eE][rR][rR][iI][tT][eE])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([fF][bB])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/ferriteSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/ferriteSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([dD][iI][oO][dD][eE])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([dD])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/diodeSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/diodeSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([lL][eE][dD])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([lL][eE][dD])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/ledSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/ledSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([tT][rR][aA][nN][sS][iI][sS][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([qQ])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/transistorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/transistorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([iI][cC])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([uU]|[iI][cC])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/icSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/icSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([cC][rR][yY][sS][tT][aA][lL])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([yY])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/crystalSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/crystalSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([oO][sS][cC][iI][lL][lL][aA][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([oO][sS][cC])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/oscillatorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/oscillatorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([cC][oO][nN][nN][eE][cC][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([jJ]|[pP]|[cC][nN]|[cC][oO][nN]|[uU][sS][bB])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/connectorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/connectorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([sS][wW][iI][tT][cC][hH])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([sS][wW]|[sS]|[bB][tT][nN])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/switchSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/switchSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([rR][eE][lL][aA][yY])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([kK])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/relaySpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/relaySpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([fF][uU][sS][eE])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([fF])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/fuseSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/fuseSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([tT][hH][eE][rR][mM][iI][sS][tT][oO][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([rR][tT]|[tT][hH])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/thermistorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/thermistorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([vV][aA][rR][iI][sS][tT][oO][rR])\\s*$"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/varistorSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/varistorSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([oO][pP][tT][oO][cC][oO][uU][pP][lL][eE][rR])\\s*$"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/optocouplerSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/optocouplerSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([bB][uU][zZ][zZ][eE][rR])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([bB][zZ]|[lL][sS])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/buzzerSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/buzzerSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([bB][aA][tT][tT][eE][rR][yY])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([bB][tT]|[bB][aA][tT])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/batterySpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/batterySpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([mM][oO][dD][uU][lL][eE])\\s*$"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/moduleSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/moduleSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "category"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "pattern": "^\\s*([mM][eE][cC][hH][aA][nN][iI][cC][aA][lL])\\s*$"
+                  }
+                }
+              },
+              {
+                "anyOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "category"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^\\s*([hH]|[mM][hH]|[fF][iI][dD]|[tT][pP])\\d"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/mechanicalSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/mechanicalSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([oO][tT][hH][eE][rR])\\s*$"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "specs": {
+                "$ref": "#/$defs/otherSpecs"
+              },
+              "alternates": {
+                "items": {
+                  "properties": {
+                    "specs": {
+                      "$ref": "#/$defs/otherSpecs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "capacitorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "technology": {
+          "type": "string",
+          "description": "Technology (mlcc, aluminum, tantalum, polymer, film, supercap); required",
+          "examples": [
+            "mlcc",
+            "aluminum",
+            "tantalum",
+            "polymer",
+            "film",
+            "supercap"
+          ]
+        },
+        "capacitance": {
+          "type": "string",
+          "description": "Capacitance; required",
+          "examples": [
+            "10uF"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; required",
+          "examples": [
+            "25V"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Tolerance; required",
+          "examples": [
+            "±10%"
+          ]
+        },
+        "dielectric": {
+          "type": "string",
+          "description": "Dielectric (C0G, X5R, X6S, X7R, X7S, X7T, X8R, Y5V, Z5U for mlcc; PP, PET, PEN, PPS for film); required for mlcc, film",
+          "examples": [
+            "C0G",
+            "X5R",
+            "X6S",
+            "X7R",
+            "X7S",
+            "X7T",
+            "X8R",
+            "Y5V",
+            "Z5U",
+            "PP",
+            "PET",
+            "PEN",
+            "PPS"
+          ]
+        },
+        "ripple": {
+          "type": "string",
+          "description": "Ripple current, written with its test frequency and temperature; required for aluminum, polymer",
+          "examples": [
+            "1.2A @ 100kHz, 105°C"
+          ]
+        },
+        "lifetime": {
+          "type": "string",
+          "description": "Lifetime, written with its temperature; required for aluminum, polymer, supercap",
+          "examples": [
+            "2000h @ 105°C"
+          ]
+        },
+        "size": {
+          "type": "string",
+          "description": "Can size; required for aluminum, polymer",
+          "examples": [
+            "8x10mm"
+          ]
+        },
+        "polarization": {
+          "type": "string",
+          "description": "Polarization (polar, bipolar); required for aluminum, polymer",
+          "examples": [
+            "polar",
+            "bipolar"
+          ]
+        },
+        "cathode": {
+          "type": "string",
+          "description": "Cathode (MnO2, polymer); required for tantalum",
+          "examples": [
+            "MnO2",
+            "polymer"
+          ]
+        },
+        "case": {
+          "type": "string",
+          "description": "Case; required for tantalum",
+          "examples": [
+            "3528-21"
+          ]
+        },
+        "esr": {
+          "type": "string",
+          "description": "ESR, written with its test frequency; required for supercap",
+          "examples": [
+            "50mΩ @ 100kHz"
+          ]
+        },
+        "thickness": {
+          "type": "string",
+          "description": "Thickness; optional",
+          "examples": [
+            "0.9mm"
+          ]
+        },
+        "safetyClass": {
+          "type": "string",
+          "description": "Safety class (X1, X2, Y1, Y2); optional",
+          "examples": [
+            "X1",
+            "X2",
+            "Y1",
+            "Y2"
+          ]
+        },
+        "softTermination": {
+          "type": "string",
+          "description": "Soft termination (yes, no); optional",
+          "examples": [
+            "yes",
+            "no"
+          ]
+        },
+        "voltageAc": {
+          "type": "string",
+          "description": "AC voltage rating; optional",
+          "examples": [
+            "275Vac"
+          ]
+        }
+      }
+    },
+    "resistorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Resistor type (general, array, current-sense); required",
+          "examples": [
+            "general",
+            "array",
+            "current-sense"
+          ]
+        },
+        "resistance": {
+          "type": "string",
+          "description": "Resistance; required",
+          "examples": [
+            "10k"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Tolerance; required",
+          "examples": [
+            "±1%"
+          ]
+        },
+        "power": {
+          "type": "string",
+          "description": "Rated power; required",
+          "examples": [
+            "0.1W"
+          ]
+        },
+        "composition": {
+          "type": "string",
+          "description": "Composition (thick, thin, metal-film, metal-foil, wirewound, metal-element, carbon); required",
+          "examples": [
+            "thick",
+            "thin",
+            "metal-film",
+            "metal-foil",
+            "wirewound",
+            "metal-element",
+            "carbon"
+          ]
+        },
+        "circuit": {
+          "type": "string",
+          "description": "Array circuit (isolated, bussed, divider); required for array",
+          "examples": [
+            "isolated",
+            "bussed",
+            "divider"
+          ]
+        },
+        "elements": {
+          "type": "string",
+          "description": "Element count; required for array",
+          "examples": [
+            "4"
+          ]
+        },
+        "terminals": {
+          "type": "string",
+          "description": "Terminal count; required for current-sense",
+          "examples": [
+            "4"
+          ]
+        },
+        "tempco": {
+          "type": "string",
+          "description": "Temperature coefficient; required for current-sense",
+          "examples": [
+            "±100ppm"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; optional",
+          "examples": [
+            "75V"
+          ]
+        },
+        "features": {
+          "type": "string",
+          "description": "Features; optional",
+          "examples": [
+            "anti-sulfur"
+          ]
+        }
+      }
+    },
+    "inductorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Inductor type (power, rf, coupled, common-mode); required",
+          "examples": [
+            "power",
+            "rf",
+            "coupled",
+            "common-mode"
+          ]
+        },
+        "inductance": {
+          "type": "string",
+          "description": "Inductance; required",
+          "examples": [
+            "10uH"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; required",
+          "examples": [
+            "1A"
+          ]
+        },
+        "isat": {
+          "type": "string",
+          "description": "Saturation current, written with its inductance drop; required for power",
+          "examples": [
+            "3A @ 30%"
+          ]
+        },
+        "dcr": {
+          "type": "string",
+          "description": "DC resistance; required for power",
+          "examples": [
+            "50mΩ"
+          ]
+        },
+        "shielding": {
+          "type": "string",
+          "description": "Shielding (shielded, semi-shielded, unshielded); required for power",
+          "examples": [
+            "shielded",
+            "semi-shielded",
+            "unshielded"
+          ]
+        },
+        "srf": {
+          "type": "string",
+          "description": "Self-resonant frequency; required for rf",
+          "examples": [
+            "1GHz"
+          ]
+        },
+        "q": {
+          "type": "string",
+          "description": "Q factor, written with its test frequency; required for rf",
+          "examples": [
+            "30 @ 100MHz"
+          ]
+        },
+        "windings": {
+          "type": "string",
+          "description": "Winding count; required for coupled",
+          "examples": [
+            "2"
+          ]
+        },
+        "turnsRatio": {
+          "type": "string",
+          "description": "Turns ratio; required for coupled",
+          "examples": [
+            "1:1"
+          ]
+        },
+        "lines": {
+          "type": "string",
+          "description": "Line count; required for common-mode",
+          "examples": [
+            "2"
+          ]
+        },
+        "impedance": {
+          "type": "string",
+          "description": "Common-mode impedance, written with its test frequency; required for common-mode",
+          "examples": [
+            "90Ω @ 100MHz"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Tolerance; optional",
+          "examples": [
+            "±20%"
+          ]
+        },
+        "irms": {
+          "type": "string",
+          "description": "RMS current, written with its temperature rise; optional",
+          "examples": [
+            "2A @ 40K"
+          ]
+        },
+        "core": {
+          "type": "string",
+          "description": "Core material (ferrite, iron-powder, metal-composite, ceramic, air); optional",
+          "examples": [
+            "ferrite",
+            "iron-powder",
+            "metal-composite",
+            "ceramic",
+            "air"
+          ]
+        }
+      }
+    },
+    "ferriteSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "impedance": {
+          "type": "string",
+          "description": "Impedance, written with its test frequency; required",
+          "examples": [
+            "600Ω @ 100MHz"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; required",
+          "examples": [
+            "500mA"
+          ]
+        },
+        "dcr": {
+          "type": "string",
+          "description": "DC resistance; required",
+          "examples": [
+            "200mΩ"
+          ]
+        },
+        "impedanceAtBias": {
+          "type": "string",
+          "description": "Impedance under DC bias, written with its bias current; optional",
+          "examples": [
+            "300Ω @ 500mA"
+          ]
+        },
+        "lines": {
+          "type": "string",
+          "description": "Line count; optional",
+          "examples": [
+            "1"
+          ]
+        }
+      }
+    },
+    "diodeSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Diode type (rectifier, schottky, zener, tvs, switching, bridge); required",
+          "examples": [
+            "rectifier",
+            "schottky",
+            "zener",
+            "tvs",
+            "switching",
+            "bridge"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Reverse/working voltage; required",
+          "examples": [
+            "40V"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; required",
+          "examples": [
+            "1A"
+          ]
+        },
+        "forwardVoltage": {
+          "type": "string",
+          "description": "Forward voltage, written with its forward current; required for schottky",
+          "examples": [
+            "0.5V @ 1A"
+          ]
+        },
+        "leakage": {
+          "type": "string",
+          "description": "Reverse leakage, written with its reverse voltage; required for schottky",
+          "examples": [
+            "100uA @ 40V"
+          ]
+        },
+        "zenerVoltage": {
+          "type": "string",
+          "description": "Zener voltage, written with its test current; required for zener",
+          "examples": [
+            "5.1V @ 5mA"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Tolerance; required for zener",
+          "examples": [
+            "±5%"
+          ]
+        },
+        "power": {
+          "type": "string",
+          "description": "Rated power; required for zener",
+          "examples": [
+            "0.5W"
+          ]
+        },
+        "standoff": {
+          "type": "string",
+          "description": "Standoff voltage; required for tvs",
+          "examples": [
+            "5V"
+          ]
+        },
+        "breakdown": {
+          "type": "string",
+          "description": "Breakdown voltage; required for tvs",
+          "examples": [
+            "6V"
+          ]
+        },
+        "clamp": {
+          "type": "string",
+          "description": "Clamping voltage, written with its peak pulse current; required for tvs",
+          "examples": [
+            "9.2V @ 10A"
+          ]
+        },
+        "peakPower": {
+          "type": "string",
+          "description": "Peak pulse power, written with its waveform; required for tvs",
+          "examples": [
+            "400W @ 10/1000us"
+          ]
+        },
+        "polarity": {
+          "type": "string",
+          "description": "Polarity (uni, bi); required for tvs",
+          "examples": [
+            "uni",
+            "bi"
+          ]
+        },
+        "trr": {
+          "type": "string",
+          "description": "Reverse recovery time; required for switching",
+          "examples": [
+            "4ns"
+          ]
+        },
+        "channels": {
+          "type": "string",
+          "description": "Channel count; optional",
+          "examples": [
+            "1"
+          ]
+        },
+        "capacitance": {
+          "type": "string",
+          "description": "Junction capacitance; optional",
+          "examples": [
+            "1pF"
+          ]
+        }
+      }
+    },
+    "ledSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "type": "string",
+          "description": "Color (red, orange, amber, yellow, green, blue, white, ir, uv, rgb); required",
+          "examples": [
+            "red",
+            "orange",
+            "amber",
+            "yellow",
+            "green",
+            "blue",
+            "white",
+            "ir",
+            "uv",
+            "rgb"
+          ]
+        },
+        "forwardVoltage": {
+          "type": "string",
+          "description": "Forward voltage, written with its forward current; required",
+          "examples": [
+            "2V @ 20mA"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; required",
+          "examples": [
+            "20mA"
+          ]
+        },
+        "wavelength": {
+          "type": "string",
+          "description": "Wavelength, written with its dominant or peak; required for red, orange, amber, yellow, green, blue, ir, uv",
+          "examples": [
+            "620nm @ dominant"
+          ]
+        },
+        "cct": {
+          "type": "string",
+          "description": "Color temperature; required for white",
+          "examples": [
+            "4000K"
+          ]
+        },
+        "topology": {
+          "type": "string",
+          "description": "Topology (common-anode, common-cathode); required for rgb",
+          "examples": [
+            "common-anode",
+            "common-cathode"
+          ]
+        },
+        "intensity": {
+          "type": "string",
+          "description": "Luminous intensity, written with its forward current; optional",
+          "examples": [
+            "200mcd @ 20mA"
+          ]
+        },
+        "viewingAngle": {
+          "type": "string",
+          "description": "Viewing angle; optional",
+          "examples": [
+            "120°"
+          ]
+        }
+      }
+    },
+    "transistorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Transistor type (npn, pnp, n-mosfet, p-mosfet, n-jfet, p-jfet, igbt, digital); required",
+          "examples": [
+            "npn",
+            "pnp",
+            "n-mosfet",
+            "p-mosfet",
+            "n-jfet",
+            "p-jfet",
+            "igbt",
+            "digital"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Vce/Vds rating; required",
+          "examples": [
+            "30V"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Ic/Id rating; required",
+          "examples": [
+            "5A"
+          ]
+        },
+        "pinMap": {
+          "type": "string",
+          "description": "Pin map; required",
+          "examples": [
+            "1=G,2=S,3=D"
+          ]
+        },
+        "rdsOn": {
+          "type": "string",
+          "description": "On-resistance, written with its gate voltage; required for n-mosfet, p-mosfet",
+          "examples": [
+            "45mΩ @ 4.5V"
+          ]
+        },
+        "vgsTh": {
+          "type": "string",
+          "description": "Gate threshold voltage; required for n-mosfet, p-mosfet",
+          "examples": [
+            "1.5V"
+          ]
+        },
+        "hfe": {
+          "type": "string",
+          "description": "Current gain, written with its collector current; required for npn, pnp",
+          "examples": [
+            "200 @ 2mA"
+          ]
+        },
+        "r1": {
+          "type": "string",
+          "description": "Base resistor; required for digital",
+          "examples": [
+            "10k"
+          ]
+        },
+        "r2": {
+          "type": "string",
+          "description": "Base-emitter resistor; required for digital",
+          "examples": [
+            "47k"
+          ]
+        },
+        "power": {
+          "type": "string",
+          "description": "Rated power; optional",
+          "examples": [
+            "1W"
+          ]
+        },
+        "qg": {
+          "type": "string",
+          "description": "Gate charge, written with its gate voltage; optional",
+          "examples": [
+            "10nC @ 4.5V"
+          ]
+        },
+        "vgsMax": {
+          "type": "string",
+          "description": "Maximum gate voltage; optional",
+          "examples": [
+            "20V"
+          ]
+        }
+      }
+    },
+    "icSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supplyRange": {
+          "type": "string",
+          "description": "Supply range; optional",
+          "examples": [
+            "1.8V..3.6V"
+          ]
+        },
+        "outputVoltage": {
+          "type": "string",
+          "description": "Output voltage; optional",
+          "examples": [
+            "3.3V"
+          ]
+        }
+      }
+    },
+    "crystalSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Type (crystal, resonator); required",
+          "examples": [
+            "crystal",
+            "resonator"
+          ]
+        },
+        "frequency": {
+          "type": "string",
+          "description": "Frequency; required",
+          "examples": [
+            "16MHz"
+          ]
+        },
+        "loadCapacitance": {
+          "type": "string",
+          "description": "Load capacitance; required for crystal",
+          "examples": [
+            "12pF"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Frequency tolerance; required for crystal",
+          "examples": [
+            "±20ppm"
+          ]
+        },
+        "stability": {
+          "type": "string",
+          "description": "Frequency stability; required for crystal",
+          "examples": [
+            "±30ppm"
+          ]
+        },
+        "esr": {
+          "type": "string",
+          "description": "ESR; required for crystal",
+          "examples": [
+            "60Ω"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "Oscillation mode (fundamental, 3rd-overtone); required for crystal",
+          "examples": [
+            "fundamental",
+            "3rd-overtone"
+          ]
+        },
+        "builtInCaps": {
+          "type": "string",
+          "description": "Built-in capacitance; required for resonator",
+          "examples": [
+            "15pF"
+          ]
+        },
+        "driveLevel": {
+          "type": "string",
+          "description": "Drive level; optional",
+          "examples": [
+            "100uW"
+          ]
+        },
+        "aging": {
+          "type": "string",
+          "description": "Aging; optional",
+          "examples": [
+            "±3ppm"
+          ]
+        }
+      }
+    },
+    "oscillatorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Oscillator type (xo, tcxo, vcxo, ocxo, mems); required",
+          "examples": [
+            "xo",
+            "tcxo",
+            "vcxo",
+            "ocxo",
+            "mems"
+          ]
+        },
+        "frequency": {
+          "type": "string",
+          "description": "Frequency; required",
+          "examples": [
+            "25MHz"
+          ]
+        },
+        "supplyRange": {
+          "type": "string",
+          "description": "Supply range; required",
+          "examples": [
+            "1.8V..3.6V"
+          ]
+        },
+        "output": {
+          "type": "string",
+          "description": "Output type (cmos, clipped-sine, lvds, lvpecl, hcsl); required",
+          "examples": [
+            "cmos",
+            "clipped-sine",
+            "lvds",
+            "lvpecl",
+            "hcsl"
+          ]
+        },
+        "pin1": {
+          "type": "string",
+          "description": "Pin 1 function (oe, standby, nc); required",
+          "examples": [
+            "oe",
+            "standby",
+            "nc"
+          ]
+        },
+        "pullRange": {
+          "type": "string",
+          "description": "Pull range; required for vcxo",
+          "examples": [
+            "±50ppm"
+          ]
+        },
+        "stability": {
+          "type": "string",
+          "description": "Frequency stability; optional",
+          "examples": [
+            "±25ppm"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Supply current; optional",
+          "examples": [
+            "5mA"
+          ]
+        }
+      }
+    },
+    "connectorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "series": {
+          "type": "string",
+          "description": "Series; required",
+          "examples": [
+            "PH"
+          ]
+        },
+        "positions": {
+          "type": "string",
+          "description": "Position count; required",
+          "examples": [
+            "4"
+          ]
+        },
+        "rows": {
+          "type": "string",
+          "description": "Row count; required",
+          "examples": [
+            "1"
+          ]
+        },
+        "pitch": {
+          "type": "string",
+          "description": "Pitch; required",
+          "examples": [
+            "2mm"
+          ]
+        },
+        "gender": {
+          "type": "string",
+          "description": "Gender (male, female, hermaphroditic); required",
+          "examples": [
+            "male",
+            "female",
+            "hermaphroditic"
+          ]
+        },
+        "orientation": {
+          "type": "string",
+          "description": "Orientation (vertical, right-angle); required",
+          "examples": [
+            "vertical",
+            "right-angle"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; optional",
+          "examples": [
+            "2A"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; optional",
+          "examples": [
+            "100V"
+          ]
+        },
+        "plating": {
+          "type": "string",
+          "description": "Contact plating (gold, tin, silver, nickel); optional",
+          "examples": [
+            "gold",
+            "tin",
+            "silver",
+            "nickel"
+          ]
+        },
+        "matingMpn": {
+          "type": "string",
+          "description": "Mating part number; optional",
+          "examples": [
+            "PHR-4"
+          ]
+        }
+      }
+    },
+    "switchSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Switch type (tactile, slide, dip, rotary); required",
+          "examples": [
+            "tactile",
+            "slide",
+            "dip",
+            "rotary"
+          ]
+        },
+        "force": {
+          "type": "string",
+          "description": "Operating force; required for tactile",
+          "examples": [
+            "160gf"
+          ]
+        },
+        "height": {
+          "type": "string",
+          "description": "Height; required for tactile",
+          "examples": [
+            "4.3mm"
+          ]
+        },
+        "positions": {
+          "type": "string",
+          "description": "Position count; required for slide, dip",
+          "examples": [
+            "2"
+          ]
+        },
+        "form": {
+          "type": "string",
+          "description": "Contact form (SPST, SPDT, DPDT); required for slide, dip",
+          "examples": [
+            "SPST",
+            "SPDT",
+            "DPDT"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated current; optional",
+          "examples": [
+            "50mA"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; optional",
+          "examples": [
+            "12V"
+          ]
+        }
+      }
+    },
+    "relaySpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coilVoltage": {
+          "type": "string",
+          "description": "Coil voltage; required",
+          "examples": [
+            "5V"
+          ]
+        },
+        "form": {
+          "type": "string",
+          "description": "Contact form (1A, 1B, 1C, 2C); required",
+          "examples": [
+            "1A",
+            "1B",
+            "1C",
+            "2C"
+          ]
+        },
+        "contactRatingAc": {
+          "type": "string",
+          "description": "AC contact rating, written with its AC voltage; required unless contactRatingDc is given",
+          "examples": [
+            "10A @ 250Vac"
+          ]
+        },
+        "contactRatingDc": {
+          "type": "string",
+          "description": "DC contact rating, written with its DC voltage; required unless contactRatingAc is given",
+          "examples": [
+            "10A @ 30V"
+          ]
+        },
+        "coilResistance": {
+          "type": "string",
+          "description": "Coil resistance; optional",
+          "examples": [
+            "70Ω"
+          ]
+        },
+        "latching": {
+          "type": "string",
+          "description": "Latching (yes, no); optional",
+          "examples": [
+            "yes",
+            "no"
+          ]
+        }
+      }
+    },
+    "fuseSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Fuse type (fuse, resettable); required",
+          "examples": [
+            "fuse",
+            "resettable"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Rated (or hold) current; required",
+          "examples": [
+            "500mA"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; required",
+          "examples": [
+            "16V"
+          ]
+        },
+        "speed": {
+          "type": "string",
+          "description": "Speed (fast, slow); required for fuse",
+          "examples": [
+            "fast",
+            "slow"
+          ]
+        },
+        "breakingCapacity": {
+          "type": "string",
+          "description": "Breaking capacity; required for fuse",
+          "examples": [
+            "50A"
+          ]
+        },
+        "tripCurrent": {
+          "type": "string",
+          "description": "Trip current; required for resettable",
+          "examples": [
+            "1A"
+          ]
+        },
+        "i2t": {
+          "type": "string",
+          "description": "Melting I²t; optional",
+          "examples": [
+            "0.05 A²s"
+          ]
+        },
+        "timeToTrip": {
+          "type": "string",
+          "description": "Time to trip, written with its fault current; optional",
+          "examples": [
+            "100ms @ 8A"
+          ]
+        }
+      }
+    },
+    "thermistorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Thermistor type (ntc, ptc); required",
+          "examples": [
+            "ntc",
+            "ptc"
+          ]
+        },
+        "resistance": {
+          "type": "string",
+          "description": "Resistance at 25 °C; required",
+          "examples": [
+            "10k"
+          ]
+        },
+        "tolerance": {
+          "type": "string",
+          "description": "Tolerance; required",
+          "examples": [
+            "±1%"
+          ]
+        },
+        "bValue": {
+          "type": "string",
+          "description": "B-value, written with its temperature pair; required for ntc",
+          "examples": [
+            "3950K @ 25/50"
+          ]
+        },
+        "power": {
+          "type": "string",
+          "description": "Rated power; optional",
+          "examples": [
+            "0.1W"
+          ]
+        },
+        "switchTemperature": {
+          "type": "string",
+          "description": "Switch temperature; optional",
+          "examples": [
+            "120°C"
+          ]
+        }
+      }
+    },
+    "varistorSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "acVoltage": {
+          "type": "string",
+          "description": "Maximum AC voltage; required",
+          "examples": [
+            "275Vac"
+          ]
+        },
+        "varistorVoltage": {
+          "type": "string",
+          "description": "Varistor voltage; required",
+          "examples": [
+            "430V"
+          ]
+        },
+        "surgeCurrent": {
+          "type": "string",
+          "description": "Surge current (8/20 µs); required",
+          "examples": [
+            "4500A"
+          ]
+        },
+        "energy": {
+          "type": "string",
+          "description": "Energy; required",
+          "examples": [
+            "80J"
+          ]
+        },
+        "clampVoltage": {
+          "type": "string",
+          "description": "Clamping voltage; optional",
+          "examples": [
+            "710V"
+          ]
+        }
+      }
+    },
+    "optocouplerSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "output": {
+          "type": "string",
+          "description": "Output type (transistor, darlington, logic, triac); required",
+          "examples": [
+            "transistor",
+            "darlington",
+            "logic",
+            "triac"
+          ]
+        },
+        "channels": {
+          "type": "string",
+          "description": "Channel count; required",
+          "examples": [
+            "1"
+          ]
+        },
+        "ctr": {
+          "type": "string",
+          "description": "Current transfer ratio, written with its LED current; required",
+          "examples": [
+            "50% @ 5mA"
+          ]
+        },
+        "isolation": {
+          "type": "string",
+          "description": "Isolation voltage; required",
+          "examples": [
+            "5000Vrms"
+          ]
+        }
+      }
+    },
+    "buzzerSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Buzzer type (magnetic, piezo); required",
+          "examples": [
+            "magnetic",
+            "piezo"
+          ]
+        },
+        "drive": {
+          "type": "string",
+          "description": "Drive (self-drive, external); required",
+          "examples": [
+            "self-drive",
+            "external"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Rated voltage; required",
+          "examples": [
+            "5V"
+          ]
+        },
+        "frequency": {
+          "type": "string",
+          "description": "Resonant frequency; required",
+          "examples": [
+            "4kHz"
+          ]
+        },
+        "spl": {
+          "type": "string",
+          "description": "Sound level; optional",
+          "examples": [
+            "85dB"
+          ]
+        }
+      }
+    },
+    "batterySpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chemistry": {
+          "type": "string",
+          "description": "Chemistry (lithium, li-ion, li-po, lifepo4, alkaline, nimh, silver-oxide, zinc-air); required",
+          "examples": [
+            "lithium",
+            "li-ion",
+            "li-po",
+            "lifepo4",
+            "alkaline",
+            "nimh",
+            "silver-oxide",
+            "zinc-air"
+          ]
+        },
+        "size": {
+          "type": "string",
+          "description": "Size; required",
+          "examples": [
+            "CR2032"
+          ]
+        },
+        "voltage": {
+          "type": "string",
+          "description": "Nominal voltage; required",
+          "examples": [
+            "3V"
+          ]
+        },
+        "capacity": {
+          "type": "string",
+          "description": "Capacity; optional",
+          "examples": [
+            "220mAh"
+          ]
+        }
+      }
+    },
+    "moduleSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "certifications": {
+          "type": "string",
+          "description": "Certifications; optional",
+          "examples": [
+            "FCC ID, CE"
+          ]
+        }
+      }
+    },
+    "mechanicalSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "otherSpecs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  }
+}

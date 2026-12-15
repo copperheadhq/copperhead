@@ -117,6 +117,9 @@ export interface PartEntry {
 const V1_KEYS = ['ref', 'value', 'group', 'libId', 'footprint', 'package', 'mpn', 'rationale', 'verified', 'offBoard', 'noPart'];
 const V2_KEYS = new Set([...V1_KEYS, 'category', 'manufacturer', 'specs', 'alternates', 'suppliers', 'singleSource', 'tempRange', 'qualifications', 'msl', 'rohs', 'dnp', 'lifecycle', 'verification']);
 
+/** Every top-level key of a version 2 manifest, in the order writers put them. */
+export const MANIFEST_KEY_ORDER: readonly string[] = ['$schema', 'version', 'requirements', 'parts', 'substitutions'];
+
 /**
  * The one order every writer puts an entry's keys in (design D19): what the
  * part is first, then where it goes, what it is rated at, and the rest.
@@ -269,6 +272,12 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
     const r = parseRequirements(o.requirements);
     if ('finding' in r) findings.push({ detail: r.finding });
     else requirements = r.requirements;
+  }
+  if (version === 2) {
+    // a misspelled "requirements" would switch its gate off without a word
+    for (const k of Object.keys(o)) {
+      if (!MANIFEST_KEY_ORDER.includes(k)) findings.push({ detail: `"${k}" is not a manifest field; a version 2 manifest takes ${MANIFEST_KEY_ORDER.join(', ')}` });
+    }
   }
   if (version === 2 && !optStr(o.$schema)) findings.push({ detail: '"$schema" must be a string' });
   if (findings.length) return { manifest: null, findings };
@@ -442,5 +451,5 @@ export function formatManifestJson(json: string, specOrder: (entry: Record<strin
       return e;
     })
     .sort((a, b) => compareRefs((a.ref as string).trim(), (b.ref as string).trim()));
-  return `${JSON.stringify(ordered({ ...o, parts }, ['$schema', 'version', 'requirements', 'parts', 'substitutions']), null, 2)}\n`;
+  return `${JSON.stringify(ordered({ ...o, parts }, MANIFEST_KEY_ORDER), null, 2)}\n`;
 }

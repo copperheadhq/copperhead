@@ -21,6 +21,7 @@ import {
 } from './commands/export.js';
 import { DEFAULT_BOARDS, DEFAULT_SPARES } from './kicad/bom-export.js';
 import { runPartsImport, runPartsRender, runPartsCheck, PartsError } from './commands/parts.js';
+import { manifestSchemaText } from './kicad/parts/schema.js';
 import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
@@ -736,7 +737,7 @@ exportCmd
 
 const partsCmd = program
   .command('parts')
-  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it (deterministic; no LLM, no network)');
+  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network)');
 
 /** Print a parts command's failure and exit 1: PartsError is actionable, anything else unexpected. */
 const partsFailed = (err: unknown): never => {
@@ -829,6 +830,13 @@ partsCmd
     } catch (err) {
       partsFailed(err);
     }
+  });
+
+partsCmd
+  .command('schema')
+  .description('print the JSON Schema of a version 2 manifest, for an editor to check the file as you type')
+  .action(() => {
+    process.stdout.write(manifestSchemaText());
   });
 
 program.parseAsync().catch((err: Error) => {

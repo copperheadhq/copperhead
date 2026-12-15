@@ -27,7 +27,7 @@ With no subcommand, `copperhead` starts the interactive agent shell. Every comma
 | `draft` | [Design from a brief](/workflows/create-from-brief/) | No | Deterministically draws the schematic from `schematic.intent.json`. |
 | `score` | Either | No | Quantitative legibility score for the schematic (0-100, advisory). |
 | `export bom` | Either | No | Supplier order file (JLCPCB, DigiKey, Mouser) from the parts manifest or BOM.md. |
-| `parts` | Either | No | `import`, `check` and `render` the structured parts manifest `docs/parts.intent.json`. |
+| `parts` | Either | No | `import`, `check` and `render` the structured parts manifest `docs/parts.intent.json`, or print its `schema`. |
 | `pcb diff` | Either | No | What a layout candidate or later layout input changes on a board, one line per part. |
 | `pcb textconv` | Either | No | Prints a board one fact per line, so `git diff` shows layout changes readably. |
 
@@ -217,6 +217,7 @@ With a version 2 manifest the export also checks part data: wrong data (an unrea
 copperhead parts import [--dry-run] [--force]
 copperhead parts check
 copperhead parts render
+copperhead parts schema
 ```
 
 LLM-free and network-free.
@@ -224,6 +225,9 @@ LLM-free and network-free.
 - `import` converts `docs/BOM.md`, or a version 1 manifest, into a version 2 `docs/parts.intent.json` and re-renders BOM.md. It reads ratings only where the reading is unambiguous and lists what it left for you; it splits grouped refdes rows; before writing, it checks that every supplier export orders exactly what it did before. It stops and writes nothing on an unreadable or repeated refdes, refuses to replace a version 2 or unreadable manifest without `--force`, and keeps the files it replaces under `.copperhead/backups/<time>/`. `--dry-run` prints the manifest and writes nothing.
 - `check` lists shape findings, part-data errors and missing required fields. Exit `0` when there are none, `1` otherwise.
 - `render` rewrites BOM.md from the manifest (backing up a hand-edited one) and leaves an up-to-date BOM.md alone.
+- `schema` prints the JSON Schema of a version 2 manifest. It needs no project; see [The parts manifest](/reference/parts-manifest/#checking-it-in-your-editor).
+
+`copperhead check` also compares a version 2 manifest with the schematic: which parts are fitted and in the BOM, the symbol's MPN, manufacturer and LCSC fields, symbol pins against footprint pads, and a stated case size. A difference is drift, and `export bom` refuses until it is settled.
 
 ## `copperhead pcb diff`
 

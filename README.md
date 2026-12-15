@@ -199,10 +199,13 @@ copperhead parts import             # BOM.md (or a v1 manifest) → docs/parts.i
 copperhead parts import --dry-run   # print the manifest it would write; write nothing
 copperhead parts check              # list part-data errors and missing required fields (exit 1 while any remain)
 copperhead parts render             # re-render BOM.md from the manifest after you edit the JSON
+copperhead parts schema             # print the manifest's JSON Schema, for live errors in your editor
 copperhead export bom --supplier jlcpcb --allow-incomplete
 ```
 
 `parts import` reads ratings out of Value cells and spec columns only where the reading is unambiguous, splits grouped rows (`C5-C8`) into one entry each, and checks before writing that every supplier export would order exactly what it ordered before; it stops and writes nothing on a refdes it cannot read or one listed twice. It refuses to replace a version 2 manifest without `--force`. Previous files are kept under `.copperhead/backups/<time>/`.
+
+A rating that depends on a test condition states it (`45mΩ @ 4.5V`), a part marked `"dnp": true` is ordered nowhere, and a top-level `requirements` (`{"tempRange": "-40°C..85°C", "rohs": true}`) is held against every part. `copperhead check` also compares the manifest with the schematic, so a part must be marked not fitted in both. Every field, per category: [the parts manifest reference](docs/src/content/docs/reference/parts-manifest.md).
 
 Nothing is a black box: decisions land in an append-only `docs/DECISIONS.md`, every run writes a human-readable summary next to its transcript, and a per-run `docs/CHANGELOG.md` narrates the design history.
 

@@ -184,7 +184,12 @@ With a version 2 manifest and a schematic, `check` SHALL report as drift, per re
 
 ### Requirement: Generated JSON Schema and deterministic writes
 
-A JSON Schema (draft 2020-12) for version 2 SHALL be generated from the registry and shipped as `schemas/parts-intent.v2.schema.json`; the committed file SHALL equal the generated one. `$schema` SHALL be a known manifest key. Every manifest writer SHALL write keys in one fixed order and entries in natural refdes order. `parts check --json` and `export bom --json` SHALL carry `manifestSha256`, the SHA-256 of the manifest's RFC 8785 canonical form, and the version 2 BOM.md render SHALL name it.
+A JSON Schema (draft 2020-12) for version 2 SHALL be generated from the registry and shipped as `schemas/parts-intent.v2.schema.json`; the committed file SHALL equal the generated one, and it SHALL NOT refuse a manifest the validator accepts. `$schema` SHALL be a known manifest key, and an unknown top-level key SHALL be a finding. Every manifest writer SHALL write keys in one fixed order and entries in natural refdes order. `parts check --json` and `export bom --json` SHALL carry `manifestSha256`, the SHA-256 of the manifest's RFC 8785 canonical form, and the version 2 BOM.md render SHALL name it.
+
+#### Scenario: Misspelled requirements
+
+- **WHEN** a version 2 manifest has a top-level key `requirments`
+- **THEN** it is reported as not a manifest field, and the schema refuses it too
 
 #### Scenario: Same content, same hash
 

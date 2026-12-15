@@ -48,12 +48,12 @@ Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `f
 ## 8. Export, schema and determinism (D8, D17, D19)
 
 - [x] 8.1 `rows.ts`/`bom-export.ts`: `dnp` entries carry data but order nothing; quantity only from fitted refdes; `--json` lines with refdes, alternates' per-field comparisons, `manifestSha256`; golden CSVs unchanged for every existing fixture
-- [ ] 8.2 `schema.ts` + `schemas/parts-intent.v2.schema.json`: generated from the registry; `parts schema` prints it; test fails when the committed file differs from the generated one
+- [x] 8.2 `schema.ts` + `schemas/parts-intent.v2.schema.json`: generated from the registry; `parts schema` prints it; test fails when the committed file differs from the generated one
 - [x] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); version 2 render names the hash; test that reordered keys and whitespace keep the hash
 
 ## 9. Spec, prompts and docs
 
-- [ ] 9.1 SPEC.md: AC-19.21 (field kinds, conditioned ratings), AC-19.22 (discriminators and the registry appendix), AC-19.23 (requirements block), AC-19.24 (comparator, alternates), AC-19.25 (cross-entry agreement, MPN keys, manufacturers), AC-19.26 (schematic agreement), AC-19.27 (schema, determinism, hash); revise AC-19.15–AC-19.18 for the new keys and categories
-- [ ] 9.2 Stage-3 `draft_bom` prompt and tool description: the conditioned form, discriminators and `requirements`, so the agent writes complete entries the first time
-- [ ] 9.3 README and docs site: the manifest field reference generated from the registry; `parts schema`
-- [ ] 9.4 `openspec validate add-structured-part-specs`; `npm test`, typecheck, lint
+- [x] 9.1 SPEC.md: AC-19.21 (field kinds, conditioned ratings), AC-19.22 (discriminators and the registry appendix), AC-19.23 (requirements block), AC-19.24 (comparator, alternates), AC-19.25 (cross-entry agreement, MPN keys, manufacturers), AC-19.26 (schematic agreement), AC-19.27 (schema, determinism, hash); revise AC-19.15–AC-19.18 for the new keys and categories
+- [x] 9.2 Stage-3 `draft_bom` prompt and tool description: the conditioned form, discriminators and `requirements`, so the agent writes complete entries the first time
+- [x] 9.3 README and docs site: the manifest field reference generated from the registry; `parts schema`
+- [x] 9.4 `openspec validate add-structured-part-specs`; `npm test`, typecheck, lint
