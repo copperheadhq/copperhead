@@ -46,6 +46,7 @@ export interface DoctorReport {
 /** Probes are injectable so tests never depend on the host's tools. */
 export interface DoctorDeps {
   nodeVersion: string;
+  platform: NodeJS.Platform;
   kicadVersion: () => Promise<string>;
   gitVersion: () => Promise<string>;
   openspecVersion: () => Promise<string>;
@@ -57,6 +58,7 @@ export interface DoctorDeps {
 function defaultDeps(): DoctorDeps {
   return {
     nodeVersion: process.version,
+    platform: process.platform,
     kicadVersion: kicadCliVersion,
     // `git --version` prints "git version 2.34.1"; keep only the number, the
     // report already labels the row "git".
@@ -122,7 +124,20 @@ function nodeCheck(version: string): DoctorCheck {
 // it previously succeeded. The gate mirrors the README's stated requirement and
 // follows the same pattern as MIN_NODE_MAJOR above.
 
-async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+function kicadMissingHint(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case 'darwin':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. brew install --cask kicad) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.`;
+    case 'linux':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. sudo apt install kicad on Ubuntu/Debian) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.`;
+    case 'win32':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. winget install KiCad.KiCad) and add KiCad to PATH; ERC/DRC gates need it.`;
+    default:
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (bundles kicad-cli); ERC/DRC gates need it.`;
+  }
+}
+
+async function kicadCheck(probe: () => Promise<string>, platform: NodeJS.Platform): Promise<DoctorCheck> {
   try {
     const raw = await probe();
     // Anchored match: require a version-shaped token at the start of a line so
@@ -153,7 +168,7 @@ async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
       name: 'kicad-cli',
       status: 'fail',
       detail: 'not found on PATH',
-      hint: 'install KiCad >= 8 (bundles kicad-cli); ERC/DRC gates need it.',
+      hint: kicadMissingHint(platform),
     };
   }
 }
@@ -495,7 +510,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
   }
   const checks: DoctorCheck[] = [
     nodeCheck(deps.nodeVersion),
-    await kicadCheck(deps.kicadVersion),
+    await kicadCheck(deps.kicadVersion, deps.platform),
     await gitCheck(deps.gitVersion),
     await openspecCheck(deps.openspecVersion),
     providerCheck(opts.model, config, deps.env),
