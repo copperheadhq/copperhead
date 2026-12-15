@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultFallbackBinaries, resolveKicadCli } from '../kicad/cli.js';
+import { kicadCliPath, kicadPythonCandidates, majorMinor } from '../kicad/python.js';
 import { RouteError } from './errors.js';
 import { freerouting } from './adapters/freerouting.js';
 import { routerEnv } from './process.js';
@@ -32,45 +32,9 @@ export function helperPath(exists: (p: string) => boolean = () => true): string 
   return candidates.find((c) => exists(c)) ?? candidates[0]!;
 }
 
-/** Absolute path of the kicad-cli copperhead runs, or null when it cannot be found. */
-export function kicadCliPath(env: RouterEnv): string | null {
-  let bin: string;
-  try {
-    bin = resolveKicadCli();
-  } catch {
-    return null;
-  }
-  if (path.isAbsolute(bin)) return env.exists(bin) ? bin : null;
-  const exe = process.platform === 'win32' ? `${bin}.exe` : bin;
-  for (const dir of (env.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
-    if (env.exists(path.join(dir, exe))) return path.join(dir, exe);
-  }
-  return defaultFallbackBinaries().find((c) => env.exists(c)) ?? null;
-}
-
-/** Interpreters to try, most specific first (design D1). */
-export function pythonCandidates(env: RouterEnv, kicadCli: string | null): string[] {
-  const out: string[] = [];
-  const override = env.env.COPPERHEAD_KICAD_PYTHON?.trim();
-  if (override) return [override];
-  if (kicadCli) {
-    const dir = path.dirname(kicadCli);
-    // macOS: KiCad.app/Contents/MacOS/kicad-cli -> Contents/Frameworks/Python.framework/Versions/<v>/bin/python3
-    const versions = path.join(dir, '..', 'Frameworks', 'Python.framework', 'Versions');
-    const byVersion = env
-      .list(versions)
-      .filter((v) => /^\d+(\.\d+)*$/.test(v))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-    for (const v of byVersion) out.push(path.join(versions, v, 'bin', 'python3'));
-    // Windows: <KiCad>/bin/kicad-cli.exe beside <KiCad>/bin/python.exe
-    out.push(path.join(dir, process.platform === 'win32' ? 'python.exe' : 'python3'));
-  }
-  out.push('python3');
-  return [...new Set(out)].filter((p) => !path.isAbsolute(p) || env.exists(p));
-}
-
-/** `X.Y` of a version string (`10.0.8`, `10.0.8-1`, `kicad-cli 10.0.8`), or null. */
-export const majorMinor = (v: string): string | null => /(\d+)\.(\d+)/.exec(v)?.slice(1, 3).join('.') ?? null;
+/** Shared with the zone filler (src/kicad/python.ts), so both agree on which Python is KiCad's. */
+export const pythonCandidates = (env: RouterEnv, kicadCli: string | null): string[] => kicadPythonCandidates(env, kicadCli);
+export { kicadCliPath, majorMinor };
 
 /** The first candidate whose pcbnew has Specctra support and matches kicad-cli's version, or why none does. */
 export async function findKicadPython(env: RouterEnv): Promise<{ ok: true; python: KicadPython } | { ok: false; missing: MissingPiece }> {

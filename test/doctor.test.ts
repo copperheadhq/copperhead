@@ -18,6 +18,7 @@ function deps(over: Partial<DoctorDeps> = {}): Partial<DoctorDeps> {
     nodeVersion: 'v20.0.0',
     kicadVersion: async () => 'kicad-cli 9.0.0',
     gitVersion: async () => 'git version 2.43.0',
+    gitIdentity: async () => null,
     openspecVersion: async () => 'openspec 1.8.0',
     env: {},
     router: async () => ({ ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install Java 21+' }] }),
@@ -383,6 +384,24 @@ describe('copperhead doctor', () => {
       const git = r.checks.find((c) => c.name === 'git')!;
       expect(git.status).toBe('fail');
       expect(git.hint).toMatch(/install git/i);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('fails the git row when git cannot name a commit author (0.15.0 test report, bug 4)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({
+        repoRoot: repo,
+        model: 'gpt-5',
+        deps: deps({ env: { OPENAI_API_KEY: 'sk-x' }, gitIdentity: async () => 'unable to auto-detect email address' }),
+      });
+      expect(r.ok).toBe(false);
+      const git = r.checks.find((c) => c.name === 'git')!;
+      expect(git.status).toBe('fail');
+      expect(git.detail).toMatch(/cannot commit: unable to auto-detect email address/);
+      expect(git.hint).toMatch(/git config --global user\.email/);
     } finally {
       await cleanup();
     }
