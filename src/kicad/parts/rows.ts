@@ -36,6 +36,7 @@ export function manifestRows(manifest: PartsManifest, report: PartDataReport = c
       hasMpn,
       offBoard: r.offBoard,
       noPart: r.noPart,
+      ...(r.dnp ? { dnp: true } : {}),
     };
   });
 }

@@ -154,6 +154,8 @@ export interface PartsCheckResult {
   manifestPath: string;
   state: 'absent' | 'invalid' | 'ok';
   version: number | null;
+  /** SHA-256 of the version 2 manifest's content; null otherwise. */
+  manifestSha256: string | null;
   /** Why the file is not a manifest, when it is not. */
   shapeFindings: ManifestFinding[];
   errors: ManifestFinding[];
@@ -174,7 +176,7 @@ export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult>
   const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
   const loaded = await loadManifest(path.join(repoRoot, config.docs));
   if (loaded.state !== 'ok') {
-    return { ok: false, manifestPath: manifestRel, state: loaded.state, version: null, shapeFindings: loaded.state === 'invalid' ? loaded.findings : [], errors: [], gaps: [], warnings: [], parts: [] };
+    return { ok: false, manifestPath: manifestRel, state: loaded.state, version: null, manifestSha256: null, shapeFindings: loaded.state === 'invalid' ? loaded.findings : [], errors: [], gaps: [], warnings: [], parts: [] };
   }
   const report = checkPartData(loaded.manifest);
   return {
@@ -182,6 +184,7 @@ export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult>
     manifestPath: manifestRel,
     state: 'ok',
     version: loaded.manifest.version,
+    manifestSha256: loaded.manifest.sha256 ?? null,
     shapeFindings: [],
     errors: report.errors,
     gaps: report.gaps,

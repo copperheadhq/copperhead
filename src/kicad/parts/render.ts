@@ -16,10 +16,15 @@ import { MANIFEST_FILENAME, type PartsManifest, type Substitution } from './mani
 import { resolveParts, loadManifest, invalidManifestDetail, type ResolvedPart } from './resolve.js';
 import { checkPartData, type PartRecord } from './data.js';
 import { REGISTRY } from './categories.js';
+import { DNP_MARKER } from '../bom-export.js';
 
 export { readManifest, manifestPath } from './resolve.js';
 
 export const RENDER_HEADER = `<!-- rendered from ${MANIFEST_FILENAME} by copperhead draft_bom; edit the manifest, not this table -->`;
+
+/** The version 2 comment also names the manifest it came from, by content (design D19). */
+const renderHeaderV2 = (sha256: string | undefined): string =>
+  sha256 ? RENDER_HEADER.replace(' by copperhead', ` (sha256 ${sha256}) by copperhead`) : RENDER_HEADER;
 
 /** A cell with the table's own delimiters neutralised. */
 const cell = (s: string | null | undefined): string => (s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
@@ -50,13 +55,15 @@ export function renderBom(parts: ResolvedPart[], substitutions: Substitution[] =
  * the manifest flag the same rows.
  */
 export function renderBomV2(parts: ResolvedPart[], records: PartRecord[], manifest: PartsManifest): string {
+  // the column appears only when a part is not fitted, so it never sits empty
+  const anyDnp = records.some((r) => r.dnp);
   const lines = [
     '# BOM',
     '',
-    RENDER_HEADER,
+    renderHeaderV2(manifest.sha256),
     '',
-    '| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    `| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |${anyDnp ? ' DNP |' : ''}`,
+    `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |${anyDnp ? ' --- |' : ''}`,
   ];
   const entries = new Map(manifest.parts.map((e) => [e.ref, e]));
   for (const [i, p] of parts.entries()) {
@@ -73,7 +80,7 @@ export function renderBomV2(parts: ResolvedPart[], records: PartRecord[], manife
       ? `(single source: ${cell(rec.singleSource)})`
       : rec.alternates.map((a) => `${cell(a.manufacturer)} ${cell(a.mpn)}`).join('; ');
     lines.push(
-      `| ${cell(p.ref)} | ${cell(p.value)} | ${footprint} | ${mpn} | ${cell(p.rationale)} | ${symbol} | ${cell(entry.manufacturer)} | ${lcsc} | ${cell(category)} | ${specsCell(entry.specs ?? {}, rec)} | ${alternates} |`,
+      `| ${cell(p.ref)} | ${cell(p.value)} | ${footprint} | ${mpn} | ${cell(p.rationale)} | ${symbol} | ${cell(entry.manufacturer)} | ${lcsc} | ${cell(category)} | ${specsCell(entry.specs ?? {}, rec)} | ${alternates} |${anyDnp ? ` ${rec.dnp ? DNP_MARKER : ''} |` : ''}`,
     );
   }
   const substitutions = manifest.substitutions ?? [];

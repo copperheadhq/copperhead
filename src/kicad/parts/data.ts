@@ -140,7 +140,7 @@ function suggest(word: string, options: readonly string[]): string {
 }
 
 /** A string that stands for "no value yet": missing data is an absent key, never a word that looks like one (#535). */
-const isPlaceholder = (s: string): boolean => isPlaceholderCell(s) || /^unknown$/i.test(s.trim());
+export const isPlaceholder = (s: string): boolean => isPlaceholderCell(s) || /^unknown$/i.test(s.trim());
 
 const within = (list: readonly string[], v: string): boolean => list.includes(v);
 

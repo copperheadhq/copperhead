@@ -10,6 +10,8 @@
  * TypeError from deeper code.
  */
 
+import { canonicalSha256 } from './canonical.js';
+
 /** The newest manifest version this reader writes and validates. */
 export const MANIFEST_VERSION = 2;
 /**
@@ -139,6 +141,8 @@ export interface PartsManifest {
   substitutions?: Substitution[];
   /** Version 2: what the board needs of every orderable part. */
   requirements?: Requirements;
+  /** Version 2: SHA-256 of the file's canonical JSON, which names it in every output made from it. */
+  sha256?: string;
 }
 
 export interface ManifestFinding {
@@ -274,6 +278,7 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
       parts,
       ...(substitutions ? { substitutions } : {}),
       ...(requirements ? { requirements } : {}),
+      ...(version === 2 ? { sha256: canonicalSha256(raw) } : {}),
     },
     findings,
   };
@@ -407,4 +412,35 @@ export function compareRefs(a: string, b: string): number {
   const y = /^([A-Za-z]*)(\d*)(.*)$/.exec(b)!;
   const cmp = (p: string, q: string): number => (p < q ? -1 : p > q ? 1 : 0);
   return cmp(x[1]!.toUpperCase(), y[1]!.toUpperCase()) || Number(x[2] || 0) - Number(y[2] || 0) || cmp(x[3]!, y[3]!) || cmp(a, b);
+}
+
+/** An object with its known keys in `order`, then any other key as it was. */
+function ordered(o: Record<string, unknown>, order: readonly string[]): Record<string, unknown> {
+  const known = order.filter((k) => Object.hasOwn(o, k));
+  return Object.fromEntries([...known, ...Object.keys(o).filter((k) => !order.includes(k))].map((k) => [k, o[k]]));
+}
+
+/**
+ * A version 2 manifest's JSON text as every writer writes it (design D19):
+ * entry keys in one order, specs in the registry's order (`specOrder`),
+ * entries in natural refdes order. Only the order changes; every value,
+ * including a key no version defines, is kept. Text that is not a version 2
+ * manifest is returned as it was.
+ */
+export function formatManifestJson(json: string, specOrder: (entry: Record<string, unknown>) => readonly string[]): string {
+  let o: unknown;
+  try {
+    o = JSON.parse(json);
+  } catch {
+    return json;
+  }
+  if (!isObj(o) || o.version !== 2 || !Array.isArray(o.parts) || !o.parts.every((p) => isObj(p) && isStr(p.ref))) return json;
+  const parts = (o.parts as Record<string, unknown>[])
+    .map((p) => {
+      const e = ordered(p, ENTRY_KEY_ORDER);
+      if (isObj(e.specs)) e.specs = ordered(e.specs, specOrder(p));
+      return e;
+    })
+    .sort((a, b) => compareRefs((a.ref as string).trim(), (b.ref as string).trim()));
+  return `${JSON.stringify(ordered({ ...o, parts }, ['$schema', 'version', 'requirements', 'parts', 'substitutions']), null, 2)}\n`;
 }

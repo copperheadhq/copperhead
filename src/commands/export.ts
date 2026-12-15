@@ -8,6 +8,7 @@ import { loadManifest, invalidManifestDetail } from '../kicad/parts/resolve.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { checkPartData, type PartRecord } from '../kicad/parts/data.js';
 import { manifestRows } from '../kicad/parts/rows.js';
+import { PART_IDENTITY } from '../kicad/parts/manufacturers.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 
 /**
@@ -35,6 +36,8 @@ export interface ExportBomResult extends ExportResult {
   source: 'manifest' | 'bom-md';
   /** The manifest's version, or null when read from BOM.md. */
   manifestVersion: number | null;
+  /** SHA-256 of the version 2 manifest's content, so the CSV can be traced to it; null otherwise. */
+  manifestSha256: string | null;
   /** The structured part data (the "BOM.json" view), or null when read from BOM.md. */
   parts: PartRecord[] | null;
 }
@@ -46,6 +49,8 @@ interface ExportSource {
   rows: BomRow[];
   source: 'manifest' | 'bom-md';
   manifestVersion: number | null;
+  /** SHA-256 of the version 2 manifest's content, so the CSV can be traced to it; null otherwise. */
+  manifestSha256: string | null;
   parts: PartRecord[] | null;
   /** Warnings the source adds ahead of the export's own. */
   notes: string[];
@@ -88,6 +93,7 @@ async function exportSource(repoRoot: string, docs: string, schematic: string | 
       rows: parseBom(await readFile(bomPath, 'utf8')),
       source: 'bom-md',
       manifestVersion: null,
+      manifestSha256: null,
       parts: null,
       notes: [`NOTE: exported from BOM.md because there is no ${manifestRel}; run \`copperhead parts import\` to make the manifest the source of truth for parts`],
     };
@@ -107,7 +113,7 @@ async function exportSource(repoRoot: string, docs: string, schematic: string | 
     }
     for (const g of report.gaps) notes.push(`INCOMPLETE (--allow-incomplete): ${g.detail}`);
   }
-  return { rows: manifestRows(manifest, report), source: 'manifest', manifestVersion: manifest.version, parts: report.records, notes };
+  return { rows: manifestRows(manifest, report), source: 'manifest', manifestVersion: manifest.version, manifestSha256: manifest.sha256 ?? null, parts: report.records, notes };
 }
 
 const OUT_DIR = 'outputs';
@@ -130,6 +136,7 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
     boards: opts.boards,
     spares: opts.spares,
     includeUnverified: opts.includeUnverified,
+    ...((src.manifestVersion ?? 1) >= 2 ? { identity: PART_IDENTITY } : {}),
   });
   const result = { ...built, warnings: [...src.notes, ...built.warnings] };
 
@@ -137,7 +144,7 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
   await mkdir(path.join(opts.repoRoot, OUT_DIR), { recursive: true });
   await writeFile(path.join(opts.repoRoot, outPath), result.csv, 'utf8');
 
-  return { ...result, supplier: opts.supplier, outPath, source: src.source, manifestVersion: src.manifestVersion, parts: src.parts };
+  return { ...result, supplier: opts.supplier, outPath, source: src.source, manifestVersion: src.manifestVersion, manifestSha256: src.manifestSha256, parts: src.parts };
 }
 
 /**
@@ -155,7 +162,7 @@ export async function emitCreateJlcpcbBom(repoRoot: string): Promise<string | nu
   if (loaded.state === 'ok') rows = manifestRows(loaded.manifest);
   else if (existsSync(bomPath)) rows = parseBom(await readFile(bomPath, 'utf8'));
   else return null;
-  const { csv } = buildExport(rows, 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false });
+  const { csv } = buildExport(rows, 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false, ...(loaded.state === 'ok' && loaded.manifest.version >= 2 ? { identity: PART_IDENTITY } : {}) });
   const outPath = outFileFor('jlcpcb');
   await mkdir(path.join(repoRoot, OUT_DIR), { recursive: true });
   await writeFile(path.join(repoRoot, outPath), csv, 'utf8');

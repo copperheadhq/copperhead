@@ -165,7 +165,7 @@ describe('importBom: what it reads', () => {
 
   it('splits grouped rows one entry per refdes, and says so', () => {
     const r = importBom(CORPUS['grouped refdes, off-board and no-part rows']!);
-    expect(r.manifest!.parts.map((p) => p.ref)).toEqual(['C5', 'C6', 'C7', 'C8', 'R1', 'R2', 'BT1', 'H1']);
+    expect(r.manifest!.parts.map((p) => p.ref)).toEqual(['BT1', 'C5', 'C6', 'C7', 'C8', 'H1', 'R1', 'R2']);
     expect(r.notes).toContain('row "C5-C8" was split into C5, C6, C7, C8, one entry each');
     const bt = r.manifest!.parts.find((p) => p.ref === 'BT1')!;
     expect(bt).toMatchObject({ offBoard: true, mpn: 'LP503035' });
@@ -175,8 +175,8 @@ describe('importBom: what it reads', () => {
 
   it('reads parts from every parts table and ignores a supporting table', () => {
     const refs = imported(CORPUS['two tables, a supporting table, and prose']!).parts.map((p) => p.ref);
-    expect(refs).toEqual(['U1', 'J1']);
-    expect(imported(CORPUS['two tables, a supporting table, and prose']!).parts[1]!.rationale).toBe('power in');
+    expect(refs).toEqual(['J1', 'U1']);
+    expect(imported(CORPUS['two tables, a supporting table, and prose']!).parts[0]!.rationale).toBe('power in');
   });
 
   it('turns DigiKey and Mouser columns into suppliers', () => {
@@ -188,7 +188,7 @@ describe('importBom: what it reads', () => {
 
   it('infers categories only from certain prefixes', () => {
     const parts = imported(CORPUS['header aliases and reordered columns']!).parts;
-    expect(parts.map((p) => p.category)).toEqual(['resistor', 'diode']);
+    expect(parts.map((p) => p.category)).toEqual(['diode', 'resistor']);
     const r = importBom('| Refdes | Value | MPN |\n|---|---|---|\n| X1 | 16MHz | ABM8 |\n');
     expect(r.manifest!.parts[0]!.category).toBeUndefined();
     expect(r.notes).toContain('X1: prefix X does not imply a category; set "category"');
@@ -240,6 +240,10 @@ describe('importBom: specs, without guessing', () => {
     expect(one('Y1§16MHz', ' | builtInCaps', ' | 15pF').manifest!.parts[0]!.specs).toEqual({ frequency: '16MHz', builtInCaps: '15pF' });
   });
 
+  it('reads a bare number only as a part\'s own rating', () => {
+    expect(one('R1§100').manifest!.parts[0]!.specs).toEqual({ resistance: '100' });
+  });
+
   it('keeps a disputed field empty however many more readings turn up', () => {
     const r = one('C1§10uF 25V 50V', ' | Voltage', ' | 16V');
     expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
@@ -262,6 +266,82 @@ describe('importBom: specs, without guessing', () => {
       const errs = checkPartData(imported(md)).errors.map((e) => e.detail);
       expect(errs.filter((e) => /specs\./.test(e))).toEqual([]);
     }
+  });
+});
+
+describe('importBom: what it may change, and says', () => {
+  const table = (head: string, ...rows: string[]): string => `| ${head} |\n|${head.split('|').map(() => '---').join('|')}|\n${rows.map((r) => `| ${r} |\n`).join('')}`;
+
+  it.each(['-', 'TBD', 'unknown', '`N/A`'])('leaves a placeholder manufacturer %j blank, with a note and no error', (m) => {
+    const md = table('Refdes | Value | Footprint | MPN | Manufacturer', `R1 | 10k | R:R_0603 | RC0603 | ${m}`);
+    const r = importBom(md);
+    expect(r.errors).toEqual([]);
+    expect(r.manifest!.parts[0]!.manufacturer).toBeUndefined();
+    expect(r.notes).toEqual([`R1: manufacturer "${m}" is a placeholder; left out, so a cart line shows it blank`]);
+    expect(checkPartData(r.manifest!).errors).toEqual([]);
+    // the cart line is otherwise the one BOM.md gave
+    const before = allCsvs(parseBom(md))['digikey/false']!;
+    expect(allCsvs(manifestRows(r.manifest!))['digikey/false']).toBe(before.replace(`,${m},`, ',,'));
+  });
+
+  it.each(['-', 'TBD', 'unknown'])('leaves a placeholder footprint %j blank, with a note, rather than refusing the BOM', (fp) => {
+    const md = table('Refdes | Value | Footprint | MPN', `C2 | 1uF | ${fp} | M2`);
+    const r = importBom(md);
+    expect(r.errors).toEqual([]);
+    expect(r.notes).toEqual([`C2: footprint "${fp}" is a placeholder; left out, so the JLCPCB file shows it blank`]);
+    const report = checkPartData(r.manifest!);
+    expect(report.errors).toEqual([]);
+    expect(report.gaps.map((g) => g.detail)).toContainEqual(expect.stringContaining('C2: no "footprint"'));
+    expect(allCsvs(manifestRows(r.manifest!))['jlcpcb/false']).toBe(allCsvs(parseBom(md))['jlcpcb/false']!.replace(`,${fp},`, ',,'));
+  });
+
+  it('a board feature keeps no maker and draws no note for an empty-looking cell', () => {
+    const r = importBom(table('Refdes | Value | Footprint | MPN | Manufacturer', 'H1 | hole | - | (no part) | Acme'));
+    expect(r.notes).toEqual([]);
+    expect(r.manifest!.parts[0]).not.toHaveProperty('manufacturer');
+    expect(checkPartData(r.manifest!).errors).toEqual([]);
+  });
+
+  it('orders MPNs that differ only in spacing as one part, and says so', () => {
+    const r = importBom(table('Refdes | Value | Footprint | MPN', 'R1 | 10k | R:R_0603 | RC0603 FR', 'R2 | 10k | R:R_0603 | rc0603fr', 'R3 | 10k | R:R_0603 | RC0603 FR'));
+    expect(r.errors).toEqual([]);
+    expect(r.notes).toEqual(['R1 "RC0603 FR" and R2 "rc0603fr" differ only in spacing: one part, now one order line']);
+  });
+
+  it('never drops a part for a hand-written DNP column: it stays ordered and is named', () => {
+    const md = table('Refdes | Value | Footprint | MPN | DNP', 'R1 | 10k | R:R_0603 | RC1 | yes', 'R2 | 10k | R:R_0603 | RC2 | (dnp)', 'R3 | 10k | R:R_0603 | RC3 |');
+    const r = importBom(md);
+    expect(r.manifest!.parts.map((p) => p.dnp)).toEqual([undefined, undefined, undefined]);
+    expect(allCsvs(manifestRows(r.manifest!))).toEqual(allCsvs(parseBom(md)));
+    expect(r.notes).toEqual(['yes', '(dnp)'].map((t, i) => `R${i + 1}: the DNP column "${t}" was not read and the part is still ordered; set "dnp": true if it is not fitted`));
+  });
+
+  it('says nothing about what it did read, or about a board feature', () => {
+    const md = table('Refdes | Value | Footprint | MPN | Manufacturer | Voltage | DNP', 'C1 | 10uF | C:C_0603 | M1 | Murata | - |', 'X1 | logo | L:Logo | (no part) | - | | yes', 'C2 | 1uF | | M2 | TDK | unknown |');
+    const r = importBom(md);
+    expect(r.notes).toEqual([]);
+    expect(r.manifest!.parts.map((p) => [p.ref, p.manufacturer, p.footprint])).toEqual([['C1', 'Murata', 'C:C_0603'], ['C2', 'TDK', undefined], ['X1', undefined, 'L:Logo']]);
+  });
+
+  it('reads a temperature column, and names one it cannot read', () => {
+    const r = importBom(table('Refdes | Value | MPN | Operating Temperature', 'U1 | A | A1 | -40~85℃', 'U2 | B | B1 | automotive', 'U3 | C | C1 | -'));
+    expect(r.manifest!.parts.map((p) => p.tempRange)).toEqual(['-40~85℃', undefined, undefined]);
+    expect(r.notes).toEqual([expect.stringMatching(/^U2: the temperature column "automotive" was not read/)]);
+  });
+
+  it('keeps DNP and the temperature through a version 2 render and back', () => {
+    const m = parseManifest(JSON.stringify({ version: 2, parts: [{ ref: 'R1', value: '10k', mpn: 'RC1', verified: true, dnp: true }, { ref: 'R2', value: '10k', mpn: 'RC1', verified: true }] })).manifest!;
+    const back = importBom(renderManifest(m)).manifest!;
+    expect(back.parts.map((p) => p.dnp)).toEqual([true, undefined]);
+    expect(importBom(renderManifest(m)).notes).toEqual([]);
+  });
+
+  it('upgrades a version 1 placeholder MPN to no MPN', () => {
+    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'R1', value: '10k', mpn: 'TBD' }] })).manifest!;
+    const r = upgradeManifest(v1);
+    expect(r.errors).toEqual([]);
+    expect(r.manifest!.parts[0]!.mpn).toBeUndefined();
+    expect(checkPartData(r.manifest!).errors).toEqual([]);
   });
 });
 
@@ -322,19 +402,20 @@ describe('upgradeManifest (version 1 → 2)', () => {
     const m = r.manifest!;
     expect(m.version).toBe(2);
     expect(m.substitutions).toEqual(V1.substitutions);
-    expect(m.parts[0]).toMatchObject({ ref: 'R1', package: '0603', group: 'MCU', rationale: 'pullup', category: 'resistor', specs: { resistance: '10k' }, verified: true });
-    expect(m.parts[2]).toMatchObject({ libId: 'L:MCU8', footprint: 'Package_SO:SOIC-8', category: 'ic' });
-    expect(m.parts[3]).toMatchObject({ noPart: true, category: 'mechanical' });
+    expect(m.parts.map((p) => p.ref)).toEqual(['C1', 'H1', 'R1', 'U1']);
+    expect(m.parts[2]).toMatchObject({ ref: 'R1', package: '0603', group: 'MCU', rationale: 'pullup', category: 'resistor', specs: { resistance: '10k' }, verified: true });
+    expect(m.parts[3]).toMatchObject({ libId: 'L:MCU8', footprint: 'Package_SO:SOIC-8', category: 'ic' });
+    expect(m.parts[1]).toMatchObject({ noPart: true, category: 'mechanical' });
   });
 
   it('names a part whose prefix does not imply a category, but not a board feature', () => {
-    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'X1', value: '16MHz' }, { ref: 'X2', value: 'logo', noPart: true }] })).manifest!;
+    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'R1', value: '10k' }, { ref: 'X1', value: '16MHz' }, { ref: 'X2', value: 'logo', noPart: true }] })).manifest!;
     expect(upgradeManifest(v1).notes).toEqual(['X1: prefix X does not imply a category; set "category"']);
   });
 
   it('keeps the old export\'s reading of an UNVERIFIED note, so the orders do not change', () => {
     const m = upgradeManifest(V1).manifest!;
-    expect(m.parts[1]!.verified).toBeUndefined();
+    expect(m.parts[0]!.verified).toBeUndefined();
     expect(allCsvs(manifestRows(m))).toEqual(allCsvs(manifestRows(V1)));
   });
 });

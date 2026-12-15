@@ -38,7 +38,7 @@ Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `f
 - [x] 6.1 `compare.ts`: pure three-valued comparator over registry rules (eq, atLeast, atMost, contains, enumEq, substitutes allowlist; conditions must be equal; missing gives unknown); table-driven matrix per rule in `test/parts-compare.test.ts`, including "unknown never counts as match"
 - [x] 6.2 `manufacturers.ts`: alias and acquisition table, canonical key, output keeps the written name; `mpnKey` (NFKC, no internal whitespace, uppercase, no lookalike folding) and the lookalike warning
 - [x] 6.3 `data.ts`: conditioned-without-condition and placeholder errors; discriminator gaps; `requirements` gate; alternate comparison errors; same-maker alternate does not close the gap; cross-entry agreement and one-LCSC-two-MPN errors; lifecycle error/warning; warnings tier in `PartDataReport`; verify in `test/parts-manifest.test.ts` and a new `test/parts-consistency.test.ts`
-- [ ] 6.4 `import.ts`: never writes a conditioned field bare (lists it instead); reads `tempRange` from a column when one field can hold it; import self-check still proves CSVs unchanged
+- [x] 6.4 `import.ts`: never writes a conditioned field bare (lists it instead); reads `tempRange` from a column when one field can hold it; import self-check still proves CSVs unchanged
 
 ## 7. Schematic agreement (D18)
 
@@ -47,9 +47,9 @@ Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `f
 
 ## 8. Export, schema and determinism (D8, D17, D19)
 
-- [ ] 8.1 `rows.ts`/`bom-export.ts`: `dnp` entries carry data but order nothing; quantity only from fitted refdes; `--json` lines with refdes, alternates' per-field comparisons, `manifestSha256`; golden CSVs unchanged for every existing fixture
+- [x] 8.1 `rows.ts`/`bom-export.ts`: `dnp` entries carry data but order nothing; quantity only from fitted refdes; `--json` lines with refdes, alternates' per-field comparisons, `manifestSha256`; golden CSVs unchanged for every existing fixture
 - [ ] 8.2 `schema.ts` + `schemas/parts-intent.v2.schema.json`: generated from the registry; `parts schema` prints it; test fails when the committed file differs from the generated one
-- [ ] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); version 2 render names the hash; test that reordered keys and whitespace keep the hash
+- [x] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); version 2 render names the hash; test that reordered keys and whitespace keep the hash
 
 ## 9. Spec, prompts and docs
 

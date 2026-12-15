@@ -6,6 +6,8 @@
  * that blocked on its own gaps would teach people to misspell into it.
  */
 
+import type { PartIdentity } from '../bom-export.js';
+
 /** Canonical maker → other names and acquired brands sold under it. */
 const MAKERS: Readonly<Record<string, readonly string[]>> = {
   'Texas Instruments': ['TI', 'National Semiconductor', 'Burr-Brown'],
@@ -65,3 +67,6 @@ export const mpnKey = (mpn: string): string => mpn.normalize('NFKC').replace(/\s
 
 /** A key under which MPNs that only look alike are equal: for a warning, never for identity. */
 export const lookalikeKey = (mpn: string): string => mpnKey(mpn).replace(/O/g, '0').replace(/[IL]/g, '1');
+
+/** How a version 2 manifest tells parts apart: what its exports group order lines by. */
+export const PART_IDENTITY: PartIdentity = { mpn: mpnKey, maker: manufacturerKey };

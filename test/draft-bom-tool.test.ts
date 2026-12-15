@@ -9,6 +9,7 @@ import { ObligationsLedger } from '../src/agent/ledger.js';
 import { catalog } from '../src/capabilities/index.js';
 import { renderManifest } from '../src/kicad/parts/render.js';
 import { parseManifest } from '../src/kicad/parts/manifest.js';
+import { formatManifest } from '../src/kicad/parts/format.js';
 
 // structured-part-selection: the draft_bom tool (agent-core delta) mirrors
 // draft_schematic — validate, render on clean, leave BOM.md alone on
@@ -98,6 +99,23 @@ describe('draft_bom tool', () => {
       // a second call on the same file reports the match and writes nothing new
       const again = await dispatchTool(ctx, 'draft_bom', {});
       expect(again).toContain('docs/BOM.md already matches');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('writes a version 2 manifest in the one key and refdes order, and a version 1 manifest as given', async () => {
+    const { root, ctx, cleanup } = await repo();
+    const file = path.join(root, 'docs', 'parts.intent.json');
+    try {
+      const v2 = JSON.stringify({ parts: CLEAN.parts, version: 2 });
+      expect(await dispatchTool(ctx, 'draft_bom', { manifest_json: v2 })).toMatch(/draft_bom: clean/);
+      const text = await readFile(file, 'utf8');
+      expect(text).toBe(formatManifest(v2));
+      expect(JSON.parse(text).parts.map((p: { ref: string }) => p.ref)).toEqual(CLEAN.parts.map((p) => p.ref).sort());
+      expect(await readFile(path.join(root, 'docs', 'BOM.md'), 'utf8')).toBe(renderManifest(parseManifest(text).manifest!));
+      await dispatchTool(ctx, 'draft_bom', { manifest_json: JSON.stringify(CLEAN) });
+      expect(await readFile(file, 'utf8')).toBe(`${JSON.stringify(CLEAN)}\n`);
     } finally {
       await cleanup();
     }

@@ -11,6 +11,7 @@ import { draftSchematic, defaultIntentPath, formatSchematicDraftReport } from '.
 import { FootprintResolver } from '../kicad/footprints.js';
 import { checkPartsManifest, partsStageGap, partsManifestPath } from '../kicad/parts/stage.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
+import { formatManifest } from '../kicad/parts/format.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { moveFootprint, parseNetlist } from '../kicad/populate.js';
@@ -731,7 +732,8 @@ export const HANDLERS: HandlerDef[] = [
         }
         const abs = resolveInRepo(ctx.repoRoot, manifestRel);
         await mkdir(path.dirname(abs), { recursive: true });
-        await writeFile(abs, args.manifest_json.endsWith('\n') ? args.manifest_json : `${args.manifest_json}\n`, 'utf8');
+        const text = formatManifest(args.manifest_json);
+        await writeFile(abs, text.endsWith('\n') ? text : `${text}\n`, 'utf8');
         // opens the drift obligation whether or not validation passes below:
         // a manifest left invalid must not reach finish with a clear ledger
         markTouched(ctx, manifestRel);

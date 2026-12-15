@@ -11,13 +11,18 @@
  * And it proves itself: before the result is accepted, every supplier CSV
  * (JLCPCB, DigiKey, Mouser, with and without --include-unverified) built from
  * the new manifest must equal, byte for byte, the CSV the old source gives.
- * The one difference allowed is a grouped refdes cell ("C5-C8") read as the
- * parts it names, which the old export left as one designator.
+ * Three differences are allowed, and each is named in the notes: a grouped refdes
+ * cell ("C5-C8") is read as the parts it names, which the old export left as
+ * one designator; a placeholder manufacturer or footprint ("-") is left blank; and MPNs that
+ * differ only in spacing share one order line.
  */
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { buildExport, markdownText, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
 import { REGISTRY, bareRating, fieldsOf, inferCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
+import { TEMP_RANGE, isPlaceholder } from './data.js';
+import { formatManifest } from './format.js';
+import { PART_IDENTITY, mpnKey } from './manufacturers.js';
 import { MANIFEST_VERSION, parseManifest, refPrefix, type PartsManifest } from './manifest.js';
 import { manifestRows } from './rows.js';
 import { renderManifest } from './render.js';
@@ -74,6 +79,8 @@ const COLUMNS = {
   libId: ['symbol', 'libid'],
   digikey: ['digikey', 'digikeypartnumber', 'digikeypn', 'digikeypart', 'dkpn'],
   mouser: ['mouser', 'mouserpartnumber', 'mouserpn', 'mouserpart'],
+  tempRange: ['temprange', 'temperaturerange', 'operatingtemperature', 'operatingtemp'],
+  dnp: ['dnp', 'dnf', 'donotpopulate', 'donotplace', 'donotfit', 'notfitted'],
   alternates: ['alternate', 'alternates', 'backup', 'secondsource', 'altmpn'],
 } as const;
 
@@ -111,7 +118,7 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   const fields = fieldsOf(category);
   for (const field of fields) {
     const cell = cells[field.name.toLowerCase()];
-    if (cell === undefined || isPlaceholderCell(cell)) continue;
+    if (cell === undefined || isPlaceholder(markdownText(cell))) continue;
     const text = markdownText(cell);
     const parsed = parseField(field, text);
     if (parsed.ok) offer(field.name, text, parsed.value, `the ${field.name} column`);
@@ -145,12 +152,10 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   return specs;
 }
 
-/** A version 2 entry with keys in one stable order, empty fields left out. */
+/** A version 2 entry with empty fields left out; `formatManifest` puts the keys in order. */
 function entry(fields: Record<string, unknown>): Record<string, unknown> {
-  const order = ['ref', 'value', 'category', 'group', 'manufacturer', 'mpn', 'libId', 'footprint', 'package', 'suppliers', 'alternates', 'singleSource', 'specs', 'rationale', 'verified', 'offBoard', 'noPart'];
   const out: Record<string, unknown> = {};
-  for (const k of order) {
-    const v = fields[k];
+  for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === '' || v === false) continue;
     if (Array.isArray(v) && !v.length) continue;
     if (v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) continue;
@@ -159,12 +164,25 @@ function entry(fields: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** Name MPNs that were separate order lines only for a space, which the new manifest orders as one. */
+function noteSpacing(rows: readonly BomRow[], notes: string[]): void {
+  const spellings = new Map<string, Map<string, string>>();
+  for (const r of rows) {
+    if (!r.hasMpn) continue;
+    const key = mpnKey(r.mpn);
+    const seen = spellings.get(key) ?? new Map<string, string>();
+    if (!seen.has(r.mpn.toUpperCase())) seen.set(r.mpn.toUpperCase(), `${r.refdes} "${r.mpn}"`);
+    spellings.set(key, seen);
+  }
+  for (const seen of spellings.values()) if (seen.size > 1) notes.push(`${[...seen.values()].join(' and ')} differ only in spacing: one part, now one order line`);
+}
+
 /** CSVs the old source gives, per supplier and unverified mode, for the self-check. */
 function csvs(rows: BomRow[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const supplier of SUPPLIERS) {
     for (const includeUnverified of [false, true]) {
-      out.set(`${supplier}${includeUnverified ? ' --include-unverified' : ''}`, buildExport(rows, supplier, { boards: 1, spares: 10, includeUnverified }).csv);
+      out.set(`${supplier}${includeUnverified ? ' --include-unverified' : ''}`, buildExport(rows, supplier, { boards: 1, spares: 10, includeUnverified, identity: PART_IDENTITY }).csv);
     }
   }
   return out;
@@ -187,7 +205,7 @@ function firstDifference(a: string, b: string): string {
  */
 export function finish(candidate: Record<string, unknown>, expected: BomRow[], errors: string[], notes: string[]): ImportResult {
   if (errors.length) return { manifest: null, json: null, errors, notes };
-  const json = `${JSON.stringify(candidate, null, 2)}\n`;
+  const json = formatManifest(JSON.stringify(candidate));
   const { manifest, findings } = parseManifest(json);
   if (!manifest) return { manifest: null, json: null, errors: findings.map((f) => `the imported manifest does not parse: ${f.detail}`), notes };
   const before = csvs(expected);
@@ -230,7 +248,19 @@ export function importBom(md: string): ImportResult {
         continue;
       }
       seen.set(ref.toUpperCase(), row.refdes);
-      expected.push({ ...row, refdes: ref });
+      // "-" in the Manufacturer cell is no manufacturer: the old export printed
+      // it on the cart line, a version 2 manifest leaves it out (design D6, D16)
+      const manufacturer = isPlaceholder(markdownText(row.manufacturer)) ? '' : row.manufacturer;
+      if (row.manufacturer && !manufacturer && !row.noPart) notes.push(`${ref}: manufacturer "${row.manufacturer}" is a placeholder; left out, so a cart line shows it blank`);
+      const footprint = isPlaceholder(row.footprint) ? '' : row.footprint;
+      if (row.footprint && !footprint && !row.noPart) notes.push(`${ref}: footprint "${row.footprint}" is a placeholder; left out, so the JLCPCB file shows it blank`);
+      expected.push({ ...row, refdes: ref, manufacturer, footprint });
+      // the old export ordered a part whatever such a column said, so the import may not drop it
+      const dnpText = cellOf(cells, COLUMNS.dnp);
+      if (dnpText && !row.dnp && !row.noPart) notes.push(`${ref}: the DNP column "${dnpText}" was not read and the part is still ordered; set "dnp": true if it is not fitted`);
+      const rangeText = cellOf(cells, COLUMNS.tempRange);
+      const range = rangeText ? parseField(TEMP_RANGE, rangeText) : null;
+      if (range && !range.ok) notes.push(`${ref}: the temperature column "${rangeText}" was not read (${range.reason})`);
 
       const category = inferCategory(refPrefix(ref));
       if (!category && !row.noPart) notes.push(`${ref}: prefix ${refPrefix(ref)} does not imply a category; set "category"`);
@@ -249,13 +279,14 @@ export function importBom(md: string): ImportResult {
           value: row.value,
           category: category ?? undefined,
           group: cellOf(cells, COLUMNS.group),
-          // the cell as the export read it, placeholder included, so the carts do not change
-          manufacturer: row.noPart ? '' : row.manufacturer,
+          manufacturer: row.noPart ? '' : manufacturer,
           mpn: row.hasMpn ? row.mpn : '',
           libId: cellOf(cells, COLUMNS.libId),
-          footprint: row.offBoard || isPlaceholderCell(row.footprint) ? '' : row.footprint,
+          footprint,
           suppliers,
           specs,
+          tempRange: range?.ok ? rangeText : '',
+          dnp: row.dnp,
           rationale: cellOf(cells, COLUMNS.rationale),
           // the old export ordered every row without the UNVERIFIED flag: keep that reading
           verified: !row.unverified && !row.noPart,
@@ -265,6 +296,7 @@ export function importBom(md: string): ImportResult {
       );
     }
   }
+  noteSpacing(expected, notes);
   return finish({ version: MANIFEST_VERSION, parts }, expected, errors, notes);
 }
 
@@ -283,14 +315,16 @@ export function upgradeManifest(v1: PartsManifest): ImportResult {
     const category = inferCategory(refPrefix(e.ref));
     if (!category && !e.noPart) notes.push(`${e.ref}: prefix ${refPrefix(e.ref)} does not imply a category; set "category"`);
     const specs = category ? specsFrom(e.ref, category, e.value, {}, notes) : {};
-    const hasOrderable = !!e.mpn;
+    const hasOrderable = !isPlaceholderCell(e.mpn);
     return entry({
       ...e,
+      mpn: isPlaceholderCell(e.mpn) ? '' : e.mpn,
       category: category ?? undefined,
       specs,
       verified: hasOrderable ? !flagged.get(e.ref) : e.verified === true,
     });
   });
+  noteSpacing(expected, notes);
   return finish({ version: MANIFEST_VERSION, parts, ...(v1.substitutions?.length ? { substitutions: v1.substitutions } : {}) }, expected, errors, notes);
 }
 

@@ -42,12 +42,12 @@ With a version 2 manifest, `export bom` SHALL refuse while any part-data error e
 
 ### Requirement: Order lines are derived from entries
 
-With a version 2 manifest, `export bom` SHALL group entries into order lines by MPN key (and, for JLCPCB, LCSC number) and SHALL derive each line's quantity from its fitted refdes; no quantity SHALL be read from the manifest. An entry with `"dnp": true` SHALL keep its full part data, SHALL appear in no supplier CSV, and SHALL be listed in `--json` as not fitted. `--json` SHALL carry `manifestSha256`, each line with its refdes, and each alternate's per-field comparison (match, mismatch or unknown).
+With a version 2 manifest, `export bom` SHALL group entries into order lines by MPN key (and, for JLCPCB, LCSC number) and SHALL derive each line's quantity from its fitted refdes; no quantity SHALL be read from the manifest. The MPN key of D15 SHALL apply to a version 2 manifest only: a version 1 manifest and a BOM.md without one SHALL group as before. The not-fitted marker SHALL be honoured only in a version 2 render; a hand-written DNP column SHALL NOT remove a part from an order. An entry with `"dnp": true` SHALL keep its full part data, SHALL appear in no supplier CSV, and SHALL be listed in `--json` as not fitted. `--json` SHALL carry `manifestSha256`, each line with its refdes, and each alternate's per-field comparison (match, mismatch or unknown).
 
 #### Scenario: DNP part is not ordered
 
 - **WHEN** R7 has `"dnp": true` and shares its MPN with R5 and R6
-- **THEN** the DigiKey CSV orders 2 of that MPN and `--json` lists R7 as not fitted
+- **THEN** the DigiKey CSV orders that MPN for R5 and R6 only and `--json` lists R7 as not fitted
 
 #### Scenario: Cross-entry error refuses the export
 

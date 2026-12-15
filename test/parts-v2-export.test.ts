@@ -192,6 +192,70 @@ describe('export bom end to end', () => {
     expect(await runPartsCheck(repo)).toMatchObject({ ok: true, errors: [], gaps: [], warnings: [{ ref: 'U1', detail: expect.stringContaining('lifecycle is nrnd') }] });
   });
 
+  it('a part not fitted is on no order, keeps its data, and is listed as not fitted', async () => {
+    const m = structuredClone(COMPLETE);
+    Object.assign(m.parts[1]!, { dnp: true });
+    const repo = await repoWith(m);
+    for (const supplier of ['jlcpcb', 'digikey', 'mouser'] as const) {
+      const res = await exp(repo, { supplier });
+      expect(res.csv).not.toContain('R2');
+      expect(res.excluded.map((x) => [x.row.refdes, x.reason])).toEqual([['R2', 'not fitted']]);
+      expect(res.warnings.filter((w) => w.includes('R2'))).toEqual([]);
+      expect(res.parts!.find((p) => p.ref === 'R2')).toMatchObject({ dnp: true, mpn: m.parts[1]!.mpn });
+    }
+    expect(await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo))!), 'utf8')).not.toContain('R2');
+  });
+
+  it('gives each order line with its refdes and quantity, and the hash of the manifest it came from', async () => {
+    const repo = await repoWith(COMPLETE);
+    const res = await exp(repo, { boards: 2 });
+    expect(res.lines.map((l) => [l.refdes, l.mpn, l.manufacturer, l.lcsc])).toEqual([
+      [['R1'], 'RC0603FR-0710KL', 'Yageo', 'C25804'], [['R2'], 'RC0603FR-071KL', 'Yageo', 'C21190'], [['U1'], 'ESP32-S3-MINI-1-N8', 'Espressif', 'C2913202'],
+    ]);
+    // the quantities are the CSV's own
+    expect(res.lines.map((l) => String(l.quantity))).toEqual(res.csv.trim().split('\n').slice(1).map((l) => l.split(',')[2]));
+    expect((await exp(repo, { supplier: 'jlcpcb' })).lines.every((l) => l.quantity === null)).toBe(true);
+    expect(res.manifestSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect((await runPartsCheck(repo)).manifestSha256).toBe(res.manifestSha256);
+    expect(await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8')).toContain(`(sha256 ${res.manifestSha256})`);
+    expect(res.parts![0]!.alternates[0]!.comparison.find((c) => c.field === 'resistance')).toMatchObject({ result: 'unknown' });
+  });
+
+  it('joins MPNs that differ in spacing on one order line for a version 2 manifest, never for version 1', async () => {
+    // R1 and R2 share everything an order line is grouped by except a space in the MPN
+    const spaced = (version: number) => {
+      const m = { ...structuredClone(COMPLETE), version };
+      m.parts[1]!.mpn = 'RC0603FR- 0710KL';
+      const strip = ({ ref, value, footprint, mpn }: (typeof m.parts)[number]) => ({ ref, value, footprint, mpn, verified: true });
+      if (version === 1) return { version, parts: m.parts.map(strip) };
+      // one part must say one thing: what differs between a 10k and a 1k entry is left out
+      for (const p of [m.parts[0]!, m.parts[1]!]) Object.assign(p, { specs: {}, suppliers: [], alternates: [], singleSource: 'x' });
+      return m;
+    };
+    const lines = async (repo: string) => (await exp(repo, { allowIncomplete: true })).lines.map((l) => l.refdes);
+    expect(await lines(await repoWith(spaced(2)))).toEqual([['R1', 'R2'], ['U1']]);
+    await cleanup!();
+    expect(await lines(await repoWith(spaced(1)))).toEqual([['R1'], ['R2'], ['U1']]);
+  });
+
+  it('the create pipeline joins them the same way', async () => {
+    const rows = async (version: number) => {
+      const parts = ['RC 1', 'RC1'].map((mpn, i) => ({ ref: `R${i + 1}`, value: '10k', footprint: 'R:R_0603', mpn, verified: true }));
+      const repo = await repoWith({ version, parts });
+      const csv = await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo))!), 'utf8');
+      await cleanup!();
+      return csv.trim().split('\n').length - 1;
+    };
+    expect(await rows(2)).toBe(1);
+    expect(await rows(1)).toBe(2);
+  });
+
+  it('version 1 and BOM.md-only exports name no hash', async () => {
+    expect(await exp(await repoWith(null))).toMatchObject({ manifestSha256: null });
+    await cleanup!();
+    expect(await exp(await repoWith({ version: 1, parts: COMPLETE.parts.map((p) => ({ ref: p.ref, value: p.value, footprint: p.footprint, mpn: p.mpn, verified: true })) }))).toMatchObject({ manifestSha256: null, manifestVersion: 1 });
+  });
+
   it('refuses wrong data even with --allow-incomplete', async () => {
     const m = structuredClone(COMPLETE);
     (m.parts[0]!.specs as Record<string, string>).power = 'a lot';
