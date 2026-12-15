@@ -77,7 +77,7 @@ function atomAt(node: SexpNode[] | undefined, idx: number): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
-function property(sym: SexpNode[], key: string): string | undefined {
+export function property(sym: SexpNode[], key: string): string | undefined {
   for (const p of children(sym, 'property')) {
     if (atomAt(p, 1) === key) return atomAt(p, 2);
   }

@@ -798,8 +798,10 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         await restore(repoRoot, snap);
         const runStats = stats('refused');
         await transcript.event('run-end', runStats);
-        const blockerLines = listed.map(
-          (b) => `- [${b.verified ? 'verified' : 'unverified claim'}] ${b.kind} \`${b.constraint}\`: required ${b.required}; found ${b.found}`,
+        const blockerLines = listed.map((b) =>
+          b.kind === 'missing-symbol'
+            ? `- [${b.verified ? 'verified' : 'unverified claim'}] missing-symbol \`${b.mpn}\`${b.lcsc ? ` (${b.lcsc})` : ''}: run \`copperhead symbols fetch ${b.lcsc ?? '<LCSC-id>'}\``
+            : `- [${b.verified ? 'verified' : 'unverified claim'}] ${b.kind} \`${b.constraint}\`: required ${b.required}; found ${b.found}`,
         );
         const summaryPath = await transcript.writeSummary({
           request: opts.request,

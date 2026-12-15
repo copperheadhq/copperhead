@@ -18,8 +18,9 @@
  * instead of guessing.
  */
 
-import { readFile, readdir, access, stat } from 'node:fs/promises';
+import { readFile, readdir, access, stat, lstat, realpath } from 'node:fs/promises';
 import { libraryCache } from './cache.js';
+import { resolveInRepo } from '../util/paths.js';
 import path from 'node:path';
 import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
 
@@ -144,6 +145,23 @@ export async function symbolSearchDirs(env = process.env, winRoot = 'C:/Program 
     }
   }
   return out;
+}
+
+/**
+ * Include explicit project imports without changing the user's installed-library
+ * override. The folder is anchored on the schematic (the project file's folder,
+ * where `.kicad_pro`, `sym-lib-table` and drafting live), falling back to the
+ * board: import, search, drafting and verification must all agree on one
+ * location, or a fetched symbol resolves in one path and is "not installed" in
+ * another.
+ */
+export async function projectSymbolDirs(root: string, config: { board: string | null; schematic: string | null }, env = process.env): Promise<string[]> {
+  const dirs = await symbolSearchDirs(env);
+  const local = resolveInRepo(root, path.join(path.dirname(config.schematic ?? config.board ?? '.'), 'easyeda-symbols'));
+  if (await lstat(local).then(s => s.isDirectory(), () => false)) {
+    dirs.push(resolveInRepo(await realpath(root), await realpath(local)));
+  }
+  return dirs;
 }
 
 /** Path to `<lib>.kicad_sym` in the first search dir that has it, or null.
@@ -528,8 +546,15 @@ function schematicLibSymbols(root: SexpNode[]): { libId: string; pins: LibPin[] 
 export async function verifySchematicSymbols(
   schPath: string,
   env = process.env,
+  anchor?: { root: string; config: { board: string | null; schematic: string | null } },
 ): Promise<{ findings: SymbolFinding[]; checked: number; skipped: number }> {
-  const dirs = await symbolSearchDirs(env);
+  // Search the same project-local library folder that `symbols fetch` wrote to
+  // and the agent tools read. Without the anchor, a project whose board and
+  // schematic sit in different folders looks in the schematic's folder and
+  // reports the fetched library as not installed.
+  const dirs = anchor
+    ? await projectSymbolDirs(anchor.root, anchor.config, env)
+    : await projectSymbolDirs(path.dirname(schPath), { board: null, schematic: null }, env);
   const root = parseSexp(await readFile(schPath, 'utf8'))[0];
   const findings: SymbolFinding[] = [];
   if (root === undefined || !isList(root)) return { findings, checked: 0, skipped: 0 };
@@ -586,11 +611,17 @@ export async function verifySchematicSymbols(
         kind: 'pin-count',
         detail: `pin count differs: schematic has ${authored.length} pin(s) [${[...authByNum.keys()].join(',')}], the real ${entry.libId} has ${real.length} [${[...realByNum.keys()].join(',')}]`,
       });
+    } else if (realByNum.size !== authByNum.size || [...realByNum.keys()].some(num => !authByNum.has(num))) {
+      findings.push({
+        libId: entry.libId,
+        kind: 'pin-mismatch',
+        detail: `pin numbers differ: schematic has [${[...authByNum.keys()].join(',')}], the real ${entry.libId} has [${[...realByNum.keys()].join(',')}]`,
+      });
     }
     // per-pin name/type divergence on shared pin numbers
     for (const [num, rp] of realByNum) {
       const ap = authByNum.get(num);
-      if (!ap) continue; // count mismatch already reported the gap
+      if (!ap) continue; // count or number mismatch already reported the gap
       if (normPinName(ap.name) !== normPinName(rp.name) || ap.type !== rp.type) {
         findings.push({
           libId: entry.libId,

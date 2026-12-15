@@ -102,6 +102,42 @@ describe('structured refusal blockers (AC-18.1, AC-18.2)', () => {
     }
   });
 
+  it('a missing-symbol blocker is verified without a registry key and names the fetch command', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const missing = { kind: 'missing-symbol', mpn: 'TPS61023DRL', lcsc: 'C180352' };
+      const provider = scriptedProvider([
+        { toolCalls: [{ name: 'finish', args: { outcome: 'refuse', summary: 'required part has no installed symbol', blockers: [missing] } }] },
+      ]);
+      const res = await runAgentLoop({ repoRoot: repo, request: 'pick the part', model: 'gpt-5', provider, maxTurns: 3, log: () => {} });
+      expect(res.outcome).toBe('refused');
+      expect(res.blockers).toEqual([missing]);
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      expect(summary).toContain('[verified] missing-symbol `TPS61023DRL` (C180352)');
+      expect(summary).toContain('`copperhead symbols fetch C180352`');
+      const [refused] = await events(res.transcriptDir, 'run-refused');
+      expect(refused?.blockers).toEqual([{ ...missing, verified: true }]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects a missing-symbol blocker with a malformed LCSC id', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const provider = scriptedProvider([
+        { toolCalls: [{ name: 'finish', args: { outcome: 'refuse', summary: 'x', blockers: [{ kind: 'missing-symbol', mpn: 'X', lcsc: 'not-an-id' }] } }] },
+        { toolCalls: [{ name: 'finish', args: { outcome: 'refuse', summary: 'plain refusal' } }] },
+      ]);
+      const res = await runAgentLoop({ repoRoot: repo, request: 'pick the part', model: 'gpt-5', provider, maxTurns: 3, log: () => {} });
+      const tools = await events(res.transcriptDir, 'tool');
+      expect(String(tools.find((t) => t.name === 'finish')?.result)).toContain('blockers[0].lcsc must be an LCSC id');
+      expect(res.summary).toBe('plain refusal');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('blocker fields are collapsed to one line and the list is bounded', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {

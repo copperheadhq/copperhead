@@ -159,6 +159,8 @@ describe('part-selection prompt contract', () => {
     expect(prompt).toContain('draft_bom');
     expect(prompt).toContain('"offBoard": true');
     expect(prompt).toContain('"substitutions"');
+    expect(prompt).toContain('Preserve a required MPN');
+    expect(prompt).toContain('copperhead symbols fetch');
     expect(prompt).not.toContain('| Refdes | Value | Footprint | MPN | Rationale |');
     expect(prompt).not.toMatch(/run search_symbols for every/);
     expect(prompt).not.toMatch(/call check_footprints on every/);

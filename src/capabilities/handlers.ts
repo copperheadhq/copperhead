@@ -14,14 +14,14 @@ import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { moveFootprint, parseNetlist } from '../kicad/populate.js';
-import { verifySchematicSymbols, searchInstalledSymbols, symbolSearchDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
+import { verifySchematicSymbols, searchInstalledSymbols, projectSymbolDirs, resolveLibrarySymbol, comparePinNumbers } from '../kicad/symlib.js';
 import { checkDrift } from '../memory/drift.js';
 import { saveConstraint, classifyAffectsTarget, affectsTargetExists, loadConstraints, layoutConstraintProblem, type LayoutConstraintKind } from '../memory/constraints.js';
 import { openspecValidate } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
 import { isEngineAuthoredSchematic } from '../kicad/fab.js';
 import type { ToolSchema } from '../agent/types.js';
-import type { RefusalBlocker, RunContext } from '../agent/context.js';
+import type { ConstraintConflictBlocker, MissingSymbolBlocker, RefusalBlocker, RunContext } from '../agent/context.js';
 import { corruptionError, markTouched, str } from './helpers.js';
 import { boardTouched, exportFillGap, fillZones, refillEditedBoard, staleFillNote, startingUnrouted } from './fills.js';
 import { hasPours } from '../kicad/zones.js';
@@ -159,7 +159,7 @@ export interface HandlerDef {
 const MAX_BLOCKERS = 20;
 
 function parseBlockers(raw: unknown): RefusalBlocker[] | string {
-  if (!Array.isArray(raw)) return 'blockers must be an array of {kind, constraint, required, found}';
+  if (!Array.isArray(raw)) return 'blockers must be an array of {kind, constraint, required, found} or {kind, mpn, lcsc}';
   if (raw.length > MAX_BLOCKERS) return `blockers lists ${raw.length} entries; name the ${MAX_BLOCKERS} that matter most`;
   const out: RefusalBlocker[] = [];
   // Each field is one line: the summary, the decision block and the transcript
@@ -168,11 +168,24 @@ function parseBlockers(raw: unknown): RefusalBlocker[] | string {
   for (const [i, b] of raw.entries()) {
     if (!b || typeof b !== 'object') return `blockers[${i}] must be an object`;
     const o = b as Record<string, unknown>;
-    if (o.kind !== 'constraint-conflict') return `blockers[${i}].kind must be "constraint-conflict"`;
-    for (const field of ['constraint', 'required', 'found'] as const) {
-      if (typeof o[field] !== 'string' || !line(o[field] as string)) return `blockers[${i}].${field} must be a non-empty string`;
+    if (o.kind === 'constraint-conflict') {
+      for (const field of ['constraint', 'required', 'found'] as const) {
+        if (typeof o[field] !== 'string' || !line(o[field] as string)) return `blockers[${i}].${field} must be a non-empty string`;
+      }
+      out.push({ kind: 'constraint-conflict', constraint: line(o.constraint as string), required: line(o.required as string), found: line(o.found as string) });
+    } else if (o.kind === 'missing-symbol') {
+      if (typeof o.mpn !== 'string' || !line(o.mpn)) return `blockers[${i}].mpn must be a non-empty string`;
+      let lcsc: string | null = null;
+      if (o.lcsc !== undefined && o.lcsc !== null) {
+        if (typeof o.lcsc !== 'string' || !line(o.lcsc)) return `blockers[${i}].lcsc must be a non-empty string or null`;
+        const id = line(o.lcsc).toUpperCase();
+        if (!/^C[1-9]\d*$/.test(id)) return `blockers[${i}].lcsc must be an LCSC id such as C180352`;
+        lcsc = id;
+      }
+      out.push({ kind: 'missing-symbol', mpn: line(o.mpn), lcsc });
+    } else {
+      return `blockers[${i}].kind must be "constraint-conflict" or "missing-symbol"`;
     }
-    out.push({ kind: 'constraint-conflict', constraint: line(o.constraint as string), required: line(o.required as string), found: line(o.found as string) });
   }
   return out;
 }
@@ -517,13 +530,13 @@ export const HANDLERS: HandlerDef[] = [
       },
     },
     requiresUnlock: false,
-    handler: async (_ctx, args) => {
+    handler: async (ctx, args) => {
       const query = str(args, 'query');
-      const dirs = await symbolSearchDirs();
+      const dirs = await projectSymbolDirs(ctx.repoRoot, ctx.config);
       if (!dirs.length) return 'no installed KiCad symbol library directories found on this machine';
       const hits = await searchInstalledSymbols(query, dirs);
       if (!hits.length) {
-        return `no installed symbol matches "${query}" (searched every library in: ${dirs.join(', ')}). The part is not capturable on this machine as named — choose a part whose symbol exists, or a same-family variant that does.`;
+        return `no installed symbol matches "${query}" (searched every library in: ${dirs.join(', ')}). The part is not capturable on this machine as named. For a required part, ask the user to run copperhead symbols fetch <LCSC-id> and review the pins before considering a substitute.`;
       }
       return `installed symbols matching "${query}":\n${hits.map((h) => `  - ${h}`).join('\n')}`;
     },
@@ -582,10 +595,10 @@ export const HANDLERS: HandlerDef[] = [
       },
     },
     requiresUnlock: false,
-    handler: async (_ctx, args) => {
+    handler: async (ctx, args) => {
       const libId = str(args, 'lib_id');
       const name = libId.includes(':') ? libId.slice(libId.indexOf(':') + 1) : libId;
-      const dirs = await symbolSearchDirs();
+      const dirs = await projectSymbolDirs(ctx.repoRoot, ctx.config);
       if (!dirs.length) {
         return `cannot verify "${libId}": no installed KiCad symbol library directories were found on this machine, so nothing can be resolved or ruled out. Install the KiCad symbol libraries (or set KICAD_SYMBOL_DIR), or choose a part you can verify another way.`;
       }
@@ -628,6 +641,8 @@ export const HANDLERS: HandlerDef[] = [
         return 'no schematic configured; verify_symbols does not apply yet';
       const { findings, checked, skipped } = await verifySchematicSymbols(
         path.join(ctx.repoRoot, ctx.config.schematic),
+        process.env,
+        { root: ctx.repoRoot, config: ctx.config },
       );
       if (!findings.length) {
         return { ok: true, text: `verify_symbols: ${checked} symbol(s) match the installed KiCad library. No divergences.` };
@@ -1101,7 +1116,7 @@ export const HANDLERS: HandlerDef[] = [
     schema: {
       name: 'finish',
       description:
-        'End the run. outcome "done" requires all verification gates and sync obligations to be satisfied; outcome "refuse" ends without edits, citing the violated budget/constraint in summary. With "refuse", list each constraint you cannot satisfy in blockers (kind "constraint-conflict", the registered constraint key, the value it requires, the candidate that fails it); a blocker naming a key the constraint registry holds stops the pipeline for a human decision, one naming an unregistered key is kept as prose only.',
+        'End the run. outcome "done" requires all verification gates and sync obligations to be satisfied; outcome "refuse" ends without edits, citing the violated budget/constraint in summary. With "refuse", list each constraint you cannot satisfy in blockers (kind "constraint-conflict", the registered constraint key, the value it requires, the candidate that fails it); a blocker naming a key the constraint registry holds stops the pipeline for a human decision, one naming an unregistered key is kept as prose only. A required MPN whose symbol is not installed is a blocker of kind "missing-symbol" ({kind, mpn, lcsc}): it stops the pipeline and prints the `copperhead symbols fetch` command for that part instead of retrying.',
       parameters: {
         type: 'object',
         properties: {
@@ -1113,12 +1128,14 @@ export const HANDLERS: HandlerDef[] = [
             items: {
               type: 'object',
               properties: {
-                kind: { type: 'string', enum: ['constraint-conflict'] },
-                constraint: { type: 'string', description: 'a key in the constraint registry' },
-                required: { type: 'string', description: 'what the constraint demands, e.g. "≥ 16 A"' },
-                found: { type: 'string', description: 'the candidate that fails it, e.g. "G5Q-1A4 relay, 6 A"' },
+                kind: { type: 'string', enum: ['constraint-conflict', 'missing-symbol'] },
+                constraint: { type: 'string', description: 'for constraint-conflict: a key in the constraint registry' },
+                required: { type: 'string', description: 'for constraint-conflict: what the constraint demands, e.g. "≥ 16 A"' },
+                found: { type: 'string', description: 'for constraint-conflict: the candidate that fails it, e.g. "G5Q-1A4 relay, 6 A"' },
+                mpn: { type: 'string', description: 'for missing-symbol: the required part number whose symbol is not installed' },
+                lcsc: { type: 'string', description: 'for missing-symbol: the LCSC id to fetch (C180352), or null when unknown' },
               },
-              required: ['kind', 'constraint', 'required', 'found'],
+              required: ['kind'],
             },
           },
         },
@@ -1143,9 +1160,14 @@ export const HANDLERS: HandlerDef[] = [
         // narration never decides, the registry does. Unregistered keys stay in the
         // summary as prose so the claim is not lost, and never stop the pipeline.
         const registry = blockers.length ? await loadConstraints(ctx.repoRoot) : {};
-        // Own properties only: "constructor" or "toString" is not a registered key.
-        const verified = blockers.filter((b) => Object.hasOwn(registry, b.constraint));
-        const unverified = blockers.filter((b) => !Object.hasOwn(registry, b.constraint));
+        // A missing symbol is verified by construction: the part is required and
+        // was reported absent. Constraint conflicts still need their registry key
+        // (design D1); own properties only, so "constructor" is not a key.
+        const missing = blockers.filter((b): b is MissingSymbolBlocker => b.kind === 'missing-symbol');
+        const conflicts = blockers.filter((b): b is ConstraintConflictBlocker => b.kind === 'constraint-conflict');
+        const verifiedConflicts = conflicts.filter((b) => Object.hasOwn(registry, b.constraint));
+        const unverified = conflicts.filter((b) => !Object.hasOwn(registry, b.constraint));
+        const verified: RefusalBlocker[] = [...verifiedConflicts, ...missing];
         const text = unverified.length
           ? `${summary}\n${unverified
               .map((b) => `(unverified claim) constraint "${b.constraint}" is not in the registry: required ${b.required}, found ${b.found}`)

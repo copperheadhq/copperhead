@@ -41,7 +41,7 @@ import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
 import { bomSymbolDossier } from '../kicad/dossier.js';
 import { readManifest } from '../kicad/parts/resolve.js';
 import { libraryCache } from '../kicad/cache.js';
-import { symbolSearchDirs } from '../kicad/symlib.js';
+import { projectSymbolDirs } from '../kicad/symlib.js';
 import { draftQualitySection, isDraftQualityHeading, isFilledDraftQuality } from '../kicad/fab.js';
 import { assertDiskSpace, DEFAULT_MIN_FREE_BYTES } from '../util/preflight.js';
 import { runCheck } from './check.js';
@@ -267,7 +267,7 @@ export const STAGES: Stage[] = [
       return !(await bomFootprintMisses(root, docs))?.missing.some(modelFixable);
     },
     prompt: () =>
-      'Stage 3: part selection. Choose every part of the design, one SUBSYSTEMS.md subsystem at a time, within the budgets in SPEC.md and the constraint registry (check leakage and quiescent current against the power budget). Record the choices in docs/parts.intent.json, the parts manifest, and call draft_bom: it validates the manifest against the KiCad libraries installed on THIS machine and renders docs/BOM.md from it. Never write BOM.md yourself; it is that render. The draft_bom tool description carries the manifest schema and every rule it checks, and each finding names the refdes and the fix, so repair the manifest and call draft_bom again until it reports clean. Every MPN you introduce needs a datasheet-verifiable justification in its "rationale"; leave "verified" false unless you have confirmed it (the render flags it UNVERIFIED). Choose parts whose symbol and footprint are installed here: search_symbols and symbol_pins are available when a finding sends you looking, and a part the libraries cannot capture is replaced by one they can, recorded in the manifest\'s "substitutions" with the reason, with SUBSYSTEMS.md updated to match. A resistor, capacitor, inductor, diode or LED gives "package" (0603, SOD-123) and omits the ids: the engine fills the stock symbol and footprint. A BOM line with no place on the board (a battery with leads, a cable) is "offBoard": true; a board feature with nothing to buy (a mounting hole, a fiducial) is "noPart": true and has no "mpn". For a large design, write the manifest one subsystem at a time with edit_file and call draft_bom between chunks; it lists the headings with no parts yet. When draft_bom is clean, run check_drift and finish. If a recorded constraint (a budget in the system prompt or a key in the constraint registry) cannot be met by any installable part, do not narrate it and do not finish "done": call finish with outcome "refuse" and one blockers entry per constraint ({"kind": "constraint-conflict", "constraint": <the registry key>, "required": <what it demands>, "found": <the best candidate and why it fails>}), so the pipeline stops for a human decision instead of retrying the same wall.',
+      'Stage 3: part selection. Choose every part of the design, one SUBSYSTEMS.md subsystem at a time, within the budgets in SPEC.md and the constraint registry (check leakage and quiescent current against the power budget). Record the choices in docs/parts.intent.json, the parts manifest, and call draft_bom: it validates the manifest against the KiCad libraries installed on THIS machine and renders docs/BOM.md from it. Never write BOM.md yourself; it is that render. The draft_bom tool description carries the manifest schema and every rule it checks, and each finding names the refdes and the fix, so repair the manifest and call draft_bom again until it reports clean. Every MPN you introduce needs a datasheet-verifiable justification in its "rationale"; leave "verified" false unless you have confirmed it (the render flags it UNVERIFIED). Choose parts whose symbol and footprint are installed here: search_symbols and symbol_pins are available when a finding sends you looking, and project imports are searchable alongside installed symbols. Preserve a required MPN: if its symbol is missing, never silently substitute it or drop it to a connector. Call finish with outcome "refuse" and one blockers entry per missing part ({"kind": "missing-symbol", "mpn": <the MPN>, "lcsc": <the LCSC id to fetch, or null if unknown>}), so the pipeline stops and prints the exact `copperhead symbols fetch` command. For an interchangeable part, choose an installed equivalent, recorded in the manifest\'s "substitutions" with the reason, with SUBSYSTEMS.md updated to match. A resistor, capacitor, inductor, diode or LED gives "package" (0603, SOD-123) and omits the ids: the engine fills the stock symbol and footprint. A BOM line with no place on the board (a battery with leads, a cable) is "offBoard": true; a board feature with nothing to buy (a mounting hole, a fiducial) is "noPart": true and has no "mpn". For a large design, write the manifest one subsystem at a time with edit_file and call draft_bom between chunks; it lists the headings with no parts yet. When draft_bom is clean, run check_drift and finish. If a recorded constraint (a budget in the system prompt or a key in the constraint registry) cannot be met by any installable part, do not narrate it and do not finish "done": call finish with outcome "refuse" and one blockers entry per constraint ({"kind": "constraint-conflict", "constraint": <the registry key>, "required": <what it demands>, "found": <the best candidate and why it fails>}), so the pipeline stops for a human decision instead of retrying the same wall.',
   },
   {
     name: 'schematic',
@@ -1367,7 +1367,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
               // Bounded: a slow or wedged library scan must delay the stage by a
               // fixed cost at most — on timeout the stage simply runs dossier-less.
               const dossier = await withTimeout(
-                async () => bomSymbolDossier(await readFile(bomPath, 'utf8'), await symbolSearchDirs(), { manifest: (await readManifest(path.join(opts.repoRoot, config.docs))) ?? undefined }),
+                async () => bomSymbolDossier(await readFile(bomPath, 'utf8'), await projectSymbolDirs(opts.repoRoot, config), { manifest: (await readManifest(path.join(opts.repoRoot, config.docs))) ?? undefined }),
                 60_000,
               );
               if (dossier) {
@@ -1485,13 +1485,18 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         const causeText = note ? `${cause} (${note})` : cause;
         opts.log(stageLine(stage.name, `attempt ${attempt} ended: ${causeText}`, 'warn'));
 
-        if (cause === 'constraint-conflict') {
-          // A verified conflict is the user's decision, not the supervisor's and
-          // not a retry's (AC-18.7): no turn is spent, the block says what to do.
+        if (cause === 'constraint-conflict' || cause === 'missing-symbol') {
+          // A verified conflict or a missing required symbol is the user's
+          // decision, not the supervisor's and not a retry's (AC-18.7): no turn
+          // is spent, the block says what to do.
           const blockers = res.blockers ?? [];
           const registry = await loadConstraints(opts.repoRoot).catch(() => ({}));
           const block = renderDecisionStop({ stage: stage.name, attempt, blockers, registry });
-          opts.log(stageLine(stage.name, 'stop: verified constraint conflict; a decision is needed', 'err'));
+          const why =
+            cause === 'missing-symbol'
+              ? 'a required symbol is not installed; a decision is needed'
+              : 'verified constraint conflict; a decision is needed';
+          opts.log(stageLine(stage.name, `stop: ${why}`, 'err'));
           for (const line of block.terminal.split('\n')) opts.log(line);
           await appendSummaryNote(res.transcriptDir, [`cause: ${causeText}`, 'action: stopped for a decision'], block.markdown);
           stop = { stage: stage.name, cause, blockers };
