@@ -819,6 +819,10 @@ partsCmd
           console.log(`${res.gaps.length} required field(s) missing (block the export unless --allow-incomplete):`);
           for (const g of res.gaps) console.log(`  - ${g.detail}`);
         }
+        if (res.warnings.length) {
+          console.log(`${res.warnings.length} thing(s) to check (block nothing):`);
+          for (const w of res.warnings) console.log(`  - ${w.detail}`);
+        }
         if (res.ok) console.log(`${res.manifestPath}: ${res.parts.length} part(s), complete`);
       }
       process.exit(res.ok ? 0 : 1);

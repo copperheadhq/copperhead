@@ -134,7 +134,8 @@ describe('version 2 part data errors (wrong data)', () => {
     const rec = checkPartData(v2({ ...CAP, suppliers: [{ supplier: 'jlcpcb', partNumber: '`c15850`' }] })).records[0]!;
     expect(rec.lcsc).toBe('C15850');
     expect(errorsOf({ ...CAP, suppliers: [{ supplier: 'lcsc', partNumber: '15850' }] })).toEqual([expect.stringMatching(/"15850" is not an LCSC number/)]);
-    expect(errorsOf({ ...CAP, suppliers: [{ supplier: 'lcsc', partNumber: 'TBD' }] })).toEqual([expect.stringMatching(/not an LCSC number/)]);
+    expect(errorsOf({ ...CAP, suppliers: [{ supplier: 'lcsc', partNumber: 'TBD' }] })).toEqual([expect.stringMatching(/is a placeholder/)]);
+    expect(errorsOf({ ...CAP, suppliers: [{ supplier: 'lcsc', partNumber: 'R123' }] })).toEqual([expect.stringMatching(/not an LCSC number/)]);
   });
 
   it('refuses two different LCSC numbers (jlcpcb and lcsc name the same catalog)', () => {
@@ -181,8 +182,10 @@ describe('version 2 completeness (missing data)', () => {
     expect(gapsOf(rest)).toEqual([expect.stringMatching(/no "footprint"/)]);
   });
 
-  it('treats a placeholder MPN as missing', () => {
-    expect(gapsOf({ ...CAP, mpn: 'TBD' })).toEqual([expect.stringMatching(/no "mpn"/)]);
+  it('calls a placeholder MPN wrong, not missing: missing data is an absent key', () => {
+    expect(errorsOf({ ...CAP, mpn: 'TBD' })).toEqual([expect.stringMatching(/"mpn" "TBD" is a placeholder/)]);
+    expect(gapsOf({ ...CAP, mpn: 'TBD' })).toEqual([]);
+    expect(gapsOf({ ...CAP, mpn: undefined })).toEqual([expect.stringMatching(/no "mpn"/)]);
   });
 
   it('asks for a category when the prefix cannot imply one, and checks no specs without it', () => {

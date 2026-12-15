@@ -694,6 +694,7 @@ function parsePlain(t: PlainKind, label: string, example: string, raw: string): 
       return { ok: false, reason: `"${text}" is not a known ${label}; use one of ${enumValues(t).join(', ')}` };
     }
     case 'text': {
+      if (t.set) return { ok: true, value: { raw, text: setMembers(text).join(', ') } };
       if (!t.read) return { ok: true, value: { raw, text } };
       const canon = t.read(text);
       return canon === null ? { ok: false, reason: `"${text}" is not a ${label}; write it like ${example}` } : { ok: true, value: { raw, text: canon } };

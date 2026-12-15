@@ -35,9 +35,9 @@ Status (2026-12-15): groups 1–4 (first pass) are written on a local branch, `f
 
 ## 6. Consistency rules (D11–D16)
 
-- [ ] 6.1 `compare.ts`: pure three-valued comparator over registry rules (eq, atLeast, atMost, contains, enumEq, substitutes allowlist; conditions must be equal; missing gives unknown); table-driven matrix per rule in `test/parts-compare.test.ts`, including "unknown never counts as match"
-- [ ] 6.2 `manufacturers.ts`: alias and acquisition table, canonical key, output keeps the written name; `mpnKey` (NFKC, no internal whitespace, uppercase, no lookalike folding) and the lookalike warning
-- [ ] 6.3 `data.ts`: conditioned-without-condition and placeholder errors; discriminator gaps; `requirements` gate; alternate comparison errors; same-maker alternate does not close the gap; cross-entry agreement and one-LCSC-two-MPN errors; lifecycle error/warning; warnings tier in `PartDataReport`; verify in `test/parts-manifest.test.ts` and a new `test/parts-consistency.test.ts`
+- [x] 6.1 `compare.ts`: pure three-valued comparator over registry rules (eq, atLeast, atMost, contains, enumEq, substitutes allowlist; conditions must be equal; missing gives unknown); table-driven matrix per rule in `test/parts-compare.test.ts`, including "unknown never counts as match"
+- [x] 6.2 `manufacturers.ts`: alias and acquisition table, canonical key, output keeps the written name; `mpnKey` (NFKC, no internal whitespace, uppercase, no lookalike folding) and the lookalike warning
+- [x] 6.3 `data.ts`: conditioned-without-condition and placeholder errors; discriminator gaps; `requirements` gate; alternate comparison errors; same-maker alternate does not close the gap; cross-entry agreement and one-LCSC-two-MPN errors; lifecycle error/warning; warnings tier in `PartDataReport`; verify in `test/parts-manifest.test.ts` and a new `test/parts-consistency.test.ts`
 - [ ] 6.4 `import.ts`: never writes a conditioned field bare (lists it instead); reads `tempRange` from a column when one field can hold it; import self-check still proves CSVs unchanged
 
 ## 7. Schematic agreement (D18)

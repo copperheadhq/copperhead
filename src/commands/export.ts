@@ -98,7 +98,7 @@ async function exportSource(repoRoot: string, docs: string, schematic: string | 
   if (report.errors.length) {
     throw new ExportError(`${manifestRel} has ${report.errors.length} part data error(s); fix them before ordering (--allow-incomplete does not skip these):\n${listed(report.errors)}`);
   }
-  const notes: string[] = [];
+  const notes = report.warnings.map((w) => `CHECK: ${w.detail}`);
   if (report.gaps.length) {
     if (!allowIncomplete) {
       throw new ExportError(

@@ -8,7 +8,7 @@ import { manifestRows } from '../src/kicad/parts/rows.js';
 import { buildExport, parseBom, SUPPLIERS } from '../src/kicad/bom-export.js';
 import { parseMarkdownTables } from '../src/memory/bom-table.js';
 import { runExportBom, emitCreateJlcpcbBom } from '../src/commands/export.js';
-import { runPartsRender } from '../src/commands/parts.js';
+import { runPartsCheck, runPartsRender } from '../src/commands/parts.js';
 import { configPath } from '../src/config.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
@@ -182,6 +182,16 @@ describe('export bom end to end', () => {
     expect(res.csv).toContain('RC0603FR-0710KL,,3,R1');
   });
 
+  it('exports past a warning, and shows it there and in parts check', async () => {
+    const m = structuredClone(COMPLETE);
+    Object.assign(m.parts[2]!, { lifecycle: { status: 'nrnd' } });
+    const repo = await repoWith(m);
+    const clean = await exp(repo);
+    expect(clean.warnings.filter((w) => w.startsWith('CHECK:'))).toEqual([expect.stringContaining('CHECK: U1: lifecycle is nrnd')]);
+    expect(clean.csv).toContain('ESP32-S3-MINI-1-N8');
+    expect(await runPartsCheck(repo)).toMatchObject({ ok: true, errors: [], gaps: [], warnings: [{ ref: 'U1', detail: expect.stringContaining('lifecycle is nrnd') }] });
+  });
+
   it('refuses wrong data even with --allow-incomplete', async () => {
     const m = structuredClone(COMPLETE);
     (m.parts[0]!.specs as Record<string, string>).power = 'a lot';
@@ -190,7 +200,7 @@ describe('export bom end to end', () => {
     const err = await exp(repo, { allowIncomplete: true }).then(() => null, (e: Error) => e.message);
     expect(err).toMatch(/has 2 part data error\(s\); fix them before ordering \(--allow-incomplete does not skip these\)/);
     expect(err).toContain('R1: specs.power');
-    expect(err).toContain('R2: lcsc part number "TBD" is not an LCSC number');
+    expect(err).toContain('R2: lcsc part number "TBD" is a placeholder');
   });
 
   it('refuses an unreadable manifest rather than falling back to BOM.md', async () => {

@@ -158,6 +158,8 @@ export interface PartsCheckResult {
   shapeFindings: ManifestFinding[];
   errors: ManifestFinding[];
   gaps: ManifestFinding[];
+  /** Suspicious but possibly right; never affects `ok`. */
+  warnings: ManifestFinding[];
   parts: PartRecord[];
 }
 
@@ -172,7 +174,7 @@ export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult>
   const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
   const loaded = await loadManifest(path.join(repoRoot, config.docs));
   if (loaded.state !== 'ok') {
-    return { ok: false, manifestPath: manifestRel, state: loaded.state, version: null, shapeFindings: loaded.state === 'invalid' ? loaded.findings : [], errors: [], gaps: [], parts: [] };
+    return { ok: false, manifestPath: manifestRel, state: loaded.state, version: null, shapeFindings: loaded.state === 'invalid' ? loaded.findings : [], errors: [], gaps: [], warnings: [], parts: [] };
   }
   const report = checkPartData(loaded.manifest);
   return {
@@ -183,6 +185,7 @@ export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult>
     shapeFindings: [],
     errors: report.errors,
     gaps: report.gaps,
+    warnings: report.warnings,
     parts: report.records,
   };
 }

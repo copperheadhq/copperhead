@@ -400,3 +400,11 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
 export function refPrefix(ref: string): string {
   return /^[A-Za-z]+/.exec(ref)?.[0]?.toUpperCase() ?? '';
 }
+
+/** Natural refdes order: R2 before R10, C before R. */
+export function compareRefs(a: string, b: string): number {
+  const x = /^([A-Za-z]*)(\d*)(.*)$/.exec(a)!;
+  const y = /^([A-Za-z]*)(\d*)(.*)$/.exec(b)!;
+  const cmp = (p: string, q: string): number => (p < q ? -1 : p > q ? 1 : 0);
+  return cmp(x[1]!.toUpperCase(), y[1]!.toUpperCase()) || Number(x[2] || 0) - Number(y[2] || 0) || cmp(x[3]!, y[3]!) || cmp(a, b);
+}

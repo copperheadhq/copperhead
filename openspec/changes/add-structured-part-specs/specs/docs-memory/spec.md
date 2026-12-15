@@ -47,7 +47,7 @@ Required, conditionally required and optional fields per category, each with a k
 
 ### Requirement: Part-data errors and gaps
 
-Version 2 part data SHALL be checked into errors (unknown key, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate equal to the part, an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, entries for one MPN that disagree, one LCSC number on two MPNs), gaps (category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps.
+Version 2 part data SHALL be checked into errors (unknown key, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate that is the part itself (equal MPN key and canonical manufacturer), an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, entries for one MPN that disagree, one LCSC number on two MPNs), gaps (category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps.
 
 #### Scenario: Stage 3 is not blocked by research
 
@@ -121,12 +121,22 @@ A single pure function SHALL compare an original and a substitute value of one r
 
 ### Requirement: Entries for one part agree
 
-Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, footprint, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; any difference SHALL be an error naming both refdes and the field. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, footprint, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
 
 #### Scenario: Same MPN, different voltage
 
 - **WHEN** C5 and C9 both have MPN `CL21A106KAYNNNE` and specs.voltage `25V` and `16V`
 - **THEN** the error names C5 and C9 and the voltage field
+
+#### Scenario: One entry says less
+
+- **WHEN** C5 and C9 have one MPN and only C5 states `tempRange`
+- **THEN** there is no disagreement finding
+
+#### Scenario: One part number, two makers
+
+- **WHEN** Q1 is a `2N7002` from `Nexperia` and its alternate is a `2N7002` from `onsemi`
+- **THEN** the alternate is accepted and closes the second-source gap
 
 #### Scenario: Acquired brand is the same maker
 
