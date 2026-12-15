@@ -104,8 +104,10 @@ export function resetKicadPythonCache(): void {
 /**
  * The first interpreter whose pcbnew imports and is the same KiCad release as
  * kicad-cli (a distribution's python3-pcbnew can lag the kicad-cli on PATH),
- * or null. kicad-cli's version is read only once a pcbnew is found, so a
- * machine without one runs no kicad-cli here. Cached per process, for the
+ * or null, also when kicad-cli's version cannot be read: the refill's DRC runs
+ * on that kicad-cli, so an unknown one is not a match. kicad-cli's version is
+ * read only once a pcbnew is found, so a machine without one runs no kicad-cli
+ * here. Cached per process, for the
  * same kicad-cli, PATH and COPPERHEAD_KICAD_PYTHON.
  */
 export function refillPython(env: PythonLookupEnv = hostEnv()): Promise<string | null> {
@@ -119,7 +121,8 @@ export function refillPython(env: PythonLookupEnv = hostEnv()): Promise<string |
       const r = res && res.exitCode === 0 ? reply(String(res.stdout ?? '')) : null;
       if (!r?.ok || typeof r.version !== 'string') continue;
       cliVersion ??= await kicadCliVersion().then(majorMinor, () => null);
-      if (cliVersion && majorMinor(r.version) !== cliVersion) continue;
+      if (!cliVersion) return null;
+      if (majorMinor(r.version) !== cliVersion) continue;
       return py;
     }
     return null;

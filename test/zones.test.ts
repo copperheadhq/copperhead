@@ -647,9 +647,12 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
 
 describe('zone fill refresh without a usable kicad-cli', () => {
   const saved = process.env.COPPERHEAD_KICAD_CLI;
+  const savedPython = process.env.COPPERHEAD_KICAD_PYTHON;
   afterEach(() => {
     if (saved === undefined) delete process.env.COPPERHEAD_KICAD_CLI;
     else process.env.COPPERHEAD_KICAD_CLI = saved;
+    if (savedPython === undefined) delete process.env.COPPERHEAD_KICAD_PYTHON;
+    else process.env.COPPERHEAD_KICAD_PYTHON = savedPython;
     resetKicadCliCache();
   });
 
@@ -662,6 +665,8 @@ describe('zone fill refresh without a usable kicad-cli', () => {
     await writeFile(bin, `#!/bin/sh\necho "$@" >> "${log}"\necho "${help}"\n`, 'utf8');
     await chmod(bin, 0o755);
     process.env.COPPERHEAD_KICAD_CLI = bin;
+    // and no KiCad Python to refill with instead, even where python3 has pcbnew
+    process.env.COPPERHEAD_KICAD_PYTHON = path.join(dir, 'no-such-python');
     resetKicadCliCache();
     return { log };
   }
