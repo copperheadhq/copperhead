@@ -34,7 +34,7 @@ The diagrams summarize the decisions below; where they differ, this document win
 - a capacitor's or inductor's tolerance may be in its own unit (`±0.25pF`, the sign required) and is compared as a percentage of the rating;
 - an AC rating is never read as a DC one: `250Vac` goes in `voltageAc`, and the error for `voltage` says so;
 - `quantity(unit)`, `percent`, `ppm`, `enum(values, aliases)`, `text` (as before);
-- `int` (positions, rows, element count, channels); `bool` (`softTermination`, `latching`); `dimensions` (`size`, `D×H mm`); `pinMap` (`1=G,2=S,3=D`);
+- `int` (positions, rows, element count, channels); yes/no fields are an `enum` (`softTermination`, `latching`), and `size` (`D×H mm`) and `pinMap` (`1=G,2=S,3=D`) are `text` with a fixed shape;
 - `range(unit)`: `-40°C..125°C`, also `~`, `to`, `℃`, Unicode minus; `1.8V..3.6V`; an open side is refused (`..125°C` says nothing about the cold end);
 - `conditioned(unit, conditions)`: a rating with its test condition, `"45mΩ @ 4.5V"`, `"1.2A @ 100kHz, 105°C"`, `"3A @ 30%"`, `"3950K @ 25/50"`, `"400W @ 10/1000us"`, `"600Ω @ 100MHz"`. Each condition slot has its own kind (a quantity, a percent, a `T1/T2` temperature pair, a waveform enum). A conditioned field written without its condition is an **error**, not a gap: `Rds(on) 45mΩ` without the gate voltage cannot be compared with anything, and a reader would assume it can.
 
@@ -107,12 +107,12 @@ Two consequences elsewhere. `draft_schematic` writes `(dnp yes)` for a part the 
 ```
 
 - **Why.** The agent writes this file, and oversized turns are the ones that failed in #145. Forty identical capacitors, indented, measured 26,586 characters with the data on each entry and 7,009 with a component. Two entries can no longer disagree about data stored once, and add-part-verification checks each part once.
-- **The join is in one place.** `resolveParts()` already expands `package`; it also joins the component. The gap check, D12, D18, the render, the rows and the dossier read its output and never the raw entry, so a shorthand passive and one that spells out its footprint are the same part.
+- **The join is in one place.** `parseManifest()` joins each entry with its component, and `resolveParts()` expands `package` as before. The gap check, D12, D18, the render, the rows and the dossier read the joined, resolved part and never the raw entry, so a shorthand passive and one that spells out its footprint are the same part.
 - **Ids.** An id is any non-empty string, matched exactly. Writers generate the MPN key (D15), else the LCSC number, else the first refdes, so two branches that add one part pick the same id.
-- **Findings.** An entry naming an unknown component, two components with one MPN key, and part data written on an entry are errors. An orderable entry with no `component` is a gap. A component no entry uses is a warning. A `noPart` entry names no component. Findings about a component name its id and the refdes that use it.
+- **Findings.** An entry naming an unknown component, two components with one MPN key, and part data written on an entry are errors. An orderable entry with no `component` is a gap. A component no entry uses is a warning. A `noPart` entry names no component. A finding about a component is reported once: by its refdes when one place uses it, and by its id and its refdes (`C1, C2, C3 and 37 more (component "…")`) when several do.
 - **What it costs.** One more reference to resolve, and one that can dangle; changing one of several identical parts means adding a component. Both are reported by name.
 
-**D21. What the design already states is read, not typed again.** Extends D10. `resolveParts()` fills a spec from the design when the component does not state it:
+**D21. What the design already states is read, not typed again.** Extends D10. The part data check fills a spec from the design when the component does not state it:
 
 | Field | Read from |
 |---|---|
