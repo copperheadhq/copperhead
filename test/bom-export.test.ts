@@ -26,6 +26,11 @@ const FIXTURE_BOM = `# Bill of Materials
 | U1 | ESP32-S3-MINI | RF_Module:ESP32-S3-MINI-1 | ESP32-S3-MINI-1-N8 | Espressif | C2913202 | UNVERIFIED: datasheet not yet checked |
 `;
 
+const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
+const OPTS = { boards: 1, spares: 10, includeUnverified: false };
+const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
+const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
+
 describe('BOM parsing (supplier-bom-export)', () => {
   it('maps columns by header, tolerating extra and reordered columns', () => {
     const rows = parseBom(FIXTURE_BOM);
@@ -270,11 +275,6 @@ describe('export command end-to-end (supplier-bom-export)', () => {
 // column must never pass as a part number, and BOM.md rows whose MPN and LCSC
 // columns disagree are reported rather than silently merged or split.
 describe('JLCPCB part identity when the LCSC number is missing or inconsistent', () => {
-  const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
-  const OPTS = { boards: 1, spares: 10, includeUnverified: false };
-  const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
-  const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
-
   it('keeps different MPNs with a blank LCSC on separate lines, and names each MPN in the note', () => {
     const res = jlc(
       '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | PART-50V |  |\n',
@@ -433,11 +433,6 @@ describe('placeholder MPNs never reach a distributor cart', () => {
 });
 
 describe('markdown-decorated cells are the same part', () => {
-  const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
-  const OPTS = { boards: 1, spares: 10, includeUnverified: false };
-  const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
-  const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
-
   it.each(['`RC0603FR-0710KL`', '**RC0603FR-0710KL**', '*RC0603FR-0710KL*', '__RC0603FR-0710KL__', '[RC0603FR-0710KL](https://example.com/p)'])(
     'reads MPN %j as the plain MPN: one JLCPCB line, no "different MPNs" warning',
     (decorated) => {
@@ -478,6 +473,60 @@ describe('markdown-decorated cells are the same part', () => {
 
   it('keeps an LCSC cell with two numbers as written, rather than guessing', () => {
     const res = jlc('| R1 | 10k | R_0603 | RC0603FR-0710KL | C98220 or C25804 |\n');
-    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C98220ORC25804\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C98220 or C25804\n');
+    expect(res.warnings).toEqual([expect.stringContaining('no LCSC part # for R1 (RC0603FR-0710KL; its LCSC cell says "C98220 or C25804")')]);
+  });
+
+  it.each([
+    ['https://www.lcsc.com/product-detail/Chip-Resistor_C98220.html', 'a product URL'],
+    ['C98220 (same as C3)', 'a note naming a refdes'],
+    ['(C98220)', 'a number in parentheses'],
+  ])('reads the one LCSC number in %j (%s)', (cell) => {
+    const res = jlc(`| R1 | 10k | R_0603 | RC0603FR-0710KL | ${cell} |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('does not read an LCSC number out of a longer part number', () => {
+    expect(jlc('| C1 | 1nF | C_0805 | C0805C102K5RACTU | C0805C102K5RACTU |\n').csv).toBe(CSV_HEAD + '1nF,C1,C_0805,C0805C102K5RACTU\n');
+  });
+});
+
+describe('an LCSC cell that holds a note is not a part number', () => {
+  it.each(['pending', 'ask JLC', 'see notes', 'C98220 or C25804'])('keeps a row with no MPN and LCSC %j off the JLCPCB BOM', (cell) => {
+    const res = jlc(`| J1 | USB-C | USB_C | - | ${cell} |\n`);
+    expect(res.csv).toBe(CSV_HEAD);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+    expect(res.warnings).toEqual([expect.stringContaining('EXCLUDED (no MPN): J1')]);
+  });
+
+  it('keeps different parts with one note on separate lines, names both, and warns of no conflict', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | pending |\n' + '| C2 | 10uF | C_0805 | PART-50V | pending |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,pending\n10uF,C2,C_0805,pending\n');
+    expect(res.warnings).toEqual([expect.stringMatching(/^NOTE: no LCSC part # for C1 \(PART-6V3; .*"pending"\), C2 \(PART-50V; .*"pending"\)/)]);
+  });
+
+  it('points a row with a note at the number another row has for its MPN', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | CL21 | C15850 |\n' + '| C2 | 10uF | C_0805 | CL21 | pending |\n');
+    expect(res.warnings).toContainEqual(expect.stringMatching(/^NOTE: C2 has the same MPN as C1 \(CL21\), which has LCSC C15850/));
+    expect(res.warnings.join('\n')).not.toMatch(/different LCSC numbers/);
+  });
+});
+
+describe('notices about several rows, and unverified LCSC-only rows', () => {
+  it('includes an UNVERIFIED LCSC-only row on request, naming it by its LCSC number', () => {
+    const res = buildExport(parseBom(HEAD + '| J1 | USB-C | USB_C | UNVERIFIED | C165948 |\n'), 'jlcpcb', { ...OPTS, includeUnverified: true });
+    expect(res.csv).toBe(CSV_HEAD + 'USB-C,J1,USB_C,C165948\n');
+    expect(res.warnings).toContainEqual(expect.stringContaining('INCLUDED but UNVERIFIED (--include-unverified): J1 (LCSC C165948)'));
+  });
+
+  it('says "them" for two LCSC-only rows', () => {
+    const res = jlc('| J1 | USB-C | USB_C | - | C165948 |\n' + '| J2 | JST | JST_PH | - | C131337 |\n');
+    expect(res.warnings).toEqual([expect.stringMatching(/^NOTE: no MPN for J1 \(LCSC C165948\), J2 \(LCSC C131337\) .* exclude them until BOM\.md names an MPN$/)]);
+  });
+
+  it('says "have" for two rows missing a number a third has', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | CL21 | C15850 |\n' + '| C2 | 10uF | C_0805 | CL21 |  |\n' + '| C3 | 10uF | C_0805 | CL21 |  |\n');
+    expect(res.warnings).toContainEqual(expect.stringContaining('NOTE: C2, C3 have the same MPN as C1 (CL21), which has LCSC C15850'));
   });
 });
