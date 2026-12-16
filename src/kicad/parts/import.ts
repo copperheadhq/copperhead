@@ -11,20 +11,27 @@
  * And it proves itself: before the result is accepted, every supplier CSV
  * (JLCPCB, DigiKey, Mouser, with and without --include-unverified) built from
  * the new manifest must equal, byte for byte, the CSV the old source gives.
- * Three differences are allowed, and each is named in the notes: a grouped refdes
+ * The differences allowed are each named in the notes: a grouped refdes
  * cell ("C5-C8") is read as the parts it names, which the old export left as
- * one designator; a placeholder manufacturer or footprint ("-") is left blank; and MPNs that
- * differ only in spacing share one order line.
+ * one designator; a placeholder manufacturer or footprint ("-") is left blank; MPNs that
+ * differ only in spacing share one order line; a maker or LCSC number one row
+ * gives is its part's, so every row of that part has it; and a pad test point
+ * is no part to buy.
+ *
+ * Rows are written once per part (design D20): those with one MPN become one
+ * component. Where they contradict each other on what would be ordered, one
+ * component cannot hold both, so the import stops.
  */
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { buildExport, markdownText, orderableMpn, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
-import { REGISTRY, bareRating, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
+import { REGISTRY, bareRating, ratingsInValue, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
 import { TEMP_RANGE, isPlaceholder } from './data.js';
 import { formatManifest } from './format.js';
-import { PART_IDENTITY, mpnKey } from './manufacturers.js';
-import { MANIFEST_VERSION, V1_KEYS, parseManifest, refPrefix, type PartsManifest } from './manifest.js';
+import { PART_IDENTITY, mpnKey, sameManufacturer } from './manufacturers.js';
+import { COMPONENT_KEYS, MANIFEST_VERSION, V1_KEYS, parseManifest, refPrefix, type PartsManifest, type SupplierPart } from './manifest.js';
 import { manifestRows } from './rows.js';
+import { sameQuantity } from './units.js';
 import { renderManifest } from './render.js';
 
 export interface ImportResult {
@@ -157,7 +164,8 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   const specs: Record<string, string> = {};
   for (const f of fields) {
     const hit = found.get(f.name);
-    if (hit) specs[f.name] = hit.raw;
+    // the rating stays in the Value cell, where every reader finds it (design D21)
+    if (hit && !(f.name === primary && hit.from.startsWith('value '))) specs[f.name] = hit.raw;
   }
   return specs;
 }
@@ -199,6 +207,105 @@ function noteSpacing(rows: readonly BomRow[], notes: string[]): void {
     spellings.set(key, seen);
   }
   for (const seen of spellings.values()) if (seen.size > 1) notes.push(`${[...seen.values()].join(' and ')} differ only in spacing: one part, now one order line`);
+}
+
+/** A pad test point: on the board, with no part number anywhere, so nothing to buy. */
+const isTestPad = (ref: string, hasPart: boolean): boolean => refPrefix(ref) === 'TP' && !hasPart;
+
+type Flat = Record<string, unknown> & { ref: string; value: string };
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+const numberAt = (p: Flat, supplier: string): string | undefined => (p.suppliers as SupplierPart[] | undefined)?.find((s) => s.supplier === supplier)?.partNumber;
+
+/**
+ * Flat entries as a version 2 manifest's `components` and `parts`: one
+ * component per MPN, or per LCSC number where there is no MPN, with the part
+ * data moved onto it. `expected` rows take what their component now says, so
+ * the self-check compares like with like; each such change is in `notes`.
+ */
+export function toComponents(flat: readonly Record<string, unknown>[], expected: BomRow[], errors: string[], notes: string[]): { components: Record<string, unknown>; parts: Record<string, unknown>[] } {
+  const isPart = (k: string): boolean => (COMPONENT_KEYS as readonly string[]).includes(k);
+  const groups = new Map<string, Flat[]>();
+  for (const p of flat as Flat[]) {
+    if (p.noPart) continue;
+    const mpn = str(p.mpn);
+    const lcsc = numberAt(p, 'lcsc');
+    if (!Object.keys(p).some(isPart)) continue; // nothing known of it: the missing component is the gap
+    const key = mpn ? mpnKey(mpn) : (lcsc ?? p.ref);
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  const components: [string, unknown][] = [];
+  const idOf = new Map<string, string>();
+  for (const [id, same] of groups) {
+    for (const p of same) idOf.set(p.ref, id);
+    const what = str(same[0]!.mpn) ? `MPN ${str(same[0]!.mpn)}` : `LCSC number ${id}`;
+    /** The value every row that states one gives, or the two that differ. */
+    const settle = <T>(of: (p: Flat) => T | undefined, eq: (a: T, b: T) => boolean): { value?: T; from?: string; clash?: [Flat, Flat] } => {
+      const stating = same.filter((p) => of(p) !== undefined);
+      if (!stating.length) return {};
+      const other = stating.find((p) => !eq(of(stating[0]!)!, of(p)!));
+      return other ? { clash: [stating[0]!, other] } : { value: of(stating[0]!)!, from: stating[0]!.ref };
+    };
+    const stop = (field: string, clash: [Flat, Flat] | undefined, show: (p: Flat) => unknown): void => {
+      if (clash) errors.push(`${clash[0].ref} and ${clash[1].ref} are one part (${what}) but have different ${field}, ${String(show(clash[0]))} and ${String(show(clash[1]))}; correct one of them, since one part cannot be ordered as both`);
+    };
+    const exact = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+    const data: Record<string, unknown> = {};
+
+    const maker = settle((p) => str(p.manufacturer), sameManufacturer);
+    stop('manufacturers', maker.clash, (p) => p.manufacturer);
+    const lcsc = settle((p) => numberAt(p, 'lcsc'), exact);
+    stop('LCSC numbers', lcsc.clash, (p) => numberAt(p, 'lcsc'));
+    const rated = settle((p) => {
+      const c = str(p.category) ?? inferCategory(refPrefix(p.ref));
+      const r = c && isCategory(c) ? ratingsInValue(c, p.value) : [];
+      return r.length ? r : undefined;
+    }, (a, b) => a.some((x) => b.some((y) => sameQuantity(x, y))));
+    stop('values', rated.clash, (p) => p.value);
+    const checked = settle((p) => p.verified === true, exact);
+    stop('verification marks', checked.clash, (p) => (p.verified === true ? 'verified' : 'UNVERIFIED'));
+
+    for (const row of expected.filter((r) => same.some((p) => p.ref === r.refdes))) {
+      if (maker.value !== undefined && row.manufacturer !== maker.value) {
+        notes.push(row.manufacturer ? `${row.refdes}: manufacturer "${row.manufacturer}" is written "${maker.value}", as ${maker.from} writes it` : `${row.refdes}: manufacturer ${maker.value} is taken from ${maker.from}, the same part`);
+        row.manufacturer = maker.value;
+      }
+      if (lcsc.value !== undefined && row.lcsc !== lcsc.value && !lcsc.clash) {
+        notes.push(`${row.refdes}: LCSC number ${lcsc.value} is taken from ${lcsc.from}, the same part, so the JLCPCB file now gives it`);
+        row.lcsc = lcsc.value;
+      }
+    }
+
+    const keep = (name: string, s: { value?: unknown; clash?: [Flat, Flat] }, show: (p: Flat) => unknown): unknown => {
+      if (s.clash) notes.push(`${s.clash[0].ref} and ${s.clash[1].ref} are one part (${what}) but differ on ${name}, ${JSON.stringify(show(s.clash[0]))} and ${JSON.stringify(show(s.clash[1]))}; left out`);
+      return s.value;
+    };
+    const suppliers = (['lcsc', 'digikey', 'mouser'] as const).flatMap((supplier) => {
+      const s = supplier === 'lcsc' ? lcsc : settle((p) => numberAt(p, supplier), exact);
+      const partNumber = supplier === 'lcsc' ? s.value : keep(`the ${supplier} part number`, s, (p) => numberAt(p, supplier));
+      return partNumber === undefined ? [] : [{ supplier, partNumber }];
+    });
+    for (const k of COMPONENT_KEYS) {
+      if (k === 'manufacturer') data[k] = maker.value;
+      else if (k === 'suppliers') data[k] = suppliers;
+      else if (k === 'verified') data[k] = checked.value;
+      else if (k === 'mpn') data[k] = same[0]!.mpn;
+      else if (k === 'specs') {
+        const specs = same.map((p) => (p.specs ?? {}) as Record<string, string>);
+        const names = [...new Set(specs.flatMap((s) => Object.keys(s)))];
+        const read = (p: Flat, n: string): string | undefined => ((p.specs ?? {}) as Record<string, string>)[n];
+        data[k] = Object.fromEntries(names.flatMap((n) => {
+          const v = keep(`specs.${n}`, settle((p) => read(p, n), exact), (p) => read(p, n));
+          return v === undefined ? [] : [[n, v]];
+        }));
+      } else data[k] = keep(k, settle((p) => p[k] ?? undefined, exact), (p) => p[k]);
+    }
+    components.push([id, entry(data)]);
+  }
+  const parts = (flat as Flat[]).map((p) => {
+    const id = idOf.get(p.ref);
+    return { ...Object.fromEntries(Object.entries(p).filter(([k]) => !isPart(k))), ...(id === undefined ? {} : { component: id }) };
+  });
+  return { components: Object.fromEntries(components), parts };
 }
 
 /** CSVs the old source gives, per supplier and unverified mode, for the self-check. */
@@ -247,8 +354,8 @@ export function finish(candidate: Record<string, unknown>, expected: BomRow[], e
   return errors.length ? { manifest: null, json: null, errors, notes } : { manifest, json, errors, notes };
 }
 
-/** Import a hand-written BOM.md as a version 2 manifest. */
-export function importBom(md: string): ImportResult {
+/** Import a hand-written BOM.md as a version 2 manifest. `libIds` gives the symbol the schematic draws for a refdes whose row names none. */
+export function importBom(md: string, libIds: ReadonlyMap<string, string> = new Map()): ImportResult {
   const errors: string[] = [];
   const notes: string[] = [];
   const records = parseBomRecords(md);
@@ -257,7 +364,9 @@ export function importBom(md: string): ImportResult {
   const parts: Record<string, unknown>[] = [];
   const expected: BomRow[] = [];
 
-  for (const { row, cells } of records) {
+  for (const { row: read, cells } of records) {
+    const row = isTestPad(markdownText(read.refdes).trim(), read.hasMpn || !!read.lcsc) && !read.noPart ? { ...read, noPart: true } : read;
+    if (row !== read) notes.push(`${row.refdes}: a test point with no part number is read as a pad, with nothing to buy ("noPart")`);
     const expanded = expandRefs(row.refdes);
     if ('error' in expanded) {
       errors.push(`row "${row.refdes}": ${expanded.error}`);
@@ -297,7 +406,7 @@ export function importBom(md: string): ImportResult {
 
       const category = categoryOf(ref, cells, footprint, notes);
       if (!category && !row.noPart) notes.push(`${ref}: prefix ${refPrefix(ref)} does not imply a category; set "category"`);
-      const specs = category ? specsFrom(ref, category, row.value, cells, notes) : {};
+      const specs = category && !row.noPart ? specsFrom(ref, category, row.value, cells, notes) : {};
       const singleSource = /^\(single source: (.+)\)$/.exec(alternatesText)?.[1] ?? '';
       const suppliers: { supplier: string; partNumber: string }[] = [];
       if (row.lcsc) suppliers.push({ supplier: 'lcsc', partNumber: row.lcsc });
@@ -311,11 +420,11 @@ export function importBom(md: string): ImportResult {
         entry({
           ref,
           value: row.value,
-          category: category ?? undefined,
+          category: row.noPart ? undefined : (category ?? undefined),
           group: cellOf(cells, COLUMNS.group),
           manufacturer: row.noPart ? '' : manufacturer,
           mpn: row.hasMpn ? row.mpn : '',
-          libId: cellOf(cells, COLUMNS.libId),
+          libId: cellOf(cells, COLUMNS.libId) || (row.offBoard ? '' : (libIds.get(ref) ?? '')),
           footprint,
           suppliers,
           singleSource,
@@ -332,7 +441,16 @@ export function importBom(md: string): ImportResult {
     }
   }
   noteSpacing(expected, notes);
-  return finish({ version: MANIFEST_VERSION, parts }, expected, errors, notes);
+  return finish({ version: MANIFEST_VERSION, ...toComponents(parts, expected, errors, notes), ...substitutionsIn(md) }, expected, errors, notes);
+}
+
+/** The Substitutions table a render puts under the parts, read back so an import keeps it. */
+function substitutionsIn(md: string): { substitutions?: Record<string, string>[] } {
+  const [, after] = md.split(/^##\s+Substitutions\s*$/m);
+  const rows = (after ?? '').split(/^##?\s/m)[0]!.split('\n').filter((l) => /^\s*\|/.test(l)).slice(2)
+    .map((l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => markdownText(c.replace(/\\\|/g, '|').trim())));
+  const substitutions = rows.filter((r) => r.length === 4 && r.every(Boolean)).map(([ref, wanted, chosen, reason]) => ({ ref: ref!, wanted: wanted!, chosen: chosen!, reason: reason! }));
+  return substitutions.length ? { substitutions } : {};
 }
 
 /**
@@ -347,10 +465,13 @@ export function upgradeManifest(v1: PartsManifest): ImportResult {
   // a "-" footprint is left blank, as an import leaves it
   const blank = new Set(v1.parts.filter((e) => e.footprint !== undefined && isPlaceholder(e.footprint)).map((e) => e.ref));
   for (const ref of blank) notes.push(`${ref}: its footprint is a placeholder; left out, so the JLCPCB file shows it blank`);
-  const expected = manifestRows(v1).map((r) => (blank.has(r.refdes) ? { ...r, footprint: '' } : r));
+  const pads = new Set(v1.parts.filter((e) => !e.noPart && isTestPad(e.ref, !isPlaceholderCell(e.mpn))).map((e) => e.ref));
+  for (const ref of pads) notes.push(`${ref}: a test point with no part number is read as a pad, with nothing to buy ("noPart")`);
+  const expected = manifestRows(v1).map((r) => ({ ...r, ...(blank.has(r.refdes) ? { footprint: '' } : {}), ...(pads.has(r.refdes) ? { noPart: true } : {}) }));
   const flagged = new Map(expected.map((r) => [r.refdes, r.unverified]));
   const parts = v1.parts.map((e) => {
     const category = categoryOf(e.ref, { symbol: e.libId ?? '' }, e.footprint ?? '', notes);
+    if (pads.has(e.ref)) return entry({ ...e, mpn: '', footprint: blank.has(e.ref) ? '' : e.footprint, verified: false, noPart: true });
     if (!category && !e.noPart) notes.push(`${e.ref}: prefix ${refPrefix(e.ref)} does not imply a category; set "category"`);
     const specs = category ? specsFrom(e.ref, category, e.value, {}, notes) : {};
     const hasOrderable = !isPlaceholderCell(e.mpn);
@@ -358,13 +479,13 @@ export function upgradeManifest(v1: PartsManifest): ImportResult {
       ...e,
       mpn: isPlaceholderCell(e.mpn) ? '' : orderableMpn(e.mpn!),
       footprint: blank.has(e.ref) ? '' : e.footprint,
-      category: category ?? undefined,
-      specs,
-      verified: hasOrderable ? !flagged.get(e.ref) : e.verified === true,
+      category: e.noPart ? undefined : (category ?? undefined),
+      specs: e.noPart ? {} : specs,
+      verified: e.noPart ? false : hasOrderable ? !flagged.get(e.ref) : e.verified === true,
     });
   });
   noteSpacing(expected, notes);
-  return finish({ version: MANIFEST_VERSION, parts, ...(v1.substitutions?.length ? { substitutions: v1.substitutions } : {}) }, expected, errors, notes);
+  return finish({ version: MANIFEST_VERSION, ...toComponents(parts, expected, errors, notes), ...(v1.substitutions?.length ? { substitutions: v1.substitutions } : {}) }, expected, errors, notes);
 }
 
 /** The keys a version 1 manifest's entries carry that version 1 never read, so an upgrade does not keep them: named, since a hand may have added them. */

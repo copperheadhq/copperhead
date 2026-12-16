@@ -22,6 +22,7 @@ vi.mock('../src/commands/check.js', () => ({ runCheck: async () => ({ ok: true }
 
 import { runCreate, STAGES, contractGapDetail } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SYMLIB = path.join(HERE, 'fixtures', 'symlib');
@@ -45,7 +46,7 @@ const CLEAN = {
 };
 const SLIP = { ...CLEAN, parts: [{ ...CLEAN.parts[0], footprint: 'Package_SO:SOIC-8_3.9x4.9mm_P1.37mm' }, ...CLEAN.parts.slice(1)] };
 const UNINSTALLED = { ...CLEAN, parts: [{ ...CLEAN.parts[0], footprint: 'Vendor_QFN:QFN-8_Special' }, ...CLEAN.parts.slice(1)] };
-const render = (m: object): string => renderManifest(parseManifest(JSON.stringify(m)).manifest!);
+const render = (m: object): string => renderManifest(parseManifest(flatJson(m)).manifest!);
 
 let stock: string;
 let kicadCfg: string;

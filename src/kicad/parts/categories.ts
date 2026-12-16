@@ -123,6 +123,8 @@ export interface SpecValue {
   range?: { min: number; max: number };
   /** A conditioned value's test conditions, in the registry's order. */
   conditions?: SpecValue[];
+  /** Read from the design (D21), since the component does not state it. */
+  from?: 'value' | 'footprint';
 }
 
 // ---- kinds ----
@@ -447,7 +449,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
       f('cct', 'color temperature', q('K'), '4000K'),
       f('topology', 'topology', oneOf(['common-anode', 'common-cathode']), 'common-anode'),
       f('intensity', 'luminous intensity', cond(q('cd'), AMP('forward current', '20mA')), '200mcd @ 20mA', 'atLeast'),
-      f('viewingAngle', 'viewing angle', q('deg'), '120°'),
+      f('viewingAngle', 'viewing angle', q('deg'), '120°', 'eq'),
     ],
   },
   transistor: {
@@ -470,7 +472,7 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
     ],
     optional: [
       f('rdsOn', 'on-resistance', cond(q('Ω'), at('gate voltage', signed('V'), '4.5V')), '45mΩ @ 4.5V', 'atMost'),
-      f('vgsTh', 'gate threshold voltage', signed('V'), '1.5V', 'atMost'),
+      f('vgsTh', 'gate threshold voltage', cond(signed('V'), at('drain current', signed('A'), '250uA')), '1.5V @ 250uA', 'atMost'),
       f('hfe', 'current gain', cond(q('number'), at('collector current', signed('A'), '2mA')), '200 @ 2mA', 'atLeast'),
       f('r1', 'base resistor', q('Ω'), '10k', { columnOnly: true }),
       f('r2', 'base-emitter resistor', q('Ω'), '47k', { columnOnly: true }),
@@ -538,13 +540,14 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
       f('positions', 'position count', INT, '4'),
       f('rows', 'row count', INT, '1'),
       f('pitch', 'pitch', q('mm'), '2mm'),
-      f('gender', 'gender', oneOf(['male', 'female', 'hermaphroditic'], { plug: 'male', header: 'male', receptacle: 'female', socket: 'female' }), 'male'),
       f('orientation', 'orientation', oneOf(['vertical', 'right-angle'], { straight: 'vertical', horizontal: 'right-angle' }), 'vertical'),
     ],
     optional: [
       f('current', 'rated current', q('A'), '2A', 'atLeast'),
       f('voltage', 'rated voltage', q('V'), '100V', 'atLeast'),
       f('voltageAc', 'AC voltage rating', q('Vac'), '250Vac', 'atLeast'),
+      // a screw terminal has none
+      f('gender', 'gender', oneOf(['male', 'female', 'hermaphroditic'], { plug: 'male', header: 'male', receptacle: 'female', socket: 'female' }), 'male'),
       f('plating', 'contact plating', oneOf(['gold', 'tin', 'silver', 'nickel']), 'tin'),
       f('matingMpn', 'mating part number', TEXT, 'PHR-4'),
     ],
@@ -584,19 +587,21 @@ export const REGISTRY: Record<PartCategory, CategorySpec> = {
     discriminator: 'type',
     required: [
       f('type', 'fuse type', oneOf(['fuse', 'resettable'], { ptc: 'resettable', polyfuse: 'resettable' }), 'fuse'),
-      f('current', 'rated (or hold) current', q('A'), '500mA'),
     ],
     oneOf: [['voltage', 'voltageAc']],
     when: [
-      { is: ['fuse'], require: ['speed', 'breakingCapacity'] },
-      { is: ['resettable'], require: ['tripCurrent'] },
+      { is: ['fuse'], require: ['current', 'speed', 'breakingCapacity'] },
+      { is: ['resettable'], require: ['holdCurrent', 'tripCurrent'] },
     ],
     optional: [
+      f('current', 'rated current', q('A'), '500mA'),
       f('voltage', 'rated voltage', q('V'), '16V', 'atLeast'),
       f('voltageAc', 'AC voltage rating', q('Vac'), '250Vac', 'atLeast'),
       f('speed', 'speed', oneOf(['fast', 'slow'], { fastacting: 'fast', slowblow: 'slow', timedelay: 'slow' }), 'fast'),
       f('breakingCapacity', 'breaking capacity', q('A'), '50A', 'atLeast'),
-      f('tripCurrent', 'trip current', q('A'), '1A', 'atMost'),
+      // both fall as the part heats up
+      f('holdCurrent', 'hold current', cond(q('A'), DEG('23°C')), '500mA @ 23°C'),
+      f('tripCurrent', 'trip current', cond(q('A'), DEG('23°C')), '1A @ 23°C', 'atMost'),
       f('i2t', 'melting I²t', TEXT, '0.05 A²s'),
       f('timeToTrip', 'time to trip', cond(q('s'), AMP('fault current', '8A')), '100ms @ 8A', 'atMost'),
     ],
@@ -842,18 +847,46 @@ export const bothSides = (v: SpecValue): { plus: number; minus: number } | null 
  * `22k 1%`, `1uF/25V X5R`): every reading it could be, or none. A bare number
  * is a rating only when it comes first and is not a chip size.
  */
-export function ratingsInValue(category: PartCategory, value: string): number[] {
+export const ratingsInValue = (category: PartCategory, value: string): number[] => readingsInValue(category, value).map((v) => v.value!);
+
+function readingsInValue(category: PartCategory, value: string): SpecValue[] {
   const primary = REGISTRY[category].primary;
   if (!primary) return [];
   const field = fieldOf(category, primary)!;
-  const read = (s: string): number[] => {
+  const read = (s: string): SpecValue[] => {
     const r = parseField(field, s);
-    return r.ok && r.value.value !== undefined ? [r.value.value] : [];
+    return r.ok && r.value.value !== undefined ? [r.value] : [];
   };
   const whole = read(value);
   if (whole.length) return whole;
   const tokens = value.replace(/\b\d+\/\d+\s*W\b/gi, ' ').split(/[\s,;/]+/).filter(Boolean);
   return tokens.flatMap((t, i) => (/^[\d.]+$/.test(t) && (i > 0 || CHIP_SIZE.test(t)) ? [] : read(t)));
+}
+
+/**
+ * What the design already states about a part (design D21): its primary rating
+ * in the Value cell, when that reads one way, and a connector's geometry in a
+ * footprint name that gives it (`PinHeader_2x02_P2.54mm_Vertical`).
+ */
+export function specsFromDesign(category: PartCategory, value: string, footprint: string | null): Record<string, SpecValue> {
+  const out: Record<string, SpecValue> = {};
+  const { primary } = REGISTRY[category];
+  const readings = primary ? readingsInValue(category, value) : [];
+  if (primary && readings.length && readings.every((r) => sameSpec(r, readings[0]!))) out[primary] = { ...readings[0]!, from: 'value' };
+  if (category === 'connector' && footprint) {
+    const grid = /_(\d+)x(\d+)(?=[-_]|$)/.exec(footprint);
+    const found: Record<string, string | undefined> = {
+      positions: grid ? String(Number(grid[1]) * Number(grid[2])) : undefined,
+      rows: grid ? String(Number(grid[1])) : undefined,
+      pitch: /_P(\d+(?:\.\d+)?mm)(?=_|$)/.exec(footprint)?.[1],
+      orientation: /_(Vertical|Horizontal)(?=_|$)/.exec(footprint)?.[1],
+    };
+    for (const [name, text] of Object.entries(found)) {
+      const r = text === undefined ? null : parseField(fieldOf(category, name)!, text);
+      if (r?.ok) out[name] = { ...r.value, from: 'footprint' };
+    }
+  }
+  return out;
 }
 const CHIP_SIZE = /^(0\d{3,4}|1206|1210|1806|1812|2010|2220|2512)$/;
 

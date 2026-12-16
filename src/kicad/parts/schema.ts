@@ -75,14 +75,8 @@ function specSchema(category: PartCategory, field: FieldSpec): Json {
 
 const defName = (category: PartCategory): string => `${category}Specs`;
 
-/** The entries a category's spec keys apply to: those stating it, and those stating none whose refdes implies it. */
-function appliesTo(category: PartCategory): Json {
-  const stated = { required: ['category'], properties: { category: { type: 'string', pattern: anyCase([category]) } } };
-  const { infer } = REGISTRY[category];
-  if (!infer.length) return stated;
-  const unstated = { anyOf: [{ not: { required: ['category'] } }, { properties: { category: { type: 'string', pattern: '^\\s*$' } } }] };
-  return { anyOf: [stated, { ...unstated, properties: { ref: { type: 'string', pattern: `${anyCase(infer).replace(/\\s\*\$$/, '')}\\d` } } }] };
-}
+/** The components a category's spec keys apply to: those stating it. One that leaves it out takes the category of the refdes that use it, which a schema cannot follow. */
+const appliesTo = (category: PartCategory): Json => ({ required: ['category'], properties: { category: { type: 'string', pattern: anyCase([category]) } } });
 
 /** The JSON Schema of `docs/parts.intent.json` version 2. */
 export function manifestSchema(): Json {
@@ -94,14 +88,25 @@ export function manifestSchema(): Json {
     additionalProperties: false,
     properties: {
       ref: { type: 'string', pattern: '^\\s*[A-Za-z]+\\d+[A-Za-z]?\\s*$', description: 'One reference designator; one entry per part, never a group like C5-C8', examples: ['U1', 'R12'] },
-      category: oneOfWords(CATEGORIES, 'What kind of part this is; may be left out when the refdes says so (R, C, L, D, Q, U...)', { blank: true }),
-      manufacturer: text('Who makes the part', 'Yageo'),
-      mpn: text('The manufacturer part number, exactly as ordered', 'RC0603FR-0710KL'),
+      component: filled('The part fitted here, by its id in "components"; left out only for a board feature (noPart)', 'RC0603FR-0710KL'),
       value: text('The component value as drawn on the schematic; never a description', '10k', 'STM32F103C8T6'),
       group: text('The SUBSYSTEMS.md heading this part belongs to'),
       libId: text('The KiCad symbol', 'Device:R'),
       footprint: text('The KiCad footprint', 'Resistor_SMD:R_0603_1608Metric'),
       package: text('A passive\'s package, instead of libId and footprint', '0603', 'SOD-123'),
+      rationale: text('Why this part, here'),
+      dnp: flag('Not fitted: kept in the manifest, ordered nowhere; the schematic symbol must say the same'),
+      offBoard: flag('Bought, but not placed on the board (a battery with leads, a cable)'),
+      noPart: flag('On the board, with nothing to buy (a mounting hole, a fiducial)'),
+    },
+  };
+  const component: Json = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      category: oneOfWords(CATEGORIES, 'What kind of part this is; may be left out when the refdes says so (R, C, L, D, Q, U...)', { blank: true }),
+      manufacturer: text('Who makes the part', 'Yageo'),
+      mpn: text('The manufacturer part number, exactly as ordered', 'RC0603FR-0710KL'),
       suppliers: {
         type: 'array',
         description: 'Where the part is bought, with that supplier\'s own part number',
@@ -149,12 +154,7 @@ export function manifestSchema(): Json {
           source: text('Where it was read'),
         },
       },
-      rationale: text('Why this part'),
       verified: flag('The part number was checked against a datasheet; false renders it UNVERIFIED'),
-      dnp: flag('Not fitted: kept in the manifest, ordered nowhere; the schematic symbol must say the same'),
-      offBoard: flag('Bought, but not placed on the board (a battery with leads, a cable)'),
-      noPart: flag('On the board, with nothing to buy (a mounting hole, a fiducial)'),
-      verification: { description: 'Reserved' },
     },
     allOf: CATEGORIES.map((c) => ({
       if: appliesTo(c),
@@ -177,7 +177,8 @@ export function manifestSchema(): Json {
         additionalProperties: false,
         properties: { tempRange: { ...filled('Every part must cover this range', '-40°C..85°C') }, qualifications, rohs: flag('Every part must be RoHS compliant') },
       },
-      parts: { type: 'array', description: 'One entry per refdes', items: { $ref: '#/$defs/part' } },
+      components: { type: 'object', description: 'Every part used, once each, by an id the entries name; the part number makes a good id', propertyNames: { pattern: '\\S' }, additionalProperties: { $ref: '#/$defs/component' } },
+      parts: { type: 'array', description: 'One entry per refdes: where a part goes', items: { $ref: '#/$defs/part' } },
       substitutions: {
         type: 'array',
         description: 'Parts that replaced one the design asked for',
@@ -186,6 +187,7 @@ export function manifestSchema(): Json {
     },
     $defs: {
       part: entry,
+      component,
       ...Object.fromEntries(
         CATEGORIES.map((c) => [defName(c), { type: 'object', additionalProperties: false, properties: Object.fromEntries(fieldsOf(c).map((x) => [x.name, specSchema(c, x)])) }]),
       ),
@@ -226,21 +228,4 @@ export function fieldReference(): string {
     out.push('');
   }
   return out.join('\n').trimEnd();
-}
-
-/** The required fields of every category on one line each, for the agent's tool description. */
-export function requiredFieldsBrief(): string {
-  const show = (x: FieldSpec, allowed?: readonly string[]): string => {
-    const words = allowed ?? wordsOf(x.type);
-    return `${x.name} ${words ? words.join('/') : `"${x.example}"`}`;
-  };
-  return CATEGORIES.flatMap((c) => {
-    const spec = REGISTRY[c];
-    const named = (names: readonly string[], restrict: Readonly<Record<string, readonly string[]>> = {}): string => names.map((n) => show(fieldsOf(c).find((x) => x.name === n)!, restrict[n])).join(', ');
-    const rest = [
-      ...(spec.when ?? []).filter((w) => w.require?.length).map((w) => `${w.is.join('/')}: + ${[named(w.require!, w.restrict), ...(w.oneOf ?? []).map((s) => `one of ${named(s)}`)].join(', and ')}`),
-      ...(spec.oneOf ?? []).map((s) => `and one of ${named(s)}`),
-    ];
-    return spec.required.length ? [`${c}: ${[spec.required.map((x) => show(x)).join(', '), ...rest].join('; ')}.`] : [];
-  }).join(' ');
 }

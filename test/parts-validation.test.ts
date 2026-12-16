@@ -9,13 +9,14 @@ import { parseManifest } from '../src/kicad/parts/manifest.js';
 import { manifestDrift, renderManifest } from '../src/kicad/parts/render.js';
 import { runExportBom } from '../src/commands/export.js';
 import { runPartsImport } from '../src/commands/parts.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs: what an end-to-end validation of the whole
 // change found after its parts had each been tested.
 
 type Entry = Record<string, unknown>;
 const parse = (parts: Entry[], version = 2) => {
-  const { manifest, findings } = parseManifest(JSON.stringify({ version, parts }));
+  const { manifest, findings } = parseManifest(flatJson({ version, parts }));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return manifest;
 };
@@ -76,8 +77,8 @@ describe('asymmetric tolerances', () => {
     expect(cap('+80/-20%', '+80/-20%')).toEqual([]);
     expect(cap('±20%', '+20/-10%')).toEqual([]);
   });
-  it('two entries for one part must give both sides alike', () => {
-    const c = (ref: string, tolerance: string) => ({ ref, value: '10uF', mpn: 'M', specs: { tolerance } });
+  it('two readings of one alternate must give both sides alike', () => {
+    const c = (ref: string, tolerance: string) => ({ ref, value: '10uF', mpn: ref, specs: {}, alternates: [{ manufacturer: 'TDK', mpn: 'ALT', specs: { tolerance } }] });
     expect(errors(c('C1', '+30/-10%'), c('C2', '+10/-30%'))).toHaveLength(1);
     expect(errors(c('C1', '+30/-10%'), c('C2', '-10/+30%'))).toEqual([]);
     expect(errors(c('C1', '+30/-10%'), c('C2', '30%'))).toHaveLength(1);
@@ -101,14 +102,14 @@ describe('which entries are one part', () => {
   });
 
   const r = (ref: string, x: Entry = {}): Entry => ({ ref, value: '10k', suppliers: [{ supplier: 'lcsc', partNumber: 'C25804' }], ...x });
-  it('one LCSC number is one part when an MPN is missing', () => {
-    expect(errors(r('R1'), r('R2', { value: '22k' }))).toEqual(['R1 and R2 are one part (LCSC number C25804) but disagree on value: 10k and 22k']);
-    expect(errors(r('R1', { mpn: 'M' }), r('R2', { value: '22k' }))).toHaveLength(1);
-    expect(errors(r('R1'), r('R2', { value: '10k 1%' }), r('R3', { mpn: 'M' }))).toEqual([]);
+  it('one LCSC number on two components is one part when an MPN is missing', () => {
+    expect(errors(r('R1'), r('R2', { tempRange: '0..85°C' }))).toEqual([expect.stringMatching(/have the same LCSC number C25804, so they are one part; keep one/)]);
+    expect(errors(r('R1', { mpn: 'M' }), r('R2'))).toHaveLength(1);
+    expect(errors(r('R1'), r('R2', { value: '10k 1%' }))).toEqual([]); // one component
     expect(errors(r('R1'), { ref: 'H1', value: '22k', noPart: true })).toEqual([]);
   });
-  it('one MPN with two values is an error even with no specs; text that is no rating is not compared', () => {
-    expect(errors({ ref: 'R1', value: '10k', mpn: 'M' }, { ref: 'R2', value: '22k', mpn: 'M' })).toEqual([expect.stringMatching(/\(MPN M\) but disagree on value: 10k and 22k/)]);
+  it('one component with two values is an error even with no specs; text that is no rating is not compared', () => {
+    expect(errors({ ref: 'R1', value: '10k', mpn: 'M' }, { ref: 'R2', value: '22k', mpn: 'M' })).toEqual(['R1 and R2 are one part (component "M") but have the values 10k and 22k; give one of them another component']);
     expect(errors({ ref: 'U1', value: 'LM358', mpn: 'M' }, { ref: 'U2', value: 'LM358DR', mpn: 'M' })).toEqual([]);
   });
 });
@@ -195,8 +196,9 @@ describe('import', () => {
 
 describe('messages name the file to edit', () => {
   it('a version 2 export points at the manifest, never at BOM.md', async () => {
-    const m = parse([{ ref: 'R1', value: '10k', package: '0603', suppliers: [{ supplier: 'lcsc', partNumber: 'C1' }], verified: true }, { ref: 'U1', value: 'X', verified: true }]);
-    const root = await repo({ 'parts.intent.json': JSON.stringify({ version: 2, parts: m.parts }), 'BOM.md': renderManifest(m) });
+    const parts = [{ ref: 'R1', value: '10k', package: '0603', suppliers: [{ supplier: 'lcsc', partNumber: 'C1' }], verified: true }, { ref: 'U1', value: 'X', verified: true }];
+    const m = parse(parts);
+    const root = await repo({ 'parts.intent.json': flatJson({ version: 2, parts }), 'BOM.md': renderManifest(m) });
     for (const supplier of ['jlcpcb', 'digikey'] as const) {
       const w = (await runExportBom({ repoRoot: root, supplier, boards: 1, spares: 10, includeUnverified: false, allowIncomplete: true })).warnings.join('\n');
       expect(w).toContain('parts.intent.json');
@@ -206,9 +208,9 @@ describe('messages name the file to edit', () => {
 
   it('an edited LCSC cell is reported on its refdes', async () => {
     const m = parse([R1]);
-    const root = await repo({ 'parts.intent.json': JSON.stringify({ version: 2, parts: [R1] }), 'BOM.md': renderManifest(parseManifest(JSON.stringify({ version: 2, parts: [R1] })).manifest!).replace('C98220', 'C1') });
+    const root = await repo({ 'parts.intent.json': flatJson({ version: 2, parts: [R1] }), 'BOM.md': renderManifest(parseManifest(flatJson({ version: 2, parts: [R1] })).manifest!).replace('C98220', 'C1') });
     expect(m.parts).toHaveLength(1);
-    const edited = await repo({ 'parts.intent.json': JSON.stringify({ version: 2, parts: [R1] }), 'BOM.md': renderManifest(m).replace('| 10k |', '| 22k |') });
+    const edited = await repo({ 'parts.intent.json': flatJson({ version: 2, parts: [R1] }), 'BOM.md': renderManifest(m).replace('| 10k |', '| 22k |') });
     expect((await manifestDrift(path.join(edited, 'docs'))).map((f) => f.claim)).toEqual(['R1 value 22k']); // once, by its value
     expect(await manifestDrift(path.join(root, 'docs'))).toEqual([{ doc: 'BOM.md', claim: 'R1 row as edited', actual: 'R1 has other data in parts.intent.json; edit it there and render again' }]);
     await writeFile(path.join(root, 'docs', 'BOM.md'), `${(await readFile(path.join(root, 'docs', 'BOM.md'), 'utf8')).replace('| C1 |', '| C98220 |')}\nnote\n`);

@@ -42,10 +42,12 @@ import {
   type PartCategory,
   type SpecValue,
   ratingsInValue,
+  specsFromDesign,
 } from './categories.js';
 import { compareSpec, type Comparison } from './compare.js';
 import { lookalikeKey, manufacturerKey, mpnKey, sameManufacturer } from './manufacturers.js';
 import {
+  COMPONENT_KEYS,
   ENTRY_KEY_ORDER,
   LIFECYCLES,
   MSL_LEVELS,
@@ -55,6 +57,7 @@ import {
   compareRefs,
   refPrefix,
   type Alternate,
+  type Component,
   type Lifecycle,
   type ManifestFinding,
   type PartEntry,
@@ -77,6 +80,8 @@ export interface AlternateRecord extends Alternate {
 /** One part as the structured view (`export bom --json`, `parts check --json`) reports it. */
 export interface PartRecord {
   ref: string;
+  /** The component this entry names. */
+  component: string | null;
   value: string;
   category: PartCategory | null;
   /** Where the category came from: the entry, the refdes prefix, or nowhere. */
@@ -94,7 +99,7 @@ export interface PartRecord {
   suppliers: SupplierPart[];
   alternates: AlternateRecord[];
   singleSource: string | null;
-  /** Spec fields that parsed, by field name, with their base-unit values. */
+  /** Spec fields that parsed, by field name, with their base-unit values; `from` marks one read from the design. */
   specs: Record<string, SpecValue>;
   tempRange: SpecValue | null;
   qualifications: string[];
@@ -115,7 +120,7 @@ export interface PartDataReport {
 }
 
 /** Common fields every orderable part needs in a version 2 manifest, in report order. */
-export const COMMON_REQUIRED = ['category', 'mpn', 'manufacturer', 'footprint', 'suppliers', 'alternates'] as const;
+export const COMMON_REQUIRED = ['component', 'category', 'mpn', 'manufacturer', 'footprint', 'suppliers', 'alternates'] as const;
 
 /** The fields every category shares that a rule compares, read like any spec. */
 export const TEMP_RANGE: FieldSpec = { name: 'tempRange', label: 'temperature range', type: { kind: 'range', unit: '°C' }, rule: 'contains', example: '-40°C..125°C' };
@@ -150,6 +155,7 @@ function suggest(word: string, options: readonly string[]): string {
 export const isPlaceholder = (s: string): boolean => isPlaceholderCell(s) || /^unknown$/i.test(s.trim());
 
 const within = (list: readonly string[], v: string): boolean => list.includes(v);
+const NO_FOOTPRINT = 'no "footprint"; give the installed footprint id, or "package" for a passive';
 
 /**
  * Read an entry's (or an alternate's) specs: unknown keys and unreadable
@@ -218,20 +224,54 @@ function readQualifications(list: readonly string[] | undefined, where: string, 
   return out;
 }
 
+/** A finding before it is worded: what is wrong, where, and on which component. */
+interface Raw {
+  ref: string;
+  component?: string;
+  text: string;
+  missing?: string;
+}
+
+/** `C1`, or every refdes that shares the component, so one fault in a part used 40 times is one finding. */
+function whose(refs: readonly string[], component: string | undefined): string {
+  if (refs.length === 1 || component === undefined) return refs[0]!;
+  return `${listRefs(refs)} (component "${component}")`;
+}
+export const listRefs = (refs: readonly string[]): string => (refs.length > 4 ? `${refs.slice(0, 3).join(', ')} and ${refs.length - 3} more` : refs.join(', '));
+
+/** The findings worded, those that say one thing of one component joined into one. */
+function worded(raw: readonly Raw[]): ManifestFinding[] {
+  const same = groups(raw, (r) => (r.component === undefined ? `\0${r.ref}\0${r.text}` : `${r.component}\0${r.text}`));
+  return [...same.values()].map((g) => {
+    const { component, text, missing } = g[0]!;
+    const refs = [...new Set(g.map((r) => r.ref))].sort(compareRefs);
+    return { ref: refs[0]!, ...(refs.length > 1 ? { refs } : {}), ...(missing ? { missing } : {}), detail: `${whose(refs, component)}: ${text}` };
+  });
+}
+
+/** How many gaps there are of each kind, most first: `6 alternates, 4 suppliers, 2 specs.tolerance`. */
+export function gapCounts(gaps: readonly ManifestFinding[]): string {
+  return [...groups(gaps, (g) => g.missing ?? 'other')]
+    .map(([kind, g]): [string, number] => [kind, g.length])
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([kind, n]) => `${n} ${kind}`)
+    .join(', ');
+}
+
 const setValue = (list: readonly string[]): SpecValue | undefined => (list.length ? { raw: list.join(', '), text: list.join(', ') } : undefined);
 
 /** The structured view and findings for a manifest. Empty findings for a version 1 manifest. */
 export function checkPartData(manifest: PartsManifest): PartDataReport {
-  const errors: ManifestFinding[] = [];
-  const gaps: ManifestFinding[] = [];
-  const warnings: ManifestFinding[] = [];
+  const board: ManifestFinding[] = [];
+  const raw = { errors: [] as Raw[], gaps: [] as Raw[], warnings: [] as Raw[] };
+  const components = manifest.components ?? {};
   const v2 = manifest.version >= 2;
   const resolved = resolveParts(manifest);
   const records: PartRecord[] = [];
   const statements: Statement[] = [];
 
   // what the board needs of every part (design D11)
-  const reqErr = (detail: string): void => void errors.push({ detail: `requirements: ${detail}` });
+  const reqErr = (detail: string): void => void board.push({ detail: `requirements: ${detail}` });
   const needRange = readTempRange(manifest.requirements?.tempRange, '', reqErr);
   const needQuals = readQualifications(manifest.requirements?.qualifications, '', reqErr);
   const needRohs = manifest.requirements?.rohs === true;
@@ -239,9 +279,11 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
   for (const [i, e] of manifest.parts.entries()) {
     const r = resolved[i]!;
     const ref = e.ref;
-    const err = (detail: string): void => void errors.push({ ref, detail: `${ref}: ${detail}` });
-    const gap = (detail: string): void => void gaps.push({ ref, detail: `${ref}: ${detail}` });
-    const warn = (detail: string): void => void warnings.push({ ref, detail: `${ref}: ${detail}` });
+    const known = e.component !== undefined && Object.hasOwn(components, e.component);
+    const on = known ? { ref, component: e.component! } : { ref };
+    const err = (text: string): void => void raw.errors.push({ ...on, text });
+    const gap = (missing: string, text: string): void => void raw.gaps.push({ ...on, text, missing });
+    const warn = (text: string): void => void raw.warnings.push({ ...on, text });
     const prefix = refPrefix(ref);
 
     // category: stated, or inferred from an unambiguous prefix
@@ -263,6 +305,11 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       }
     }
 
+    if (e.component !== undefined && !known) err(`component "${e.component}" is not in "components"${suggest(e.component, Object.keys(components))}`);
+    if (e.misplacedKeys?.length) {
+      const keys = e.misplacedKeys.map((k) => `"${k}"`).join(', ');
+      err(`${keys} ${e.misplacedKeys.length === 1 ? 'is' : 'are'} read from the part's component, not from the entry; move ${e.misplacedKeys.length === 1 ? 'it' : 'them'} to components["${e.component ?? '<id>'}"]${e.component === undefined ? ' and name it in "component"' : ''}`);
+    }
     if (v2) placeholders(e, err);
 
     // suppliers: known ids, real LCSC numbers, one number per supplier
@@ -301,11 +348,17 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     if (Object.keys(stated).length && !category && e.category === undefined) {
       err(`"specs" need a category to be read; give "category" (${prefix ? `prefix ${prefix} does not imply one` : 'no refdes prefix'})`);
     } else if (category) {
-      specs = readSpecs(stated, category, '', err);
+      // what the design states is the part's unless the component says it too, and then the two must agree (design D21)
+      const design = v2 ? specsFromDesign(category, e.value, r.offBoard ? null : r.footprint) : {};
+      specs = { ...design, ...readSpecs(stated, category, '', err, design) };
+      for (const [name, v] of Object.entries(design)) {
+        const own = specs[name];
+        if (v.from === 'footprint' && own && own !== v && !sameSpec(own, v)) err(`specs.${name} "${own.raw}" and footprint ${r.footprint}, which is ${name} ${v.raw}, disagree`);
+      }
       // the value drawn on the sheet and the spec must name the same part
       const primary = spec!.primary;
       const own = primary ? specs[primary] : undefined;
-      if (primary && own?.value !== undefined) {
+      if (primary && own?.value !== undefined && !own.from) {
         const inValue = ratingsInValue(category, e.value);
         if (inValue.length && !inValue.some((v) => sameQuantity(v, own.value!))) {
           err(`value "${e.value}" and specs.${primary} "${own.raw}" disagree; the sheet and the order would name different parts`);
@@ -351,54 +404,59 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       compare(TEMP_RANGE, tempRange ?? undefined, altRange ?? undefined);
       compare(QUALIFICATION_SET, setValue(qualifications), setValue(altQuals));
       alternates.push({ ...a, comparison });
-      if (category) statements.push({ ref, name, alternate: true, key: alternateKey(a), category, specs: altSpecs, tempRange: altRange });
+      if (category) statements.push({ ref, component: e.component ?? ref, name, alternate: true, key: alternateKey(a), category, specs: altSpecs, tempRange: altRange });
     }
     if (e.singleSource && alternates.length) err(`"singleSource" says there is no alternate, but ${alternates.length} ${alternates.length === 1 ? 'is' : 'are'} listed; keep one or the other`);
 
-    for (const k of e.unknownKeys ?? []) err(`unknown field "${k}"${suggest(k, ENTRY_KEY_ORDER)}; it is ignored, so whatever it was meant to say is lost`);
-    if (e.noPart && (suppliers.length || alternates.length || e.manufacturer)) {
-      err(`"noPart" is true but the entry names ${suppliers.length ? 'suppliers' : alternates.length ? 'alternates' : 'a manufacturer'}; a board feature has nothing to buy`);
+    for (const k of e.unknownKeys ?? []) err(`unknown field "${k}"${suggest(k, [...ENTRY_KEY_ORDER, ...COMPONENT_KEYS])}; it is ignored, so whatever it was meant to say is lost`);
+    for (const k of known ? (components[e.component!]!.unknownKeys ?? []) : []) {
+      err(`unknown field "${k}"${within(ENTRY_KEY_ORDER, k) ? ' on a component; it belongs on the entry, since it is about one place on the board' : `${suggest(k, COMPONENT_KEYS)}; it is ignored, so whatever it was meant to say is lost`}`);
     }
+    if (e.noPart && e.component !== undefined) err(`"noPart" is true but the entry names component "${e.component}"; a board feature has nothing to buy`);
 
     // completeness: what an orderable part must say (a board feature is exempt)
-    if (v2 && !e.noPart) {
-      if (!category && e.category === undefined) gap(`no "category" and prefix ${prefix || '(none)'} does not imply one; give one of ${CATEGORIES.join(', ')}`);
-      if (!e.mpn) gap('no "mpn"; give the manufacturer part number');
-      if (!e.manufacturer) gap('no "manufacturer"; name who makes the part (it goes on the distributor carts)');
-      if (!r.offBoard && !r.footprint) gap('no "footprint"; give the installed footprint id, or "package" for a passive');
-      if (!suppliers.length) gap('no "suppliers"; give at least one, like {"supplier": "lcsc", "partNumber": "C25804"}');
-      if (!alternates.length && !e.singleSource) gap('no "alternates"; give a second source {"manufacturer", "mpn"}, or "singleSource" with the reason there is none');
+    if (v2 && !e.noPart && e.component === undefined) {
+      gap('component', 'no "component"; name the part fitted here by its id in "components"');
+      if (!r.offBoard && !r.footprint) gap('footprint', NO_FOOTPRINT);
+    } else if (v2 && !e.noPart && known) {
+      if (!category && e.category === undefined) gap('category', `no "category" and prefix ${prefix || '(none)'} does not imply one; give one of ${CATEGORIES.join(', ')}`);
+      if (!e.mpn) gap('mpn', 'no "mpn"; give the manufacturer part number');
+      if (!e.manufacturer) gap('manufacturer', 'no "manufacturer"; name who makes the part (it goes on the distributor carts)');
+      if (!r.offBoard && !r.footprint) gap('footprint', NO_FOOTPRINT);
+      if (!suppliers.length) gap('suppliers', 'no "suppliers"; give at least one, like {"supplier": "lcsc", "partNumber": "C25804"}');
+      if (!alternates.length && !e.singleSource) gap('alternates', 'no "alternates"; give a second source {"manufacturer", "mpn"}, or "singleSource" with the reason there is none');
       else if (alternates.length && e.manufacturer && alternates.every((a) => sameManufacturer(a.manufacturer, e.manufacturer!))) {
-        gap(`no "alternates" from another manufacturer: ${[...new Set(alternates.map((a) => a.manufacturer))].join(', ')} and ${e.manufacturer} are the same manufacturer, so a shortage takes out both; add another maker's part, or "singleSource" instead`);
+        gap('alternates', `no "alternates" from another manufacturer: ${[...new Set(alternates.map((a) => a.manufacturer))].join(', ')} and ${e.manufacturer} are the same manufacturer, so a shortage takes out both; add another maker's part, or "singleSource" instead`);
       }
       if (category) {
         const who = kind === undefined ? `a ${category}` : `a ${category} of ${spec!.discriminator} ${kind}`;
         const base = new Set(spec!.required.map((x) => x.name));
         for (const field of requiredFields(category, kind)) {
-          if (!(field.name in stated)) gap(`no specs.${field.name} (${field.label}); ${base.has(field.name) ? `a ${category}` : who} needs it, like "${field.example}"`);
+          if (!(field.name in stated) && !specs[field.name]) gap(`specs.${field.name}`, `no specs.${field.name} (${field.label}); ${base.has(field.name) ? `a ${category}` : who} needs it, like "${field.example}"`);
         }
         for (const set of oneOfSets(category, kind)) {
           const by = spec!.oneOf?.includes(set) ? `a ${category}` : who;
-          if (!set.some((n) => n in stated)) gap(`no ${set.map((n) => `specs.${n}`).join(' or ')}; ${by} needs at least one, like "${fieldOf(category, set[0]!)!.example}"`);
+          if (!set.some((n) => n in stated)) gap(set.map((n) => `specs.${n}`).join('/'), `no ${set.map((n) => `specs.${n}`).join(' or ')}; ${by} needs at least one, like "${fieldOf(category, set[0]!)!.example}"`);
         }
       }
       if (needRange) {
-        if (e.tempRange === undefined) gap(`no "tempRange"; the project requires ${needRange.raw}`);
+        if (e.tempRange === undefined) gap('tempRange', `no "tempRange"; the project requires ${needRange.raw}`);
         else if (tempRange && compareSpec(TEMP_RANGE, needRange, tempRange).result === 'mismatch') {
           err(`tempRange ${tempRange.raw} does not cover the product's range, ${needRange.raw}`);
         }
       }
       const lacking = needQuals.filter((q) => qualificationApplies(q, category) && !meetsQualification(qualifications, q, category));
-      if (lacking.length) gap(`no ${lacking.join(', ')} in "qualifications"; the project requires ${lacking.length === 1 ? 'it' : 'them'}`);
+      if (lacking.length) gap('qualifications', `no ${lacking.join(', ')} in "qualifications"; the project requires ${lacking.length === 1 ? 'it' : 'them'}`);
       if (needRohs && e.rohs !== true) {
         if (e.rohs === false) err('"rohs" is false; the project requires RoHS parts');
-        else gap('no "rohs"; the project requires RoHS parts');
+        else gap('rohs', 'no "rohs"; the project requires RoHS parts');
       }
     }
 
-    if (category && e.mpn && e.manufacturer && !e.noPart) statements.push({ ref, name: `${e.manufacturer} ${e.mpn}`, alternate: false, key: alternateKey({ manufacturer: e.manufacturer, mpn: e.mpn }), category, specs, tempRange });
+    if (category && e.mpn && e.manufacturer && !e.noPart) statements.push({ ref, component: e.component ?? ref, name: `${e.manufacturer} ${e.mpn}`, alternate: false, key: alternateKey({ manufacturer: e.manufacturer, mpn: e.mpn }), category, specs, tempRange });
     records.push({
       ref,
+      component: e.component ?? null,
       value: e.value,
       category,
       categorySource,
@@ -421,6 +479,9 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       lifecycle: e.lifecycle ?? null,
     });
   }
+  const errors = [...board, ...worded(raw.errors)];
+  const gaps = worded(raw.gaps);
+  const warnings = worded(raw.warnings);
   // an AEC standard asks nothing of the parts another one covers: say so rather than pass them in silence
   const asked = needQuals.filter((q) => q.startsWith('AEC-'));
   const missed = asked.length ? records.filter((r) => r.category && !r.noPart && REGISTRY[r.category].aec && !asked.some((q) => qualificationApplies(q, r.category))) : [];
@@ -429,7 +490,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     warnings.push({ detail: `requirements: ${asked.join(', ')} ${asked.length === 1 ? 'does' : 'do'} not cover ${missed.map((r) => r.ref).sort(compareRefs).join(', ')}; add ${others.join(' and ')} to ask for ${missed.length === 1 ? 'its' : 'their'} automotive grade` });
   }
   if (v2) {
-    crossEntry(records, errors, warnings);
+    crossComponent(components, records, errors, warnings);
     alternatesAgree(statements, errors);
   }
   return { version: manifest.version, records, errors, gaps, warnings };
@@ -474,90 +535,63 @@ function groups<T>(records: readonly T[], key: (r: T) => string | null): Map<str
 }
 
 /**
- * Entries that name one part must describe one part (design D12). A field only
- * one of them states is missing data, which is the gap rule's business; a
- * field both state differently is an error, because the export would order one
- * of the two under both refdes.
+ * One part is one component (design D12): two that name one MPN, or one LCSC
+ * number, are one part written twice, whatever else they say. What is left to
+ * the entries of one component is the rating they draw and where they sit.
  */
-function crossEntry(records: readonly PartRecord[], errors: ManifestFinding[], warnings: ManifestFinding[]): void {
-  const bought = records.filter((r) => !r.noPart).sort((a, b) => compareRefs(a.ref, b.ref));
-  const parts = bought.filter((r) => r.mpn && !isPlaceholder(r.mpn));
-  // one part: the same MPN, or the same LCSC number where an MPN is missing to tell them apart
-  const oneMpn = [...groups(parts, (r) => mpnKey(r.mpn!)).values()].map((same) => ({ same, by: `MPN ${same[0]!.mpn}` }));
-  const oneLcsc = [...groups(bought, (r) => r.lcsc)].filter(([, same]) => same.some((r) => !parts.includes(r))).map(([lcsc, same]) => ({ same, by: `LCSC number ${lcsc}` }));
-  for (const { same, by } of [...oneMpn, ...oneLcsc]) {
-    if (same.length < 2) continue;
-    const agree = <T>(field: string, of: (r: PartRecord) => T | null | undefined, eq: (a: T, b: T) => boolean, show: (v: T) => string): void => {
-      const stating = same.flatMap((r) => {
-        const v = of(r);
-        return v === null || v === undefined ? [] : [{ ref: r.ref, v }];
-      });
-      const first = stating[0];
-      const other = first && stating.find((x) => !eq(first.v, x.v));
-      if (first && other) {
-        errors.push({
-          ref: other.ref,
-          detail: `${first.ref} and ${other.ref} are one part (${by}) but disagree on ${field}: ${show(first.v)} and ${show(other.v)}`,
-        });
-      }
-    };
-    const text = (v: string): string => v;
-    const exact = (a: string, b: string): boolean => a === b;
-    const list = (v: string[]): string => v.join(', ');
-    const sameSet = (a: string[], b: string[]): boolean => [...a].sort().join('\0') === [...b].sort().join('\0');
-    agree('manufacturer', (r) => r.manufacturer, sameManufacturer, text);
-    agree('category', (r) => r.category as string | null, exact, text);
-    agree(
-      'value',
-      (r) => {
-        const read = r.category ? ratingsInValue(r.category, r.value) : [];
-        return read.length ? { text: r.value, read } : null;
-      },
-      (a, b) => a.read.some((x) => b.read.some((y) => sameQuantity(x, y))),
-      (v) => v.text,
-    );
+function crossComponent(components: Readonly<Record<string, Component>>, records: readonly PartRecord[], errors: ManifestFinding[], warnings: ManifestFinding[]): void {
+  const bought = records.filter((r) => !r.noPart && r.component !== null && Object.hasOwn(components, r.component)).sort((a, b) => compareRefs(a.ref, b.ref));
+  const used = groups(bought, (r) => r.component);
+  const all = Object.entries(components).map(([id, c]) => ({ id, mpn: c.mpn && !isPlaceholder(c.mpn) ? c.mpn : null, users: used.get(id) ?? [] }));
+  const named = (c: (typeof all)[number]): string => `component "${c.id}"${c.users.length ? ` (${listRefs(c.users.map((r) => r.ref))})` : ''}`;
+  const about = (c: (typeof all)[number]): { ref?: string } => (c.users[0] ? { ref: c.users[0].ref } : {});
+
+  for (const c of all) {
+    if (!records.some((r) => r.component === c.id)) warnings.push({ detail: `${named(c)} is used by no entry; name it in an entry's "component", or remove it` });
+  }
+  for (const [a, b] of pairs(groups(all, (c) => c.mpn && mpnKey(c.mpn)))) {
+    errors.push({ ...about(b), detail: `${named(a)} and ${named(b)} are one part (MPN ${a.mpn}); keep one and name it in every entry` });
+  }
+  // JLCPCB places by the LCSC number and ignores the MPN: one number on two parts orders one of them twice (#535)
+  for (const [a, b] of pairs(groups(all, (c) => c.users.find((r) => r.lcsc)?.lcsc ?? null))) {
+    if (a.mpn && b.mpn && mpnKey(a.mpn) === mpnKey(b.mpn)) continue; // said above
+    const lcsc = a.users[0]!.lcsc;
+    errors.push({
+      ...about(b),
+      detail: a.mpn && b.mpn
+        ? `${named(a)} and ${named(b)} have the same LCSC number ${lcsc} but different MPNs, ${a.mpn} and ${b.mpn}; JLCPCB would place one part on both`
+        : `${named(a)} and ${named(b)} have the same LCSC number ${lcsc}, so they are one part; keep one and name it in every entry`,
+    });
+  }
+  for (const [a, b] of pairs(groups(all, (c) => c.mpn && lookalikeKey(c.mpn)))) {
+    if (mpnKey(a.mpn!) === mpnKey(b.mpn!)) continue;
+    warnings.push({ ...about(b), detail: `${named(a)} and ${named(b)} have MPNs that differ only in O/0 or I/1/L; check neither is a typo` });
+  }
+
+  for (const [id, same] of used) {
+    const rated = same.flatMap((r) => {
+      const read = r.category ? ratingsInValue(r.category, r.value) : [];
+      return read.length ? [{ r, read }] : [];
+    });
+    const odd = rated.find((x) => !x.read.some((v) => rated[0]!.read.some((w) => sameQuantity(v, w))));
+    if (odd) errors.push({ ref: odd.r.ref, detail: `${rated[0]!.r.ref} and ${odd.r.ref} are one part (component "${id}") but have the values ${rated[0]!.r.value} and ${odd.r.value}; give one of them another component` });
+    const kinds = same.filter((r) => r.category);
+    const other = kinds.find((r) => r.category !== kinds[0]!.category);
+    if (other) errors.push({ ref: other.ref, detail: `${kinds[0]!.ref} and ${other.ref} are one part (component "${id}") but read as ${kinds[0]!.category} and ${other.category}; state its "category"` });
     // one part does go on two land patterns (hand-solder pads, a TO-220 standing or lying), and each is its own line on the JLCPCB file
     const placed = same.filter((r) => r.footprint);
     const apart = placed.find((r) => r.footprint !== placed[0]!.footprint);
-    if (apart) warnings.push({ ref: apart.ref, detail: `${placed[0]!.ref} and ${apart.ref} are one part (${by}) on two footprints, ${placed[0]!.footprint} and ${apart.footprint}; check that it fits both` });
-    for (const name of new Set(same.flatMap((r) => Object.keys(r.specs)))) agree(`specs.${name}`, (r) => r.specs[name], sameSpec, (v) => v.raw);
-    agree('tempRange', (r) => r.tempRange, sameSpec, (v) => v.raw);
-    agree('qualifications', (r) => (r.qualifications.length ? r.qualifications : null), sameSet, list);
-    agree('LCSC number', (r) => r.lcsc, exact, text);
-    for (const s of ['digikey', 'mouser']) agree(`${s} part number`, (r) => r.suppliers.find((x) => x.supplier === s)?.partNumber, exact, text);
-    agree(
-      'alternates',
-      (r) => (r.alternates.length ? r.alternates : null),
-      (a, b) => sameSet(a.map(alternateKey), b.map(alternateKey)),
-      (v) => v.map((a) => `${a.manufacturer} ${a.mpn}`).join('; '),
-    );
-  }
-
-  // JLCPCB places by the LCSC number and ignores the MPN: one number on two MPNs orders one of them twice (#535)
-  for (const [lcsc, same] of groups(parts, (r) => r.lcsc)) {
-    const other = same.find((r) => mpnKey(r.mpn!) !== mpnKey(same[0]!.mpn!));
-    if (other) {
-      errors.push({
-        ref: other.ref,
-        detail: `${same[0]!.ref} (${same[0]!.mpn}) and ${other.ref} (${other.mpn}) have the same LCSC number ${lcsc} but different MPNs; JLCPCB would place one part on both`,
-      });
-    }
-  }
-
-  for (const alike of groups(parts, (r) => lookalikeKey(r.mpn!)).values()) {
-    const other = alike.find((r) => mpnKey(r.mpn!) !== mpnKey(alike[0]!.mpn!));
-    if (other) {
-      warnings.push({
-        ref: other.ref,
-        detail: `${alike[0]!.ref} (${alike[0]!.mpn}) and ${other.ref} (${other.mpn}) have MPNs that differ only in O/0 or I/1/L; check neither is a typo`,
-      });
-    }
+    if (apart) warnings.push({ ref: apart.ref, detail: `${placed[0]!.ref} and ${apart.ref} are one part (component "${id}") on two footprints, ${placed[0]!.footprint} and ${apart.footprint}; check that it fits both` });
   }
 }
+
+/** The first of each group with every other member of it. */
+const pairs = <T>(m: Map<string, T[]>): [T, T][] => [...m.values()].flatMap(([first, ...rest]) => rest.map((r): [T, T] => [first!, r]));
 
 /** What one place in the manifest says about one maker's part. */
 interface Statement {
   ref: string;
+  component: string;
   /** How to name it: the alternate, or the part itself. */
   name: string;
   alternate: boolean;
@@ -568,12 +602,15 @@ interface Statement {
 }
 
 /**
- * An alternate named in two entries, or named in one and used as the part in
- * another, has one set of ratings. Ratings under different conditions, or a
+ * An alternate named on two components, or named on one and itself
+ * another component, has one set of ratings. Ratings under different conditions, or a
  * tolerance whose percentage is unknown, do not contradict each other. Two
- * entries for one part are `crossEntry`'s business.
+ * components for one part are `crossComponent`'s business, and the entries of
+ * one component state it once.
  */
-function alternatesAgree(statements: readonly Statement[], errors: ManifestFinding[]): void {
+function alternatesAgree(all: readonly Statement[], errors: ManifestFinding[]): void {
+  const first = new Map<string, string>();
+  const statements = all.filter((s) => (first.get(s.component) ?? (first.set(s.component, s.ref), s.ref)) === s.ref);
   const apart = (a: SpecValue, b: SpecValue): boolean => sameConditions(a, b) && (a.value === undefined) === (b.value === undefined) && !sameSpec(a, b);
   for (const same of groups(statements, (s) => s.key).values()) {
     const seen = new Set<string>();

@@ -6,6 +6,7 @@ import { parseManifest } from '../src/kicad/parts/manifest.js';
 import { manifestRows } from '../src/kicad/parts/rows.js';
 import { renderManifest } from '../src/kicad/parts/render.js';
 import { buildExport, parseBom, SUPPLIERS, type BomRow } from '../src/kicad/bom-export.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D8 and D19: one text and one hash per
 // content, and order lines derived from the entries.
@@ -32,27 +33,32 @@ describe('canonical JSON (RFC 8785)', () => {
 const DOC = {
   version: 2,
   parts: [
-    { verified: true, ref: 'R10', specs: { power: '0.1W', resistance: '10k', zz: '1' }, value: '10k', verification: { web: 1 }, odd: { b: 1, a: 2 } },
-    { value: '1uF', ref: 'C1', mpn: 'X', category: 'capacitor' },
-    { ref: 'R2', value: '1k' },
+    { ref: 'R10', value: '10k', component: 'Z', odd: { b: 1, a: 2 }, dnp: false },
+    { value: '1uF', ref: 'C1', component: 'A' },
+    { ref: 'R2', value: '1k', component: 'Z' },
   ],
+  components: {
+    Z: { verified: true, specs: { power: '0.1W', resistance: '10k', zz: '1' }, mpn: 'X', category: 'resistor' },
+    A: { mpn: 'Y', category: 'capacitor' },
+  },
   $schema: './s.json',
 };
 
 describe('the manifest text every writer writes', () => {
-  it('puts keys, specs and entries in one order, and loses nothing', () => {
+  it('puts keys, specs, components and entries in one order, and loses nothing', () => {
     const text = formatManifest(JSON.stringify(DOC));
     const out = JSON.parse(text);
-    expect(Object.keys(out)).toEqual(['$schema', 'version', 'parts']);
+    expect(Object.keys(out)).toEqual(['$schema', 'version', 'components', 'parts']);
+    expect(Object.keys(out.components)).toEqual(['A', 'Z']);
     expect(out.parts.map((p: { ref: string }) => p.ref)).toEqual(['C1', 'R2', 'R10']);
-    expect(Object.keys(out.parts[2])).toEqual(['ref', 'value', 'specs', 'verified', 'verification', 'odd']);
-    expect(Object.keys(out.parts[0])).toEqual(['ref', 'category', 'mpn', 'value']);
-    expect(Object.keys(out.parts[2].specs)).toEqual(['resistance', 'power', 'zz']);
+    expect(Object.keys(out.parts[2])).toEqual(['ref', 'component', 'value', 'dnp', 'odd']);
+    expect(Object.keys(out.components.Z)).toEqual(['category', 'mpn', 'specs', 'verified']);
+    expect(Object.keys(out.components.Z.specs)).toEqual(['resistance', 'power', 'zz']);
     expect(out).toEqual({ ...DOC, parts: [DOC.parts[1], DOC.parts[2], DOC.parts[0]] });
     expect(text.endsWith('}\n')).toBe(true);
   });
-  it('orders specs by the stated category, or the one the refdes implies', () => {
-    const keys = (p: object) => Object.keys(JSON.parse(formatManifest(JSON.stringify({ version: 2, parts: [p] }))).parts[0].specs);
+  it('orders specs by the stated category, or the one the refdes that uses it implies', () => {
+    const keys = (p: object) => Object.keys((Object.values(JSON.parse(formatManifest(flatJson({ version: 2, parts: [p] }))).components)[0] as { specs: object }).specs);
     const specs = { tolerance: '20ppm', frequency: '16MHz', type: 'crystal' };
     expect(keys({ ref: 'X1', value: 'x', category: ' Crystal ', specs })).toEqual(['type', 'frequency', 'tolerance']);
     expect(keys({ ref: 'Y1', value: 'x', specs })).toEqual(['type', 'frequency', 'tolerance']);
@@ -70,16 +76,18 @@ describe('the manifest text every writer writes', () => {
 describe('the manifest hash', () => {
   const hash = (o: unknown, indent?: number) => parse(JSON.stringify(o, null, indent)).sha256;
   it('ignores key order and whitespace, and follows every value', () => {
-    const reordered = { parts: DOC.parts.map((p) => Object.fromEntries(Object.entries(p).reverse())), $schema: DOC.$schema, version: 2 };
+    const reordered = { components: DOC.components, parts: DOC.parts.map((p) => Object.fromEntries(Object.entries(p).reverse())), $schema: DOC.$schema, version: 2 };
     expect(hash(reordered, 4)).toBe(hash(DOC));
     expect(hash({ ...DOC, parts: [...DOC.parts.slice(0, 2), { ref: 'R2', value: '1.0k' }] })).not.toBe(hash(DOC));
     expect(hash({ ...DOC, parts: [DOC.parts[1], DOC.parts[0], DOC.parts[2]] })).not.toBe(hash(DOC));
   });
-  it('is in the version 2 render only', () => {
-    expect(renderManifest(parse(JSON.stringify(DOC)))).toContain(`(sha256 ${hash(DOC)})`);
-    const v1 = parse(JSON.stringify({ ...DOC, version: 1 }));
-    expect(v1.sha256).toBeUndefined();
-    expect(renderManifest(v1)).not.toContain('sha256');
+  it('is a version 2 manifest\'s only, and not in the render, which a change to data it does not show must not make stale', () => {
+    const m = parse(JSON.stringify(DOC));
+    expect(m.sha256).toBe(hash(DOC));
+    expect(parse(JSON.stringify({ ...DOC, version: 1 })).sha256).toBeUndefined();
+    const dry = parse(JSON.stringify({ ...DOC, components: { ...DOC.components, A: { ...DOC.components.A, msl: '3' } } }));
+    expect(dry.sha256).not.toBe(m.sha256);
+    expect(renderManifest(dry)).toBe(renderManifest(m));
   });
 });
 
@@ -87,7 +95,7 @@ describe('order lines', () => {
   const opts = { boards: 1, spares: 0, includeUnverified: false };
   const row = (ref: string, mpn: string, extra: object = {}) => ({ ref, value: '10k', footprint: 'R:R_0603', manufacturer: 'TI', mpn, verified: true, ...extra });
   const build = (parts: object[], supplier: (typeof SUPPLIERS)[number], identity = PART_IDENTITY) => {
-    const m = parse(JSON.stringify({ version: 2, parts }));
+    const m = parse(flatJson({ version: 2, parts }));
     return { m, rows: manifestRows(m), res: buildExport(manifestRows(m), supplier, { ...opts, identity }) };
   };
 
@@ -102,13 +110,13 @@ describe('order lines', () => {
     const md = renderManifest(m);
     expect(md).toContain('| Alternates | DNP |');
     expect(parseBom(md)).toEqual(rows);
-    expect(renderManifest(parse(JSON.stringify({ version: 2, parts: [row('R5', 'RC1'), row('R6', 'RC1', { dnp: false })] })))).not.toContain('DNP');
+    expect(renderManifest(parse(flatJson({ version: 2, parts: [row('R5', 'RC1'), row('R6', 'RC1', { dnp: false })] })))).not.toContain('DNP');
   });
 
   it('is a well-formed table with and without the DNP column, flags and substitutions included', () => {
     for (const dnp of [true, false]) {
       const parts = [row('R5', 'RC1', { dnp }), { ref: 'X1', value: 'x' }, { ref: 'C1', value: '1uF', suppliers: [{ supplier: 'lcsc', partNumber: 'C1' }] }, { ref: 'C2', value: '1uF', mpn: 'M', suppliers: [{ supplier: 'lcsc', partNumber: 'C77' }] }];
-      const md = renderManifest(parse(JSON.stringify({ version: 2, parts, substitutions: [{ ref: 'R5', wanted: 'a', chosen: 'b', reason: 'c' }] })));
+      const md = renderManifest(parse(flatJson({ version: 2, parts, substitutions: [{ ref: 'R5', wanted: 'a', chosen: 'b', reason: 'c' }] })));
       const table = md.slice(0, md.indexOf('## Substitutions')).split('\n').filter((l) => l.startsWith('|'));
       expect(new Set(table.map((l) => l.split('|').length)), `dnp ${dnp}`).toEqual(new Set([dnp ? 14 : 13]));
       expect(md).not.toMatch(/null|undefined/);

@@ -201,7 +201,7 @@ copperhead export bom --supplier mouser --allow-incomplete
 
 Writes `outputs/<supplier>-bom.csv` in the supplier's upload format. Deterministic, LLM-free, network-free. Parts come from `docs/parts.intent.json` when it exists (BOM.md must be its render), otherwise from `docs/BOM.md` with a note suggesting `parts import`. It refuses while BOM.md drifts.
 
-With a version 2 manifest the export also checks part data: wrong data (an unreadable rating, a malformed LCSC number, a category that does not fit the refdes, an unknown key) always refuses; a missing required field (manufacturer, a supplier part number, an alternate or `singleSource`, each spec the category requires) refuses unless `--allow-incomplete` is given, which exports with one `INCOMPLETE` warning per gap. `--json` adds the structured part records.
+With a version 2 manifest the export also checks part data: wrong data (an unreadable rating, a malformed LCSC number, a category that does not fit the refdes, an unknown key, one MPN on two components) always refuses; a missing required field (a component, its manufacturer, a supplier part number, an alternate or `singleSource`, each spec the category requires) refuses unless `--allow-incomplete` is given, which exports with one `INCOMPLETE` warning per gap. `--json` adds the structured part records.
 
 | Option | Meaning |
 | --- | --- |
@@ -226,12 +226,12 @@ copperhead parts schema
 
 LLM-free and network-free.
 
-- `import` converts `docs/BOM.md`, or a version 1 manifest, into a version 2 `docs/parts.intent.json` and re-renders BOM.md. It reads ratings only where the reading is unambiguous and lists what it left for you; it splits grouped refdes rows, so DigiKey and Mouser orders now count every part in them (a `BOM.md` export counts `C5-C8` as one part); otherwise it checks, before writing, that every supplier export orders exactly what it did before. It stops and writes nothing on an unreadable or repeated refdes, refuses to replace a version 2 or unreadable manifest without `--force`, and keeps the files it replaces under `.copperhead/backups/<time>/`. `--dry-run` prints the manifest and writes nothing.
+- `import` converts `docs/BOM.md`, or a version 1 manifest, into a version 2 `docs/parts.intent.json` and re-renders BOM.md. It reads ratings only where the reading is unambiguous and lists what it left for you; it splits grouped refdes rows, so DigiKey and Mouser orders now count every part in them (a `BOM.md` export counts `C5-C8` as one part); otherwise it checks, before writing, that every supplier export orders exactly what it did before. Rows with one MPN become one component. It stops and writes nothing on an unreadable or repeated refdes, or when rows with one MPN disagree on the maker, LCSC number or value, refuses to replace a version 2 or unreadable manifest without `--force`, and keeps the files it replaces under `.copperhead/backups/<time>/`. `--dry-run` prints the manifest and writes nothing.
 - `check` lists shape findings, part-data errors and missing required fields. Exit `0` when there are none, `1` otherwise.
 - `render` rewrites BOM.md from the manifest (backing up a hand-edited one) and leaves an up-to-date BOM.md alone.
 - `schema` prints the JSON Schema of a version 2 manifest. It needs no project; see [The parts manifest](/reference/parts-manifest/#checking-it-in-your-editor).
 
-`copperhead check` also compares a version 2 manifest with the schematic: which parts are fitted and in the BOM, the symbol's MPN, manufacturer and LCSC fields, symbol pins against footprint pads, and a stated case size. A difference is drift, and `export bom` refuses until it is settled.
+`copperhead check` also compares a version 2 manifest with the schematic: which parts are fitted and in the BOM, the symbol's MPN, manufacturer and LCSC fields, symbol pins against footprint pads, a stated pin map, and a stated case size. A difference is drift, and `export bom` refuses until it is settled.
 
 ## `copperhead pcb diff`
 

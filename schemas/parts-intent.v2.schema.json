@@ -65,9 +65,19 @@
         }
       }
     },
+    "components": {
+      "type": "object",
+      "description": "Every part used, once each, by an id the entries name; the part number makes a good id",
+      "propertyNames": {
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/component"
+      }
+    },
     "parts": {
       "type": "array",
-      "description": "One entry per refdes",
+      "description": "One entry per refdes: where a part goes",
       "items": {
         "$ref": "#/$defs/part"
       }
@@ -126,6 +136,70 @@
             "R12"
           ]
         },
+        "component": {
+          "type": "string",
+          "description": "The part fitted here, by its id in \"components\"; left out only for a board feature (noPart)",
+          "examples": [
+            "RC0603FR-0710KL"
+          ],
+          "pattern": "\\S"
+        },
+        "value": {
+          "type": "string",
+          "description": "The component value as drawn on the schematic; never a description",
+          "examples": [
+            "10k",
+            "STM32F103C8T6"
+          ]
+        },
+        "group": {
+          "type": "string",
+          "description": "The SUBSYSTEMS.md heading this part belongs to"
+        },
+        "libId": {
+          "type": "string",
+          "description": "The KiCad symbol",
+          "examples": [
+            "Device:R"
+          ]
+        },
+        "footprint": {
+          "type": "string",
+          "description": "The KiCad footprint",
+          "examples": [
+            "Resistor_SMD:R_0603_1608Metric"
+          ]
+        },
+        "package": {
+          "type": "string",
+          "description": "A passive's package, instead of libId and footprint",
+          "examples": [
+            "0603",
+            "SOD-123"
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "description": "Why this part, here"
+        },
+        "dnp": {
+          "type": "boolean",
+          "description": "Not fitted: kept in the manifest, ordered nowhere; the schematic symbol must say the same"
+        },
+        "offBoard": {
+          "type": "boolean",
+          "description": "Bought, but not placed on the board (a battery with leads, a cable)"
+        },
+        "noPart": {
+          "type": "boolean",
+          "description": "On the board, with nothing to buy (a mounting hole, a fiducial)"
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
         "category": {
           "description": "What kind of part this is; may be left out when the refdes says so (R, C, L, D, Q, U...)",
           "anyOf": [
@@ -173,40 +247,6 @@
           "description": "The manufacturer part number, exactly as ordered",
           "examples": [
             "RC0603FR-0710KL"
-          ]
-        },
-        "value": {
-          "type": "string",
-          "description": "The component value as drawn on the schematic; never a description",
-          "examples": [
-            "10k",
-            "STM32F103C8T6"
-          ]
-        },
-        "group": {
-          "type": "string",
-          "description": "The SUBSYSTEMS.md heading this part belongs to"
-        },
-        "libId": {
-          "type": "string",
-          "description": "The KiCad symbol",
-          "examples": [
-            "Device:R"
-          ]
-        },
-        "footprint": {
-          "type": "string",
-          "description": "The KiCad footprint",
-          "examples": [
-            "Resistor_SMD:R_0603_1608Metric"
-          ]
-        },
-        "package": {
-          "type": "string",
-          "description": "A passive's package, instead of libId and footprint",
-          "examples": [
-            "0603",
-            "SOD-123"
           ]
         },
         "suppliers": {
@@ -447,71 +487,23 @@
             }
           }
         },
-        "rationale": {
-          "type": "string",
-          "description": "Why this part"
-        },
         "verified": {
           "type": "boolean",
           "description": "The part number was checked against a datasheet; false renders it UNVERIFIED"
-        },
-        "dnp": {
-          "type": "boolean",
-          "description": "Not fitted: kept in the manifest, ordered nowhere; the schematic symbol must say the same"
-        },
-        "offBoard": {
-          "type": "boolean",
-          "description": "Bought, but not placed on the board (a battery with leads, a cable)"
-        },
-        "noPart": {
-          "type": "boolean",
-          "description": "On the board, with nothing to buy (a mounting hole, a fiducial)"
-        },
-        "verification": {
-          "description": "Reserved"
         }
       },
       "allOf": [
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([cC][aA][pP][aA][cC][iI][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([cC])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([cC][aA][pP][aA][cC][iI][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -532,44 +524,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([rR][eE][sS][iI][sS][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([rR]|[rR][nN])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([rR][eE][sS][iI][sS][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -590,44 +553,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([iI][nN][dD][uU][cC][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([lL])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([iI][nN][dD][uU][cC][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -648,44 +582,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([fF][eE][rR][rR][iI][tT][eE])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([fF][bB])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([fF][eE][rR][rR][iI][tT][eE])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -706,44 +611,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([dD][iI][oO][dD][eE])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([dD])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([dD][iI][oO][dD][eE])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -764,44 +640,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([lL][eE][dD])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([lL][eE][dD])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([lL][eE][dD])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -822,44 +669,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([tT][rR][aA][nN][sS][iI][sS][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([qQ])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([tT][rR][aA][nN][sS][iI][sS][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -880,44 +698,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([iI][cC])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([uU]|[iI][cC])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([iI][cC])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -938,44 +727,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([cC][rR][yY][sS][tT][aA][lL])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([yY])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([cC][rR][yY][sS][tT][aA][lL])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -996,44 +756,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([oO][sS][cC][iI][lL][lL][aA][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([oO][sS][cC])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([oO][sS][cC][iI][lL][lL][aA][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1054,44 +785,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([cC][oO][nN][nN][eE][cC][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([jJ]|[pP]|[cC][nN]|[cC][oO][nN]|[uU][sS][bB])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([cC][oO][nN][nN][eE][cC][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1112,44 +814,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([sS][wW][iI][tT][cC][hH])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([sS][wW]|[sS]|[bB][tT][nN])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([sS][wW][iI][tT][cC][hH])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1170,44 +843,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([rR][eE][lL][aA][yY])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([kK])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([rR][eE][lL][aA][yY])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1228,44 +872,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([fF][uU][sS][eE])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([fF])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([fF][uU][sS][eE])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1286,44 +901,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([tT][hH][eE][rR][mM][iI][sS][tT][oO][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([rR][tT]|[tT][hH])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([tT][hH][eE][rR][mM][iI][sS][tT][oO][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1402,44 +988,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([bB][uU][zZ][zZ][eE][rR])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([bB][zZ]|[lL][sS])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([bB][uU][zZ][zZ][eE][rR])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1460,44 +1017,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([bB][aA][tT][tT][eE][rR][yY])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([bB][tT]|[bB][aA][tT])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([bB][aA][tT][tT][eE][rR][yY])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -1547,44 +1075,15 @@
         },
         {
           "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "category"
-                ],
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "pattern": "^\\s*([mM][eE][cC][hH][aA][nN][iI][cC][aA][lL])\\s*$"
-                  }
-                }
-              },
-              {
-                "anyOf": [
-                  {
-                    "not": {
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  },
-                  {
-                    "properties": {
-                      "category": {
-                        "type": "string",
-                        "pattern": "^\\s*$"
-                      }
-                    }
-                  }
-                ],
-                "properties": {
-                  "ref": {
-                    "type": "string",
-                    "pattern": "^\\s*([hH]|[mM][hH]|[fF][iI][dD]|[tT][pP])\\d"
-                  }
-                }
+            "required": [
+              "category"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "pattern": "^\\s*([mM][eE][cC][hH][aA][nN][iI][cC][aA][lL])\\s*$"
               }
-            ]
+            }
           },
           "then": {
             "properties": {
@@ -2275,9 +1774,9 @@
         },
         "vgsTh": {
           "type": "string",
-          "description": "Gate threshold voltage; required for n-mosfet, p-mosfet",
+          "description": "Gate threshold voltage, written with its drain current; required for n-mosfet, p-mosfet",
           "examples": [
-            "1.5V"
+            "1.5V @ 250uA"
           ]
         },
         "hfe": {
@@ -2533,15 +2032,6 @@
             "2mm"
           ]
         },
-        "gender": {
-          "type": "string",
-          "description": "Gender (male, female, hermaphroditic); required",
-          "examples": [
-            "male",
-            "female",
-            "hermaphroditic"
-          ]
-        },
         "orientation": {
           "type": "string",
           "description": "Orientation (vertical, right-angle); required",
@@ -2569,6 +2059,15 @@
           "description": "AC voltage rating; optional",
           "examples": [
             "250Vac"
+          ]
+        },
+        "gender": {
+          "type": "string",
+          "description": "Gender (male, female, hermaphroditic); optional",
+          "examples": [
+            "male",
+            "female",
+            "hermaphroditic"
           ]
         },
         "plating": {
@@ -2725,7 +2224,7 @@
         },
         "current": {
           "type": "string",
-          "description": "Rated (or hold) current; required",
+          "description": "Rated current; required for fuse",
           "examples": [
             "500mA"
           ]
@@ -2759,11 +2258,18 @@
             "50A"
           ]
         },
+        "holdCurrent": {
+          "type": "string",
+          "description": "Hold current, written with its temperature; required for resettable",
+          "examples": [
+            "500mA @ 23°C"
+          ]
+        },
         "tripCurrent": {
           "type": "string",
-          "description": "Trip current; required for resettable",
+          "description": "Trip current, written with its temperature; required for resettable",
           "examples": [
-            "1A"
+            "1A @ 23°C"
           ]
         },
         "i2t": {

@@ -10,7 +10,7 @@ import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { lcscNumber, orderableMpn } from '../bom-export.js';
 import type { FootprintResolver } from '../footprints.js';
 import type { SchematicSymbol } from '../sexp.js';
-import { checkPartData, type PartRecord } from './data.js';
+import { checkPartData, listRefs, type PartRecord } from './data.js';
 import { mpnKey, sameManufacturer } from './manufacturers.js';
 import { MANIFEST_FILENAME, type PartsManifest } from './manifest.js';
 import { checkPinsAgainstPads } from './pads.js';
@@ -58,6 +58,28 @@ function caseFits(stated: string, fp: { imperial?: string; metric: string }): bo
   return height === undefined ? size === (fp.imperial ?? fp.metric) : size === fp.metric;
 }
 
+/** A transistor terminal by the names symbols and datasheets give it, or null for a name that is not one. */
+const terminal = (name: string): string | null => /^(?:(G)(?:ATE)?|(S)(?:OURCE)?|(D)(?:RAIN)?|(B)(?:ASE)?|(C)(?:OLLECTOR)?|(E)(?:MITTER)?)\d*$/i.exec(name.trim())?.slice(1).find(Boolean)?.toUpperCase() ?? null;
+
+/**
+ * The stated pin map (from the datasheet) against the pins of the drawn
+ * symbol: the check that catches a SOT-23 with two pins swapped. The pads it
+ * lands on are the pin-to-pad check's; `compared` is false when the symbol's
+ * names say nothing of terminals.
+ */
+export function pinMapAgainst(pinMap: string, pinNames: Readonly<Record<string, string>>): { swapped: string[]; compared: boolean } {
+  const swapped: string[] = [];
+  let compared = false;
+  for (const [pin, role] of pinMap.split(',').map((p) => p.split('=') as [string, string])) {
+    const mine = terminal(role);
+    const theirs = Object.hasOwn(pinNames, pin) ? terminal(pinNames[pin]!) : null;
+    if (!mine || !theirs) continue;
+    compared = true;
+    if (mine !== theirs) swapped.push(`pin ${pin} is ${mine}, not ${theirs}`);
+  }
+  return { swapped, compared };
+}
+
 const EDIT = `the manifest is the source; edit the symbol, or ${MANIFEST_FILENAME} if the symbol is right`;
 
 function compareOne(rec: PartRecord, sym: SchematicSymbol): Disagreement[] {
@@ -102,14 +124,28 @@ export async function schematicAgreement(
   const byRef = new Map<string, SchematicSymbol[]>();
   for (const s of symbols) byRef.set(s.ref, [...(byRef.get(s.ref) ?? []), s]);
   let resolver: FootprintResolver | null = null;
+  const unchecked = new Map<string, string[]>(); // footprint library → the refdes whose footprint from it is not installed
   for (const rec of checkPartData(manifest).records) {
     const units = byRef.get(rec.ref);
     if (!units) continue; // a missing refdes is the BOM.md comparison's to report
     const found = new Map(units.flatMap((u) => compareOne(rec, u)).map((d) => [`${d.claim}\n${d.actual}`, d]));
     mismatches.push(...found.values());
     const pins = new Set(units.flatMap((u) => u.pins));
+    const pinMap = rec.specs.pinMap?.text;
+    if (pinMap && pins.size) {
+      const { swapped, compared } = pinMapAgainst(pinMap, Object.assign({}, ...units.map((u) => u.pinNames)) as Record<string, string>);
+      if (swapped.length) mismatches.push({ doc: MANIFEST_FILENAME, claim: `${rec.ref} pinMap ${pinMap}`, actual: `${rec.ref} symbol ${units[0]!.libId} disagrees: ${swapped.join(', ')}; check the datasheet, then choose the symbol drawn that way or correct specs.pinMap` });
+      else if (!compared) notes.push(`${rec.ref}: pinMap not checked: symbol ${units[0]!.libId} does not name its pins by terminal`);
+    }
     if (!rec.footprint || !pins.size) continue;
     resolver ??= await footprints();
+    const installed = await resolver.resolve(rec.footprint);
+    if (!installed.ok) {
+      // a machine without the library (a CI runner) cannot run the check, and must not look like a pass
+      const lib = rec.footprint.split(':')[0]!;
+      unchecked.set(lib, [...(unchecked.get(lib) ?? []), rec.ref]);
+      continue;
+    }
     const pads = await checkPinsAgainstPads(
       { ref: rec.ref, footprint: rec.footprint, symbolPins: pins, where: `change the symbol or the footprint, and ${MANIFEST_FILENAME} with it` },
       resolver,
@@ -117,5 +153,6 @@ export async function schematicAgreement(
     if (pads.finding) mismatches.push({ doc: MANIFEST_FILENAME, claim: `${rec.ref} footprint ${rec.footprint} fits its symbol`, actual: pads.finding });
     if (pads.warning) notes.push(pads.warning);
   }
+  for (const [lib, refs] of unchecked) notes.push(`pads not checked: ${refs.length === 1 ? 'the footprint' : 'footprints'} from library ${lib} not installed here (${listRefs(refs)})`);
   return { mismatches, notes };
 }

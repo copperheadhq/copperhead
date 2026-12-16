@@ -3,17 +3,18 @@ import { parseManifest, type PartsManifest } from '../src/kicad/parts/manifest.j
 import { checkPartData } from '../src/kicad/parts/data.js';
 import { renderManifest } from '../src/kicad/parts/render.js';
 import { manifestRows } from '../src/kicad/parts/rows.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs: the version 2 manifest. Shape (JSON types) is
 // parsed; meaning (categories, suppliers, specs, completeness) is judged by
 // checkPartData. And a version 1 manifest must be untouched by all of it.
 
 function parse(obj: unknown): PartsManifest {
-  const { manifest, findings } = parseManifest(JSON.stringify(obj));
+  const { manifest, findings } = parseManifest(flatJson(obj));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return manifest;
 }
-const shapeOf = (obj: unknown): string[] => parseManifest(JSON.stringify(obj)).findings.map((f) => f.detail);
+const shapeOf = (obj: unknown): string[] => parseManifest(flatJson(obj)).findings.map((f) => f.detail);
 
 /** A complete version 2 capacitor: the baseline every test below perturbs one field of. */
 const CAP = {
@@ -157,9 +158,9 @@ describe('version 2 part data errors (wrong data)', () => {
     expect(errorsOf({ ...CAP, singleSource: 'only one maker' })).toEqual([expect.stringMatching(/"singleSource" says there is no alternate/)]);
   });
 
-  it('refuses suppliers or a manufacturer on a board feature', () => {
+  it('refuses a component on a board feature', () => {
     expect(errorsOf({ ref: 'H1', value: 'M3', footprint: 'L:H', noPart: true, suppliers: [{ supplier: 'lcsc', partNumber: 'C1' }] })).toEqual([
-      expect.stringMatching(/"noPart" is true but the entry names suppliers/),
+      'H1: "noPart" is true but the entry names component "H1"; a board feature has nothing to buy',
     ]);
   });
 });
@@ -200,8 +201,8 @@ describe('version 2 completeness (missing data)', () => {
 
   it('reports one gap per missing thing, every part, in manifest order', () => {
     const gaps = gapsOf({ ref: 'R1', value: '10k' }, { ref: 'C2', value: '1uF', category: 'capacitor' });
-    expect(gaps.filter((g) => g.startsWith('R1:'))).toHaveLength(5 + 5); // mpn, manufacturer, footprint, suppliers, alternates + 5 specs
-    expect(gaps.filter((g) => g.startsWith('C2:'))).toHaveLength(5 + 4);
+    expect(gaps.filter((g) => g.startsWith('R1:'))).toHaveLength(5 + 4); // mpn, manufacturer, footprint, suppliers, alternates + 4 specs; its value gives the resistance
+    expect(gaps.filter((g) => g.startsWith('C2:'))).toHaveLength(5 + 3);
     expect(gaps.findIndex((g) => g.startsWith('C2:'))).toBeGreaterThan(gaps.findLastIndex((g) => g.startsWith('R1:')));
   });
 });

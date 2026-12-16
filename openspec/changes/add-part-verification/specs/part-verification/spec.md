@@ -82,7 +82,7 @@ Package SHALL be comparable only when the footprint name yields an EIA case by t
 
 ### Requirement: Verdicts are a pure function of recorded inputs
 
-Verdicts SHALL depend only on the facts, the manifest entry, the policy (`version` and the SHA-256 of the canonical form of the registry rules, unit, manufacturer and mapping tables) and `asOf`. `asOf` SHALL be the run start in RFC 3339 UTC, recorded, and replaceable only by `--as-of`. Retries, rate limiting and timing SHALL NOT affect verdicts. A lifecycle fact older than the policy's lifecycle age at `asOf` SHALL be unknown with reason `stale`.
+Verdicts SHALL depend only on the facts, the resolved component, the policy (`version` and the SHA-256 of the canonical form of the registry rules, unit, manufacturer and mapping tables) and `asOf`. `asOf` SHALL be the run start in RFC 3339 UTC, recorded, and replaceable only by `--as-of`. Retries, rate limiting and timing SHALL NOT affect verdicts. A lifecycle fact older than the policy's lifecycle age at `asOf` SHALL be unknown with reason `stale`.
 
 #### Scenario: Retries do not change a verdict
 
@@ -100,16 +100,35 @@ Every final response, including non-2xx, SHALL be stored byte-for-byte as decode
 
 ### Requirement: The committed verification record
 
-`parts verify` SHALL write `docs/parts.verification.json` (unless `--dry-run`), holding `records` and `acceptances`: one record per checked entry and alternate, carrying the entry digest, policy, `asOf`, tool version, lookups, facts, per-field verdicts, status and reasons. A source whose terms forbid disclosure (digikey) SHALL commit locators, hashes and verdicts without raw or parsed values. The manifest SHALL NOT be modified by verification.
+`parts verify` SHALL write `docs/parts.verification.json` (unless `--dry-run`), holding `records` and `acceptances`: one record per checked component and alternate, carrying the input digest, policy, `asOf`, tool version, lookups, facts, per-field verdicts, status and reasons. A source whose terms forbid disclosure (digikey) SHALL commit locators, hashes and verdicts without raw or parsed values. The manifest SHALL NOT be modified by verification.
 
 #### Scenario: DigiKey values stay local
 
 - **WHEN** a part is verified at digikey
 - **THEN** its committed facts carry source, field, locator and evidence hash and no `raw` or `value`, and the local store holds the response
 
+### Requirement: One record per component, digested over what was verified
+
+A record SHALL belong to a component, and a ref's status SHALL be its component's. The input digest SHALL cover exactly the resolved fields the verdicts read (category, manufacturer, MPN, specs including one read from `value`, supplier numbers, the case the footprint gives; for an alternate its identity and specs) and nothing else. `parts verify` and `parts accept` SHALL take refs or component ids and name both.
+
+#### Scenario: Editing the rationale leaves the record current
+
+- **WHEN** C5's component is CONFLICT and C5's `rationale` or `group` is then edited
+- **THEN** the record is still current, `check` exits 1 and `export bom` refuses
+
+#### Scenario: Changing the value makes the record stale
+
+- **WHEN** R1 was VERIFIED with its resistance read from value `10k` and the value is edited to `22k`
+- **THEN** the record is stale and R1 does not count as verified
+
+#### Scenario: Forty capacitors are looked up once
+
+- **WHEN** C1 to C40 share one component and `parts verify` runs against one source
+- **THEN** the component is looked up once there and has one record
+
 ### Requirement: The record is readable and canonically hashed
 
-The record file SHALL be written pretty-printed with a fixed key order, records in natural refdes order with each alternate after its entry, and acceptances in the order added. Its hash SHALL be the SHA-256 of its RFC 8785 canonical form, never of the bytes on disk.
+The record file SHALL be written pretty-printed with a fixed key order, records in component id order with each alternate after its component, and acceptances in the order added. Its hash SHALL be the SHA-256 of its RFC 8785 canonical form, never of the bytes on disk.
 
 #### Scenario: Re-verifying one part gives a small diff
 
@@ -118,16 +137,16 @@ The record file SHALL be written pretty-printed with a fixed key order, records 
 
 ### Requirement: A partial run leaves other parts alone
 
-A run limited by refs or `--source` SHALL leave records of refs it did not check byte-identical. `parts verify` SHALL NOT write or remove acceptances.
+A run limited by refs or `--source` SHALL leave records of components it did not check byte-identical. `parts verify` SHALL NOT write or remove acceptances.
 
 #### Scenario: A partial run leaves other parts alone
 
-- **WHEN** `parts verify R3` runs against a record file that also holds C5
+- **WHEN** `parts verify R3` runs against a record file that also holds C5's component, which R3 does not use
 - **THEN** C5's record is byte-identical before and after
 
 ### Requirement: A partial run merges per source
 
-For a checked ref whose entry digest is unchanged, it SHALL replace a source's lookups and facts only when it got a final response (2xx or not-found) from that source for the part, SHALL keep the earlier lookups and facts of every other source, and SHALL name the kept sources in its output. For a checked ref whose entry digest changed, it SHALL keep no earlier lookups or facts and SHALL name the sources dropped. Verdicts and status SHALL be recomputed over the merged facts with the run's `asOf`.
+For a checked component whose input digest is unchanged, it SHALL replace a source's lookups and facts only when it got a final response (2xx or not-found) from that source for the part, SHALL keep the earlier lookups and facts of every other source, and SHALL name the kept sources in its output. For a checked component whose input digest changed, it SHALL keep no earlier lookups or facts and SHALL name the sources dropped. Verdicts and status SHALL be recomputed over the merged facts with the run's `asOf`.
 
 #### Scenario: Rerunning against another source does not clear a conflict
 
@@ -136,16 +155,16 @@ For a checked ref whose entry digest is unchanged, it SHALL replace a source's l
 
 ### Requirement: `parts accept` records a decision
 
-`parts accept <ref> <field> --source <id> --reason <text>` SHALL, offline, append `{ref, alternate?, field, source, entryDigest, factDigest, reason, acceptedAt}` to `acceptances` for a current mismatch, or `obsolete` lifecycle, of that field at that source; `factDigest` is the SHA-256 of the canonical `{source, field, raw}` of that fact. It SHALL exit 2 when the reason is empty, when there is no such mismatch or obsolete lifecycle, or when the field is `mpn` or `manufacturer`.
+`parts accept <ref> <field> --source <id> --reason <text>` SHALL, offline, append `{component, alternate?, field, source, inputDigest, factDigest, reason, acceptedAt}` to `acceptances` for a current mismatch, or `obsolete` lifecycle, of that field at that source; `factDigest` is the SHA-256 of the canonical `{source, field, raw}` of that fact. It SHALL exit 2 when the reason is empty, when there is no such mismatch or obsolete lifecycle, or when the field is `mpn` or `manufacturer`.
 
 #### Scenario: An identity mismatch cannot be accepted
 
 - **WHEN** `parts accept C5 mpn --source lcsc --reason "close enough"` runs
 - **THEN** it exits 2 and writes nothing
 
-### Requirement: Acceptances apply until their fact or entry changes
+### Requirement: Acceptances apply until their fact or input changes
 
-A mismatch or obsolete lifecycle matched by an acceptance with equal entry digest and fact digest SHALL be marked accepted, SHALL NOT make the part CONFLICT, and SHALL be listed with its reason by `parts verify`, `check` and `export bom --json`. An acceptance whose entry digest or fact digest no longer matches SHALL be reported as lapsed, and the mismatch SHALL count again. For a source that commits `raw`, `check` SHALL recompute the fact digest from the committed `raw`.
+A mismatch or obsolete lifecycle matched by an acceptance with equal input digest and fact digest SHALL be marked accepted, SHALL NOT make the part CONFLICT, and SHALL be listed with its reason by `parts verify`, `check` and `export bom --json`. An acceptance whose input digest or fact digest no longer matches SHALL be reported as lapsed, and the mismatch SHALL count again. For a source that commits `raw`, `check` SHALL recompute the fact digest from the committed `raw`.
 
 #### Scenario: A catalog error is accepted
 
@@ -157,9 +176,9 @@ A mismatch or obsolete lifecycle matched by an acceptance with equal entry diges
 - **WHEN** C5's voltage mismatch at digikey was accepted and a later `parts verify` reads 10V from digikey
 - **THEN** the acceptance is reported as lapsed and C5 is CONFLICT
 
-#### Scenario: A changed entry reopens the acceptance
+#### Scenario: A changed part reopens the acceptance
 
-- **WHEN** C5's voltage mismatch was accepted and C5's manifest entry is then edited and verified again
+- **WHEN** C5's voltage mismatch was accepted and its component's `specs.voltage` is then edited and verified again
 - **THEN** the acceptance is reported as lapsed and does not cover the new record
 
 #### Scenario: An obsolete part with stock on hand
@@ -169,7 +188,7 @@ A mismatch or obsolete lifecycle matched by an acceptance with equal entry diges
 
 ### Requirement: `check` reads the record offline
 
-With `docs/parts.verification.json` present, `check` SHALL, without network: warn for a record whose entry digest differs from the current entry (stale; the part counts as unverified); recompute verdicts from committed facts and report an error when they differ under the same policy digest, or a warning naming the older policy when the policy differs; and exit 1 for a current record whose computed status is CONFLICT. An accepted mismatch SHALL NOT fail `check`.
+With `docs/parts.verification.json` present, `check` SHALL, without network: warn for a record whose input digest differs from the current one (stale; the part counts as unverified), saying so when that record was a CONFLICT; recompute verdicts from committed facts and report an error when they differ under the same policy digest, or a warning naming the older policy when the policy differs; and exit 1 for a current record whose computed status is CONFLICT. An accepted mismatch SHALL NOT fail `check`.
 
 #### Scenario: Part edited after verification
 

@@ -771,6 +771,7 @@ partsCmd
         console.log(`${res.errors.length} part data error(s) to fix before ordering:`);
         for (const e of res.errors) console.log(`  - ${e.detail}`);
       }
+      if (res.draftFindings.length) console.log(`${res.draftFindings.length} thing(s) draft_bom would ask for before a schematic is drafted from this manifest:\n${res.draftFindings.map((d) => `  - ${d}`).join('\n')}`);
       if (res.gaps.length) console.log(`${res.gaps.length} required field(s) still missing; \`copperhead parts check\` lists them (the export refuses until they are filled, or --allow-incomplete)`);
       process.exit(0);
     } catch (err) {

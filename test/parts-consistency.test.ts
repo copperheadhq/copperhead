@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseManifest, compareRefs, type PartsManifest } from '../src/kicad/parts/manifest.js';
 import { checkPartData, type PartDataReport } from '../src/kicad/parts/data.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D11 to D16: what the board needs, what an
 // alternate may differ in, and whether the entries agree with each other.
@@ -18,7 +19,7 @@ const specs = (extra: Obj): Obj => ({ ...(CAP.specs as Obj), ...extra });
 const alt = (extra: Obj): Obj => ({ ...CAP, alternates: [{ manufacturer: 'Murata', mpn: 'GRM', ...extra }] });
 
 function check(parts: Obj[], top: Obj = {}, version = 2): PartDataReport {
-  const { manifest, findings } = parseManifest(JSON.stringify({ version, ...top, parts }));
+  const { manifest, findings } = parseManifest(flatJson({ version, ...top, parts }));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return checkPartData(manifest as PartsManifest);
 }
@@ -99,57 +100,49 @@ describe('project requirements', () => {
   });
 });
 
-describe('entries for one part agree', () => {
+describe('one part is one component', () => {
   const C9: Obj = { ...CAP, ref: 'C9' };
-  it('two like entries are fine, however the same thing is written', () => {
-    expect(all(check([CAP, C9]))).toEqual(CLEAN);
-    const same = { ...C9, mpn: 'cl21b106 kayqnne', manufacturer: 'Samsung Electro-Mechanics', specs: specs({ capacitance: '10000nF', voltage: '25 V' }), alternates: [{ manufacturer: 'Murata Electronics', mpn: 'grm21bz71e106ke15l' }] };
-    expect(all(check([CAP, same]))).toEqual(CLEAN);
+  it('entries that name one component state it once, so they cannot disagree', () => {
+    const r = check([CAP, C9]);
+    expect(all(r)).toEqual(CLEAN);
+    expect(r.records.map((x) => [x.ref, x.component, x.mpn])).toEqual([['C5', 'CL21B106KAYQNNE', 'CL21B106KAYQNNE'], ['C9', 'CL21B106KAYQNNE', 'CL21B106KAYQNNE']]);
+  });
+
+  it('one fault in a part used many times is one finding', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...CAP, ref: `C${i + 1}`, specs: specs({ voltage: 'lots', tolerance: undefined }) }));
+    const r = all(check(many));
+    expect(r.errors).toEqual([expect.stringMatching(/^C1, C2, C3 and 37 more \(component "CL21B106KAYQNNE"\): specs\.voltage: /)]);
+    expect(r.gaps).toEqual([expect.stringMatching(/^C1, C2, C3 and 37 more \(component "CL21B106KAYQNNE"\): no specs\.tolerance/)]);
   });
 
   it.each([
-    ['specs.voltage: 25V and 16V', { specs: specs({ voltage: '16V' }) }],
-    ['manufacturer: Samsung and Kemet', { manufacturer: 'Kemet' }],
-    ['LCSC number: C15850 and C999', { suppliers: [{ supplier: 'lcsc', partNumber: 'C999' }] }],
-    ['alternates: Murata GRM21BZ71E106KE15L and TDK C2012', { alternates: [{ manufacturer: 'TDK', mpn: 'C2012' }] }],
-  ])('a difference is one error naming both and the field (%s)', (what, change) => {
-    expect(all(check([CAP, { ...C9, ...change }]))).toEqual({ ...CLEAN, errors: [expect.stringContaining(`C5 and C9 are one part (MPN CL21B106KAYQNNE) but disagree on ${what}`)] });
+    ['specs', { specs: specs({ voltage: '16V' }) }],
+    ['spelling', { mpn: 'cl21b106 kayqnne' }],
+    ['manufacturer', { manufacturer: 'Kemet' }],
+  ])('one MPN on two components is one error, whatever else differs (%s)', (_what, change) => {
+    expect(all(check([CAP, { ...C9, ...change }]))).toEqual({
+      ...CLEAN,
+      errors: [expect.stringMatching(/^component "CL21B106KAYQNNE" \(C5\) and component ".*" \(C9\) are one part \(MPN CL21B106KAYQNNE\); keep one and name it in every entry$/)],
+    });
   });
 
-  it.each([
-    ['tempRange', { tempRange: '-55°C..125°C' }, { tempRange: '-40°C..85°C' }], ['qualifications', { qualifications: ['UL'] }, { qualifications: ['VDE'] }],
-    ['category', { ref: 'U1', category: 'ic' }, { ref: 'U3', category: 'module' }],
-    ['digikey part number', {}, { suppliers: [{ supplier: 'digikey', partNumber: 'X-ND' }] }],
-    ['mouser part number', { suppliers: [{ supplier: 'mouser', partNumber: 'A' }] }, { suppliers: [{ supplier: 'mouser', partNumber: 'B' }] }],
-  ] as [string, Obj, Obj][])('%s is compared too', (what, a, b) => {
-    expect(all(check([{ ...IC, ...a }, { ...IC, ref: 'U3', ...b }])).errors).toEqual([expect.stringContaining(`disagree on ${what}: `)]);
-  });
-
-  it('a field only one of them states is no conflict, and lists in another order agree', () => {
-    expect(all(check([{ ...CAP, tempRange: '-55°C..125°C', qualifications: ['UL'], specs: specs({ thickness: '1mm' }) }, C9]))).toEqual(CLEAN);
-    expect(all(check([CAP, { ...C9, alternates: undefined, singleSource: 'chosen here' }]))).toEqual(CLEAN);
-    const u = (ref: string, q: string[], c: string): Obj => ({ ...IC, ref, category: 'module', qualifications: q, specs: { certifications: c } });
-    expect(all(check([u('U2', ['UL', 'VDE'], 'FCC ID, CE'), u('U3', ['VDE', 'UL'], 'ce, FCC ID')]))).toEqual(CLEAN);
-  });
-
-  it('a board feature sharing an MPN word with nothing is left out', () => {
+  it('a board feature is in none of this', () => {
     const h = (ref: string, footprint: string): Obj => ({ ref, value: 'hole', footprint, noPart: true });
     expect(all(check([h('H1', 'L:A'), h('H2', 'L:B')]))).toEqual(CLEAN);
   });
 
   it('one LCSC number on two MPNs is an error; one value on two MPNs is not', () => {
     const other = { ...C9, mpn: 'GRM21BZ71E106KE15L', manufacturer: 'Murata', alternates: [{ manufacturer: 'Samsung', mpn: 'CL21B106KAYQNNE' }] };
-    expect(all(check([CAP, other]))).toEqual({ ...CLEAN, errors: [expect.stringMatching(/C5 \(CL21B106KAYQNNE\) and C9 \(GRM21BZ71E106KE15L\) have the same LCSC number C15850 but different MPNs/)] });
+    expect(all(check([CAP, other]))).toEqual({ ...CLEAN, errors: [expect.stringMatching(/same LCSC number C15850 but different MPNs, CL21B106KAYQNNE and GRM21BZ71E106KE15L; JLCPCB would place one part on both/)] });
     expect(all(check([CAP, { ...other, suppliers: [{ supplier: 'lcsc', partNumber: 'C77' }] }]))).toEqual(CLEAN);
   });
 
   it('MPNs that only look alike are a warning, and stay two parts', () => {
     const u = (ref: string, mpn: string): Obj => ({ ...IC, ref, mpn, suppliers: [{ supplier: 'digikey', partNumber: `${mpn}-ND` }] });
-    expect(all(check([u('U2', 'BAT54O'), u('U3', 'BAT540')]))).toEqual({ ...CLEAN, warnings: [expect.stringMatching(/U2 \(BAT54O\) and U3 \(BAT540\) have MPNs that differ only in O\/0 or I\/1\/L/)] });
+    expect(all(check([u('U2', 'BAT54O'), u('U3', 'BAT540')]))).toEqual({ ...CLEAN, warnings: [expect.stringMatching(/"BAT54O" \(U2\) and component "BAT540" \(U3\) have MPNs that differ only in O\/0 or I\/1\/L/)] });
   });
 
-  it('names refdes in natural order, whatever order the file has', () => {
-    expect(all(check([{ ...CAP, ref: 'C10', specs: specs({ voltage: '16V' }) }, { ...CAP, ref: 'C2' }])).errors).toEqual([expect.stringContaining('C2 and C10 are one part')]);
+  it('refdes sort naturally', () => {
     expect(['R10', 'R2', 'C1', 'R2A', 'r1'].sort(compareRefs)).toEqual(['C1', 'r1', 'R2', 'R2A', 'R10']);
   });
 });
@@ -195,11 +188,11 @@ describe('edges of the rules', () => {
     expect(all(check([at('A-ND', 'B-ND')])).errors).toEqual(['U2: two different digikey part numbers, A-ND and B-ND']);
   });
 
-  it('a board feature may name no supplier, alternate or maker, each said by name', () => {
+  it('a board feature names no component', () => {
     const h = (extra: Obj) => all(check([{ ref: 'H1', value: 'M3', footprint: 'L:H', noPart: true, ...extra }])).errors;
-    expect(h({ manufacturer: 'Acme' })).toEqual([expect.stringContaining('the entry names a manufacturer')]);
-    expect(h({ alternates: [{ manufacturer: 'A', mpn: 'B' }] })).toEqual([expect.stringContaining('the entry names alternates')]);
-    expect(h({ suppliers: [{ supplier: 'other', partNumber: 'B' }] })).toEqual([expect.stringContaining('the entry names suppliers')]);
+    for (const extra of [{ manufacturer: 'Acme' }, { alternates: [{ manufacturer: 'A', mpn: 'B' }] }, { suppliers: [{ supplier: 'other', partNumber: 'B' }] }]) {
+      expect(h(extra)).toEqual(['H1: "noPart" is true but the entry names component "H1"; a board feature has nothing to buy']);
+    }
   });
 
   it('a wrong category is not also a missing one', () => {
@@ -221,7 +214,7 @@ describe('edges of the rules', () => {
     expect(all(check([tbd('U2', 'TI'), tbd('U3', 'onsemi')])).errors).toEqual([expect.stringMatching(/^U2: "mpn" "TBD"/), expect.stringMatching(/^U3: "mpn" "TBD"/)]);
     const none = (ref: string, manufacturer: string): Obj => ({ ...IC, ref, mpn: undefined, manufacturer });
     expect(all(check([none('U2', 'TI'), none('U3', 'onsemi')])).errors).toEqual([]);
-    const h = (ref: string, footprint: string): Obj => ({ ref, value: 'pad', mpn: 'PAD', footprint, noPart: true });
+    const h = (ref: string, footprint: string): Obj => ({ ref, value: 'pad', footprint, noPart: true });
     expect(all(check([h('H1', 'L:A'), h('H2', 'L:B')])).errors).toEqual([]);
   });
 });

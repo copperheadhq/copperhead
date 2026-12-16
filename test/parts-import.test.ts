@@ -13,6 +13,7 @@ import { runExportBom } from '../src/commands/export.js';
 import { checkDrift } from '../src/memory/drift.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D6: BOM.md (or a version 1 manifest)
 // becomes a version 2 manifest without guessing, and without changing what
@@ -199,11 +200,11 @@ describe('importBom: specs, without guessing', () => {
   const one = (value: string, extraCols = '', extraCells = '') =>
     importBom(`| Refdes | Value | MPN${extraCols} |\n|---|---|---${extraCols.replace(/[^|]+/g, '---')}|\n| ${value.split('§')[0]} | ${value.split('§')[1]} | X1${extraCells} |\n`);
 
-  it('reads every rating in a passive value cell into its field', () => {
+  it('reads every rating in a passive value cell into its field, but the primary one, which is read from the value itself', () => {
     const r = one('C1§10uF 25V X7R ±10%');
-    expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF', voltage: '25V', tolerance: '±10%', dielectric: 'X7R' });
+    expect(r.manifest!.parts[0]!.specs).toEqual({ voltage: '25V', tolerance: '±10%', dielectric: 'X7R' });
     expect(r.notes).toEqual([]);
-    expect(one('R1§4K7 1% 1/4W').manifest!.parts[0]!.specs).toEqual({ resistance: '4K7', tolerance: '1%', power: '1/4W' });
+    expect(one('R1§4K7 1% 1/4W').manifest!.parts[0]!.specs).toEqual({ tolerance: '1%', power: '1/4W' });
   });
 
   it('names a token that could be two fields instead of choosing (a diode "5V")', () => {
@@ -214,15 +215,15 @@ describe('importBom: specs, without guessing', () => {
 
   it('names a token in a rated part\'s value it cannot read', () => {
     const r = one('C1§10uF 0805');
-    expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
+    expect(r.manifest!.parts[0]!.specs).toBeUndefined();
     expect(r.notes).toEqual(['C1: "0805" in value "10uF 0805" is not a capacitor spec; ignored']);
   });
 
   it('reads spec columns by field name, and leaves a field empty when a column and the value disagree', () => {
     const agree = one('C1§10uF 25V', ' | Voltage | Dielectric', ' | 25 V | NP0');
-    expect(agree.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF', voltage: '25 V', dielectric: 'NP0' });
+    expect(agree.manifest!.parts[0]!.specs).toEqual({ voltage: '25 V', dielectric: 'NP0' });
     const clash = one('C1§10uF 25V', ' | Voltage', ' | 50V');
-    expect(clash.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
+    expect(clash.manifest!.parts[0]!.specs).toBeUndefined();
     expect(clash.notes).toEqual(['C1: the voltage column says voltage "50V" but value "10uF 25V" says "25V"; left empty']);
   });
 
@@ -236,22 +237,22 @@ describe('importBom: specs, without guessing', () => {
   });
 
   it('reads a crystal\'s loose 12pF as its load capacitance; a field with a column of its own is read only there', () => {
-    expect(one('Y1§16MHz 12pF').manifest!.parts[0]!.specs).toEqual({ frequency: '16MHz', loadCapacitance: '12pF' });
-    expect(one('Y1§16MHz', ' | builtInCaps', ' | 15pF').manifest!.parts[0]!.specs).toEqual({ frequency: '16MHz', builtInCaps: '15pF' });
+    expect(one('Y1§16MHz 12pF').manifest!.parts[0]!.specs).toEqual({ loadCapacitance: '12pF' });
+    expect(one('Y1§16MHz', ' | builtInCaps', ' | 15pF').manifest!.parts[0]!.specs).toEqual({ builtInCaps: '15pF' });
   });
 
   it('reads a bare number only as a part\'s own rating', () => {
-    expect(one('R1§100').manifest!.parts[0]!.specs).toEqual({ resistance: '100' });
+    expect(one('R1§100').manifest!.parts[0]!.specs).toBeUndefined();
   });
 
   it('keeps a disputed field empty however many more readings turn up', () => {
     const r = one('C1§10uF 25V 50V', ' | Voltage', ' | 16V');
-    expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
+    expect(r.manifest!.parts[0]!.specs).toBeUndefined();
   });
 
   it('names an unreadable spec column instead of storing it', () => {
     const r = one('C1§10uF', ' | Voltage', ' | high');
-    expect(r.manifest!.parts[0]!.specs).toEqual({ capacitance: '10uF' });
+    expect(r.manifest!.parts[0]!.specs).toBeUndefined();
     expect(r.notes[0]).toMatch(/C1: the voltage column "high" was not read/);
   });
 
@@ -330,14 +331,14 @@ describe('importBom: what it may change, and says', () => {
   });
 
   it('keeps DNP and the temperature through a version 2 render and back', () => {
-    const m = parseManifest(JSON.stringify({ version: 2, parts: [{ ref: 'R1', value: '10k', mpn: 'RC1', verified: true, dnp: true }, { ref: 'R2', value: '10k', mpn: 'RC1', verified: true }] })).manifest!;
+    const m = parseManifest(flatJson({ version: 2, parts: [{ ref: 'R1', value: '10k', mpn: 'RC1', verified: true, dnp: true }, { ref: 'R2', value: '10k', mpn: 'RC1', verified: true }] })).manifest!;
     const back = importBom(renderManifest(m)).manifest!;
     expect(back.parts.map((p) => p.dnp)).toEqual([true, undefined]);
     expect(importBom(renderManifest(m)).notes).toEqual([]);
   });
 
   it('upgrades a version 1 placeholder MPN to no MPN', () => {
-    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'R1', value: '10k', mpn: 'TBD' }] })).manifest!;
+    const v1 = parseManifest(flatJson({ version: 1, parts: [{ ref: 'R1', value: '10k', mpn: 'TBD' }] })).manifest!;
     const r = upgradeManifest(v1);
     expect(r.errors).toEqual([]);
     expect(r.manifest!.parts[0]!.mpn).toBeUndefined();
@@ -367,7 +368,7 @@ describe('importBom: stops rather than writing a wrong manifest', () => {
     const md = CORPUS['export fixture (UNVERIFIED placeholder and rationale flag)']!;
     const good = JSON.parse(importBom(md).json!);
     const tampered = structuredClone(good);
-    tampered.parts[0].mpn = 'RC0603JR-0710KL';
+    tampered.components['RC0603FR-0710KL'].mpn = 'RC0603JR-0710KL';
     const r = finish(tampered, parseBom(md), [], []);
     expect(r.manifest).toBeNull();
     expect(r.errors[0]).toMatch(/would change the jlcpcb export|would change the digikey export/);
@@ -403,13 +404,14 @@ describe('upgradeManifest (version 1 → 2)', () => {
     expect(m.version).toBe(2);
     expect(m.substitutions).toEqual(V1.substitutions);
     expect(m.parts.map((p) => p.ref)).toEqual(['C1', 'H1', 'R1', 'U1']);
-    expect(m.parts[2]).toMatchObject({ ref: 'R1', package: '0603', group: 'MCU', rationale: 'pullup', category: 'resistor', specs: { resistance: '10k' }, verified: true });
+    expect(m.parts[2]).toMatchObject({ ref: 'R1', package: '0603', group: 'MCU', rationale: 'pullup', category: 'resistor', verified: true });
+    expect(m.parts[2]!.specs).toBeUndefined(); // its value says 10k
     expect(m.parts[3]).toMatchObject({ libId: 'L:MCU8', footprint: 'Package_SO:SOIC-8', category: 'ic' });
-    expect(m.parts[1]).toMatchObject({ noPart: true, category: 'mechanical' });
+    expect(m.parts[1]).toMatchObject({ ref: 'H1', noPart: true });
   });
 
   it('names a part whose prefix does not imply a category, but not a board feature', () => {
-    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'R1', value: '10k' }, { ref: 'X1', value: '16MHz' }, { ref: 'X2', value: 'logo', noPart: true }] })).manifest!;
+    const v1 = parseManifest(flatJson({ version: 1, parts: [{ ref: 'R1', value: '10k' }, { ref: 'X1', value: '16MHz' }, { ref: 'X2', value: 'logo', noPart: true }] })).manifest!;
     expect(upgradeManifest(v1).notes).toEqual(['X1: prefix X does not imply a category; set "category"']);
   });
 

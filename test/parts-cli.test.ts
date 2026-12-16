@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
+import { flat } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs: the CLI surface end to end, through the real
 // entry point: exit codes, stdout vs stderr, and the migration path a user
@@ -95,14 +96,14 @@ describe('copperhead parts / export bom (CLI)', () => {
         suppliers: [{ supplier: 'lcsc', partNumber: lcsc }], alternates: [{ manufacturer: 'Vishay', mpn: `ALT-${ref}` }],
         specs: { type: 'general', resistance: value, tolerance: '1%', power: '0.1W', composition: 'thick' }, verified: true,
       });
-      const manifest = {
+      const manifest = flat({
         version: 2,
         parts: [
           part('R1', '10k', 'RC0603FR-0710KL', 'C25804'),
           part('R2', '1k', 'RC0603FR-071KL', 'C21190'),
           { ref: 'U1', value: 'ESP32-S3-MINI', category: 'ic', manufacturer: 'Espressif', mpn: 'ESP32-S3-MINI-1-N8', footprint: 'RF_Module:ESP32-S3-MINI-1', suppliers: [{ supplier: 'lcsc', partNumber: 'C2913202' }], singleSource: 'module', verified: true },
         ],
-      };
+      }) as unknown as { components: Record<string, { specs?: object }> };
       const file = path.join(t.repo, 'docs', 'parts.intent.json');
       await writeFile(file, JSON.stringify(manifest, null, 2));
       expect((await cli(t.repo, ['parts', 'render'])).exitCode).toBe(0);
@@ -111,7 +112,7 @@ describe('copperhead parts / export bom (CLI)', () => {
       expect(good.stdout).toMatch(/3 part\(s\), complete/);
       expect((await cli(t.repo, ['export', 'bom', '--supplier', 'mouser'])).exitCode).toBe(0);
 
-      manifest.parts[0]!.specs = { type: 'general', resistance: '10k', tolerance: '1%', power: '0.1W', composition: 'thick', volatge: '50V' } as never;
+      manifest.components['RC0603FR-0710KL']!.specs = { type: 'general', resistance: '10k', tolerance: '1%', power: '0.1W', composition: 'thick', volatge: '50V' };
       await writeFile(file, JSON.stringify(manifest, null, 2));
       await cli(t.repo, ['parts', 'render']);
       const bad = await cli(t.repo, ['parts', 'check']);

@@ -6,10 +6,11 @@ import { createRequire } from 'node:module';
 import { execa } from 'execa';
 import { CATEGORIES, REGISTRY, enumValues, fieldsOf, whenOf, type FieldSpec, type PartCategory } from '../src/kicad/parts/categories.js';
 import { checkPartData } from '../src/kicad/parts/data.js';
-import { ENTRY_KEY_ORDER, MANIFEST_KEY_ORDER, parseManifest } from '../src/kicad/parts/manifest.js';
-import { SCHEMA_FILE, fieldReference, manifestSchema, manifestSchemaText, requiredFieldsBrief } from '../src/kicad/parts/schema.js';
+import { COMPONENT_KEYS, ENTRY_KEY_ORDER, MANIFEST_KEY_ORDER, parseManifest } from '../src/kicad/parts/manifest.js';
+import { SCHEMA_FILE, fieldReference, manifestSchema, manifestSchemaText } from '../src/kicad/parts/schema.js';
 import { catalog } from '../src/capabilities/index.js';
 import { STAGES } from '../src/commands/create.js';
+import { flat, flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D17: the JSON Schema, the docs tables and
 // the agent's field list all come from the registry, and the schema never
@@ -24,20 +25,20 @@ const valid = new Ajv({ strict: true, strictTypes: false, strictRequired: false,
 
 type Entry = Record<string, unknown>;
 const errorsOf = (m: unknown): string[] => {
-  const { manifest, findings } = parseManifest(JSON.stringify(m));
+  const { manifest, findings } = parseManifest(flatJson(m));
   return manifest ? checkPartData(manifest).errors.map((e) => e.detail) : findings.map((f) => f.detail);
 };
 const v2 = (...parts: Entry[]): object => ({ version: 2, parts });
 /** The validator accepts it, and so does the schema. */
 function accepts(m: object): void {
   expect(errorsOf(m)).toEqual([]);
-  valid(m);
+  valid(flat(m));
   expect(valid.errors ?? []).toEqual([]);
 }
 /** Both refuse it. */
 function refuses(m: object): void {
   expect(errorsOf(m).length).toBeGreaterThan(0);
-  expect(valid(m)).toBe(false);
+  expect(valid(flat(m))).toBe(false);
 }
 
 const R1 = { ref: 'R1', value: '10k', package: '0603' };
@@ -72,7 +73,7 @@ describe('the generated files are the registry\'s', () => {
     const md = await readFile(path.join(ROOT, 'docs/src/content/docs/reference/parts-manifest.md'), 'utf8');
     const example = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(md)![1]!) as object;
     accepts(example);
-    expect(checkPartData(parseManifest(JSON.stringify(example)).manifest!).gaps).toEqual([]);
+    expect(checkPartData(parseManifest(flatJson(example)).manifest!).gaps).toEqual([]);
   });
 
   it('the package ships the schema, and `parts schema` prints it outside any project', async () => {
@@ -83,9 +84,10 @@ describe('the generated files are the registry\'s', () => {
   });
 
   it('names every key the parser knows', () => {
-    const s = manifestSchema() as { properties: object; $defs: { part: { properties: object } } };
+    const s = manifestSchema() as { properties: object; $defs: { part: { properties: object }; component: { properties: object } } };
     expect(Object.keys(s.properties).sort()).toEqual([...MANIFEST_KEY_ORDER].sort());
     expect(Object.keys(s.$defs.part.properties).sort()).toEqual([...ENTRY_KEY_ORDER].sort());
+    expect(Object.keys(s.$defs.component.properties).sort()).toEqual([...COMPONENT_KEYS].sort());
   });
 });
 
@@ -108,7 +110,7 @@ describe('the schema accepts what the validator accepts', () => {
   it('every other key: flags, requirements, substitutions and $schema', () => {
     accepts({
       $schema: './s.json', version: 2, requirements: { tempRange: '-40°C..85°C', qualifications: ['AEC-Q200-G1'], rohs: true },
-      parts: [{ ...R1, dnp: true, rohs: true, verified: true, group: 'MCU', rationale: 'x' }, { ref: 'H1', value: 'Hole', noPart: true }, { ref: 'BT1', value: 'LiPo', offBoard: true, singleSource: 'only one', verification: {} }],
+      parts: [{ ...R1, dnp: true, rohs: true, verified: true, group: 'MCU', rationale: 'x' }, { ref: 'H1', value: 'Hole', noPart: true }, { ref: 'BT1', value: 'LiPo', offBoard: true, singleSource: 'only one' }],
       substitutions: [{ ref: 'R1', wanted: 'a', chosen: '10k', reason: 'c' }],
     });
   });
@@ -123,10 +125,9 @@ describe('the schema refuses what it can see is wrong', () => {
     ['an unknown entry key', v2({ ...R1, manufactuer: 'Yageo' })],
     ['an unknown category', v2({ ...R1, category: 'resistr' })],
     ['another category\'s spec, category stated', v2({ ...R1, category: 'resistor', specs: { dielectric: 'X7R' } })],
-    ['another category\'s spec, category from the refdes', v2({ ...R1, specs: { dielectric: 'X7R' } })],
-    ['another category\'s spec, category blank', v2({ ...R1, category: '', specs: { dielectric: 'X7R' } })],
-    ['a longer prefix read as itself, not as its first letter', v2({ ref: 'RT1', value: '10k', specs: { composition: 'thick' } })],
-    ['an alternate\'s misspelled spec', v2({ ...R1, alternates: [{ manufacturer: 'V', mpn: 'M', specs: { resistence: '10k' } }] })],
+    ['a part field on an entry', { version: 2, components: { A: {} }, parts: [{ ...R1, component: 'A', mpn: 'X' }] }],
+    ['an entry field on a part', { version: 2, components: { A: { footprint: 'L:F' } }, parts: [{ ...R1, component: 'A' }] }],
+    ['an alternate\'s misspelled spec', v2({ ...R1, category: 'resistor', alternates: [{ manufacturer: 'V', mpn: 'M', specs: { resistence: '10k' } }] })],
     ['an unknown alternate key', v2({ ...R1, alternates: [{ manufacturer: 'V', mpn: 'M', note: 'x' }] })],
     ['a spec that is not a string', v2({ ...R1, specs: { resistance: 10 } })],
     ['an unknown supplier', v2({ ...R1, suppliers: [{ supplier: 'farnel', partNumber: '1' }] })],
@@ -145,8 +146,17 @@ describe('the schema refuses what it can see is wrong', () => {
     refuses(m);
   });
 
+  it.each<[string, object]>([
+    ['another category\'s spec, category from the refdes', v2({ ...R1, specs: { dielectric: 'X7R' } })],
+    ['a longer prefix read as itself, not as its first letter', v2({ ref: 'RT1', value: '10k', specs: { composition: 'thick' } })],
+    ['a component no list holds', { version: 2, components: {}, parts: [{ ...R1, component: 'NOPE' }] }],
+  ])('leaves to the validator what needs an entry and its component together: %s', (_, m) => {
+    expect(errorsOf(m)).toHaveLength(1);
+    expect(valid(flat(m))).toBe(true);
+  });
+
   it('names the misspelled top-level key and the ones it could be; version 1 ignores extra keys as before', () => {
-    expect(errorsOf({ version: 2, requirments: {}, parts: [] })).toEqual(['"requirments" is not a manifest field; a version 2 manifest takes $schema, version, requirements, parts, substitutions']);
+    expect(errorsOf({ version: 2, requirments: {}, parts: [] })).toEqual(['"requirments" is not a manifest field; a version 2 manifest takes $schema, version, requirements, components, parts, substitutions']);
     expect(errorsOf({ version: 1, requirments: {}, parts: [] })).toEqual([]);
   });
 });
@@ -176,26 +186,22 @@ describe('what each field says', () => {
 describe('what the agent is told (stage 3)', () => {
   const tool = (catalog.find((e) => e.name === 'draft_bom') as unknown as { schema: { description: string } }).schema.description;
 
-  it('the tool asks for version 2, names every required field, and says not to invent data', () => {
+  it('the tool asks for version 2 in a few lines, and says not to invent data', () => {
     expect(tool).toContain('"version": 2');
     expect(tool).not.toContain('"version": 1');
-    expect(tool).toContain(requiredFieldsBrief());
     expect(tool).toContain('45mΩ @ 4.5V');
     expect(tool).toMatch(/Never invent data/);
-    for (const c of CATEGORIES) if (REGISTRY[c].required.length) expect(requiredFieldsBrief()).toContain(`${c}: ${REGISTRY[c].required[0]!.name} `);
-    for (const c of ['ic', 'module', 'mechanical', 'other']) expect(requiredFieldsBrief()).not.toContain(`${c}: .`);
-    expect(requiredFieldsBrief()).toContain('mlcc: + dielectric C0G/X5R/X6S/X6T/X7R/X7S/X7T/X7U/X8R/Y5V/Z5U;');
-    expect(requiredFieldsBrief()).toContain('polymer: + ripple "1.2A @ 100kHz, 105°C", lifetime "2000h @ 105°C", polarization polar/bipolar, and one of size "8x10mm", case "3528-21";');
-    expect(fieldReference()).toContain('| `size` | can size | required for aluminum; for polymer unless case is given |');
-    expect(requiredFieldsBrief()).toContain('; and one of contactRatingAc "10A @ 250Vac", contactRatingDc "10A @ 30V".');
+    // it is in every request of a run: which fields a category needs comes back with the gaps instead
+    expect(tool.length).toBeLessThan(3000);
   });
 
-  it('the entries it shows are accepted, and the resistor is complete', () => {
-    const shown = [...tool.matchAll(/(?:Entry|a resistor): (\{.*?\})(?=; a resistor|\. Optional)/g)].map((m) => JSON.parse(m[1]!) as Entry);
-    expect(shown.map((e) => e.ref)).toEqual(['U1', 'R1']);
-    const m = v2(...shown);
+  it('the part and the entry it shows are accepted, and complete once bought', () => {
+    const part = JSON.parse(/Part: (\{.*?\})\. Entry/.exec(tool)![1]!
+      .replaceAll('"?:', '":').replace('{"manufacturer", "mpn"}', '{"manufacturer": "Vishay", "mpn": "CRCW060310K0FKEA"}').replace(' or "singleSource": "why none"', '')) as Entry;
+    const entry = JSON.parse(/Entry: (\{.*?\});/.exec(tool)![1]!) as Entry;
+    const m = { version: 2, components: { [entry.component as string]: part }, parts: [entry] };
     accepts(m);
-    expect(checkPartData(parseManifest(JSON.stringify(m)).manifest!).gaps.filter((g) => g.ref === 'R1')).toEqual([]);
+    expect(checkPartData(parseManifest(JSON.stringify(m)).manifest!).gaps).toEqual([]);
   });
 
   it('the stage prompt asks for the same', async () => {

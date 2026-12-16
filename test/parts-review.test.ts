@@ -3,11 +3,12 @@ import { checkPartData } from '../src/kicad/parts/data.js';
 import { parseManifest } from '../src/kicad/parts/manifest.js';
 import { manifestSchema } from '../src/kicad/parts/schema.js';
 import { parseRange } from '../src/kicad/parts/units.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs: what the review of the pull request found.
 
 type Obj = Record<string, unknown>;
-const read = (parts: Obj[]) => parseManifest(JSON.stringify({ version: 2, parts }));
+const read = (parts: Obj[]) => parseManifest(flatJson({ version: 2, parts }));
 const errors = (...parts: Obj[]): string[] => checkPartData(read(parts).manifest!).errors.map((e) => e.detail);
 const part = (ref: string, specs: Obj, alternate: Obj, extra: Obj = {}): Obj => ({ ref, value: 'X', specs, alternates: [{ manufacturer: 'TDK', mpn: 'ALT1', ...alternate }], ...extra });
 
@@ -28,7 +29,7 @@ describe('one alternate has one set of ratings, wherever it is named', () => {
   it('two entries that rate it differently are an error naming both', () => {
     const c = (ref: string, v: string, extra: Obj = {}) => part(ref, { voltage: '16V' }, { specs: { voltage: v } }, extra);
     const want = ['C1 (alternate TDK ALT1) and C2 (alternate TDK ALT1) describe one part but disagree on specs.voltage: 25V and 50V'];
-    expect(errors(c('C2', '50V', { mpn: 'M' }), c('C1', '25V', { mpn: 'M' }))).toEqual(want);
+    expect(errors(c('C2', '50V', { mpn: 'N' }), c('C1', '25V', { mpn: 'M' }))).toEqual(want);
     expect(errors(c('C1', '25V', { mpn: 'M' }), c('C2', '50V', { mpn: 'N' }))).toEqual(want);
     expect(errors(c('C1', '25V'), c('C2', '50V'), c('C3', '50V'))).toEqual(want); // once, not per pair
     expect(errors(c('C1', '25V'), c('C2', '25 V'))).toEqual([]);
@@ -73,7 +74,7 @@ describe('a misspelled key inside a supplier or lifecycle is named, not dropped'
     expect(shape({ suppliers: [{ supplier: 'lcsc', partNumber: 'C1', packaging: 'reel' }], lifecycle: { status: 'active', asOf: '2026-01-01', source: 'x' } })).toEqual([]);
   });
   it('and by the schema', () => {
-    const props = ((manifestSchema().$defs as Obj).part as { properties: Record<string, { items?: Obj; additionalProperties?: unknown }> }).properties;
+    const props = ((manifestSchema().$defs as Obj).component as { properties: Record<string, { items?: Obj; additionalProperties?: unknown }> }).properties;
     expect(props.suppliers!.items!.additionalProperties).toBe(false);
     expect(props.lifecycle!.additionalProperties).toBe(false);
   });

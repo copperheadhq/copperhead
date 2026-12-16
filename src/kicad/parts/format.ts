@@ -9,8 +9,8 @@ import { fieldsOf, inferCategory, isCategory } from './categories.js';
 import { formatManifestJson, refPrefix } from './manifest.js';
 
 export const formatManifest = (json: string): string =>
-  formatManifestJson(json, (e) => {
-    const stated = typeof e.category === 'string' ? e.category.trim().toLowerCase() : '';
-    const category = isCategory(stated) ? stated : inferCategory(refPrefix(String(e.ref).trim()));
+  formatManifestJson(json, (c, refs) => {
+    const stated = typeof c.category === 'string' ? c.category.trim().toLowerCase() : '';
+    const category = isCategory(stated) ? stated : inferCategory(refPrefix(refs[0] ?? ''));
     return category ? fieldsOf(category).map((f) => f.name) : [];
   });

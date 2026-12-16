@@ -5,13 +5,14 @@ import { parseManifest } from '../src/kicad/parts/manifest.js';
 import { manifestRows } from '../src/kicad/parts/rows.js';
 import { buildExport } from '../src/kicad/bom-export.js';
 import { parseQuantity } from '../src/kicad/parts/units.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs: values as datasheets print them, automotive
 // grades, and one part on two land patterns (designs D4, D11, D12).
 
 type Obj = Record<string, unknown>;
 const parse = (parts: Obj[], top: Obj = {}) => {
-  const { manifest, findings } = parseManifest(JSON.stringify({ version: 2, ...top, parts }));
+  const { manifest, findings } = parseManifest(flatJson({ version: 2, ...top, parts }));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return manifest;
 };
@@ -29,7 +30,7 @@ describe('one part on two footprints', () => {
   it('is a warning naming both, not an error', () => {
     const r = check(pair);
     expect(r.errors).toEqual([]);
-    expect(r.warnings).toEqual(['Q1 and Q2 are one part (MPN IRF540N) on two footprints, TO:Vertical and TO:Horizontal; check that it fits both']);
+    expect(r.warnings).toEqual(['Q1 and Q2 are one part (component "IRF540N") on two footprints, TO:Vertical and TO:Horizontal; check that it fits both']);
     expect(check([pair[0]!, pair[2]!]).warnings).toEqual([]);
     expect(check([{ ...q('Q1', ''), footprint: undefined }, pair[1]!]).warnings).toEqual([]);
   });
@@ -104,7 +105,7 @@ describe('a tolerance in the rating\'s own unit', () => {
     expect(errors({ ref: 'L1', value: '2.2nH', specs: { inductance: '2.2nH', tolerance: '±0.3nH' } })).toEqual([]);
   });
   it('is read from a Value cell as the tolerance', () => {
-    expect(importBom('| Refdes | Value | MPN |\n|---|---|---|\n| C1 | 4.7pF ±0.25pF 50V C0G | M |\n').manifest!.parts[0]!.specs).toEqual({ capacitance: '4.7pF', voltage: '50V', tolerance: '±0.25pF', dielectric: 'C0G' });
+    expect(importBom('| Refdes | Value | MPN |\n|---|---|---|\n| C1 | 4.7pF ±0.25pF 50V C0G | M |\n').manifest!.parts[0]!.specs).toEqual({ voltage: '50V', tolerance: '±0.25pF', dielectric: 'C0G' });
   });
 });
 
@@ -147,7 +148,7 @@ describe('kinds of part that state one thing or another', () => {
 
 describe('minus signs on a P-type part', () => {
   const q = (type: string | undefined, specs: Obj): Obj => ({ ref: 'Q1', value: 'X', specs: { ...(type ? { type } : {}), ...specs } });
-  const P = { voltage: '-30V', current: '−4.2A', rdsOn: '45mΩ @ -4.5V', vgsTh: '-1.5V', vgsMax: '±20V' };
+  const P = { voltage: '-30V', current: '−4.2A', rdsOn: '45mΩ @ -4.5V', vgsTh: '-1.5V @ -250uA', vgsMax: '±20V' };
   it('read as the magnitude, so they compare with one written without', () => {
     expect(errors(q('p-mosfet', P))).toEqual([]);
     expect(errors(withAlt(q('p-mosfet', P), { specs: { voltage: '40V', rdsOn: '40mΩ @ 4.5V', vgsMax: '20V' } }))).toEqual([]);
@@ -156,7 +157,7 @@ describe('minus signs on a P-type part', () => {
     expect(errors(q(undefined, P))).toEqual([]); // its type is the gap
   });
   it('are refused where they would mean something else', () => {
-    expect(errors(q('n-mosfet', { vgsTh: '-1.5V' }))).toEqual([expect.stringMatching(/specs.vgsTh: "-1.5V" has a minus sign, which only pnp, p-mosfet, p-jfet, digital ratings carry/)]);
+    expect(errors(q('n-mosfet', { vgsTh: '-1.5V @ 250uA' }))).toEqual([expect.stringMatching(/specs.vgsTh: "-1.5V @ 250uA" has a minus sign, which only pnp, p-mosfet, p-jfet, digital ratings carry/)]);
     expect(errors(q('n-mosfet', { rdsOn: '45mΩ @ -4.5V' }))).toHaveLength(1);
     expect(errors(withAlt(q('n-mosfet', {}), { specs: { voltage: '-30V' } }))).toHaveLength(1);
     expect(errors(q('n-mosfet', { vgsMax: '±20V' }))).toEqual([]);

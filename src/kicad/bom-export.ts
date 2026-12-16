@@ -45,11 +45,12 @@ export interface BomRow {
 /** The DNP cell a version 2 render marks a not-fitted part with. */
 export const DNP_MARKER = '(dnp)';
 /**
- * The generated-file comment of a version 2 render. Only there does the marker
- * count: a hand-written DNP column never kept a part off an order, and starting
- * to now would change what an existing BOM.md buys without a word.
+ * The generated-file comment of a render. The marker counts only there, in the
+ * table a version 2 one writes (it has an Alternates column): a hand-written
+ * DNP column never kept a part off an order, and starting to now would change
+ * what an existing BOM.md buys without a word.
  */
-const V2_RENDER_RE = /<!-- rendered from \S+ \(sha256 [0-9a-f]{64}\)/;
+const RENDER_RE = /<!-- rendered from \S+ by copperhead draft_bom/;
 
 // Header aliases → canonical field. Matched after normalizing a header cell to
 // lowercase alphanumerics, so "LCSC Part #" and "lcsc_part" both hit `lcsc`.
@@ -142,7 +143,7 @@ export interface BomRecord {
 /** `parseBom`, keeping each row's cells by header: what `copperhead parts import` reads columns the export does not use from. */
 export function parseBomRecords(md: string): BomRecord[] {
   const rows: BomRecord[] = [];
-  const v2Render = V2_RENDER_RE.test(md);
+  const rendered = RENDER_RE.test(md);
   for (const tableRows of parseMarkdownTableGroups(md)) {
     const headerIdx = tableRows.findIndex((r) => r.cells.some((c) => HEADER_ALIASES[norm(c)] === 'refdes'));
     const header = headerIdx === -1 ? undefined : tableRows[headerIdx];
@@ -183,7 +184,7 @@ export function parseBomRecords(md: string): BomRecord[] {
         hasMpn: !isPlaceholderCell(mpn),
         offBoard,
         noPart,
-        ...(v2Render && cells.dnp === DNP_MARKER ? { dnp: true } : {}),
+        ...(rendered && 'alternates' in cells && cells.dnp === DNP_MARKER ? { dnp: true } : {}),
       } });
     }
   }

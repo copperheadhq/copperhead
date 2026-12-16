@@ -17,6 +17,7 @@ import {
 } from '../src/kicad/parts/categories.js';
 import { checkPartData } from '../src/kicad/parts/data.js';
 import { parseManifest, type PartsManifest } from '../src/kicad/parts/manifest.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D2: one registry drives every category, so
 // every test below iterates CATEGORIES rather than naming a few. A category
@@ -109,14 +110,14 @@ const REQUIRED: Record<string, string> = {
   'crystal [resonator]': 'type frequency builtInCaps',
   ...Object.fromEntries(['xo', 'tcxo', 'ocxo', 'mems'].map((x) => [`oscillator [${x}]`, 'type frequency supplyRange output pin1'])),
   'oscillator [vcxo]': 'type frequency supplyRange output pin1 pullRange',
-  connector: 'series positions rows pitch gender orientation',
+  connector: 'series positions rows pitch orientation',
   'switch [tactile]': 'type force height',
   'switch [slide]': 'type positions form',
   'switch [dip]': 'type positions form',
   'switch [rotary]': 'type',
   relay: 'coilVoltage form',
   'fuse [fuse]': 'type current speed breakingCapacity',
-  'fuse [resettable]': 'type current tripCurrent',
+  'fuse [resettable]': 'type holdCurrent tripCurrent',
   'thermistor [ntc]': 'type resistance tolerance bValue',
   'thermistor [ptc]': 'type resistance tolerance',
   varistor: 'acVoltage varistorVoltage surgeCurrent energy',
@@ -129,7 +130,7 @@ const REQUIRED: Record<string, string> = {
 };
 
 function manifestOf(...parts: Record<string, unknown>[]): PartsManifest {
-  const { manifest, findings } = parseManifest(JSON.stringify({ version: 2, parts }));
+  const { manifest, findings } = parseManifest(flatJson({ version: 2, parts }));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return manifest;
 }
@@ -327,7 +328,13 @@ describe('every category runs through the same completeness and validity rules',
     const disc = REGISTRY[k.c].discriminator;
     for (const f of requiredFields(k.c, k.d)) {
       // without its discriminator a part is asked for that, and for nothing that depends on it
-      const report = checkPartData(manifestOf(without(k, f.name)));
+      const e = without(k, f.name);
+      if (f.name === REGISTRY[k.c].primary) {
+        // the rating is read from "value", so it is missing only when that says none
+        expect(checkPartData(manifestOf(e)).gaps, `${k.name} rated by its value`).toEqual([]);
+        e.value = 'PART-X';
+      }
+      const report = checkPartData(manifestOf(e));
       expect(report.errors, `${k.name} without ${f.name}`).toEqual([]);
       expect(report.gaps.map((g) => g.detail)).toEqual([expect.stringContaining(`no specs.${f.name} (${f.label})`)]);
     }
@@ -392,7 +399,7 @@ describe('every category runs through the same completeness and validity rules',
   });
 
   it.each(CATEGORIES)('%s: a board feature ("noPart") is exempt from every completeness rule', (c) => {
-    const report = checkPartData(manifestOf({ ref: refFor(c), value: 'X', category: c, footprint: 'Lib:Fp', noPart: true }));
+    const report = checkPartData(manifestOf({ ref: refFor(c), value: 'X', footprint: 'Lib:Fp', noPart: true }));
     expect(report.gaps).toEqual([]);
     expect(report.errors).toEqual([]);
   });

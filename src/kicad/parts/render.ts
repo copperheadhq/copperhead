@@ -22,10 +22,6 @@ export { readManifest, manifestPath } from './resolve.js';
 
 export const RENDER_HEADER = `<!-- rendered from ${MANIFEST_FILENAME} by copperhead draft_bom; edit the manifest, not this table -->`;
 
-/** The version 2 comment also names the manifest it came from, by content (design D19). */
-const renderHeaderV2 = (sha256: string | undefined): string =>
-  sha256 ? RENDER_HEADER.replace(' by copperhead', ` (sha256 ${sha256}) by copperhead`) : RENDER_HEADER;
-
 /** A cell with the table's own delimiters neutralised. */
 const cell = (s: string | null | undefined): string => (s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 
@@ -60,7 +56,7 @@ export function renderBomV2(parts: ResolvedPart[], records: PartRecord[], manife
   const lines = [
     '# BOM',
     '',
-    renderHeaderV2(manifest.sha256),
+    RENDER_HEADER,
     '',
     `| Refdes | Value | Footprint | MPN | Rationale | Symbol | Manufacturer | LCSC | Category | Specs | Alternates |${anyDnp ? ' DNP |' : ''}`,
     `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |${anyDnp ? ' --- |' : ''}`,

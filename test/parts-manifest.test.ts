@@ -9,6 +9,7 @@ import { validatePartsManifest, formatManifestFindings, subsystemHeadings } from
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { FootprintResolver, footprintSearchDirs } from '../src/kicad/footprints.js';
 import { symbolSearchDirs, resolveLibrarySymbol } from '../src/kicad/symlib.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // structured-part-selection: the parts manifest is the stage-3 artifact, and
 // the validator is the one function behind draft_bom, the completion
@@ -64,7 +65,7 @@ const R1 = { ref: 'R1', value: '10k', package: '0603', group: 'MCU' };
 const C1 = { ref: 'C1', value: '100n', package: '0402', group: 'MCU' };
 
 function manifest(parts: object[], extra: object = {}): string {
-  return JSON.stringify({ version: MANIFEST_VERSION, parts, ...extra });
+  return flatJson({ version: MANIFEST_VERSION, parts, ...extra });
 }
 
 async function validate(json: string, subsystems: string | null = SUBSYSTEMS) {
@@ -106,7 +107,7 @@ describe('parseManifest (shape)', () => {
 
   it('trims and keeps optional fields, dropping empty ones', () => {
     const r = parseManifest(manifest([{ ref: ' R1 ', value: ' 10k ', package: '0603', mpn: '', verified: true }]));
-    expect(r.manifest?.parts[0]).toEqual({ ref: 'R1', value: '10k', package: '0603', verified: true });
+    expect(r.manifest?.parts[0]).toEqual({ ref: 'R1', component: 'R1', value: '10k', package: '0603', verified: true });
   });
 });
 
@@ -285,7 +286,7 @@ describe('"noPart": a board feature with nothing to buy (AC-19.9)', () => {
 
   it('refuses noPart with an mpn, and noPart with offBoard', async () => {
     const both = await validate(manifest([{ ...H1, noPart: true, mpn: 'NPTH-3.2mm (fab-drilled)' }]));
-    expect(both.findings.map((f) => f.detail).join('\n')).toMatch(/H1: "noPart" is true but "mpn" is "NPTH-3.2mm \(fab-drilled\)"/);
+    expect(both.findings.map((f) => f.detail).join('\n')).toMatch(/H1: "noPart" is true but the entry names component "NPTH-3.2mm \(fab-drilled\)"/);
     const off = await validate(manifest([{ ref: 'H1', value: 'MountingHole', group: 'Power', offBoard: true, noPart: true }]));
     expect(off.findings.map((f) => f.detail).join('\n')).toMatch(/"offBoard" and "noPart" cannot both be true/);
   });
@@ -308,7 +309,7 @@ describe('"noPart": a board feature with nothing to buy (AC-19.9)', () => {
 // leaves data that is merely missing to the export's completeness gate, so a
 // create run is never blocked on alternates it has not researched yet.
 describe('stage gate on version 2 part data', () => {
-  const v2 = (parts: object[]) => JSON.stringify({ version: 2, parts });
+  const v2 = (parts: object[]) => flatJson({ version: 2, parts });
 
   it('passes a version 2 manifest whose structured data is only incomplete', async () => {
     const v = await validate(v2([U1, R1, { ...C1, category: 'capacitor', specs: { capacitance: '100nF' } }]));

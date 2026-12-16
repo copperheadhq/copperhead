@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
 import { checkDrift } from '../memory/drift.js';
 import { buildExport, parseBom, SUPPLIERS, isSupplier, type Supplier, type ExportResult, type BomRow } from '../kicad/bom-export.js';
@@ -147,26 +147,42 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
   return { ...result, supplier: opts.supplier, outPath, source: src.source, manifestVersion: src.manifestVersion, manifestSha256: src.manifestSha256, parts: src.parts };
 }
 
+export interface CreateBom {
+  /** The file written, or null when there was nothing to write it from or the data is wrong. */
+  outPath: string | null;
+  /** Wrong part data that kept the file from being written. */
+  errors: string[];
+}
+
 /**
  * Deterministically emit the JLCPCB assembly BOM alongside the create stage-6
  * outputs (create-pipeline delta). No-op when there is no BOM.md yet; never
- * throws on drift here — the pipeline's own gates own that.
+ * throws on drift here — the pipeline's own gates own that. Missing data does
+ * not stop it, but wrong data does: an order file built from it is worse than
+ * none, and one an earlier run left is removed so it is not taken for this one.
  */
-export async function emitCreateJlcpcbBom(repoRoot: string): Promise<string | null> {
+export async function emitCreateJlcpcbBom(repoRoot: string): Promise<CreateBom> {
   const config = await loadConfig(repoRoot);
   const bomPath = path.join(repoRoot, config.docs, 'BOM.md');
   // The manifest when it parses (no completeness gate: the pipeline's own
   // gates own that, and this never throws); BOM.md otherwise, as before.
   const loaded = await loadManifest(path.join(repoRoot, config.docs));
   let rows: BomRow[];
-  if (loaded.state === 'ok') rows = manifestRows(loaded.manifest);
-  else if (existsSync(bomPath)) rows = parseBom(await readFile(bomPath, 'utf8'));
-  else return null;
-  const { csv } = buildExport(rows, 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false, ...(loaded.state === 'ok' && loaded.manifest.version >= 2 ? { identity: PART_IDENTITY } : {}) });
   const outPath = outFileFor('jlcpcb');
+  if (loaded.state === 'ok') {
+    const report = checkPartData(loaded.manifest);
+    if (report.errors.length) {
+      await rm(path.join(repoRoot, outPath), { force: true });
+      return { outPath: null, errors: report.errors.map((e) => e.detail) };
+    }
+    rows = manifestRows(loaded.manifest, report);
+  }
+  else if (existsSync(bomPath)) rows = parseBom(await readFile(bomPath, 'utf8'));
+  else return { outPath: null, errors: [] };
+  const { csv } = buildExport(rows, 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false, ...(loaded.state === 'ok' && loaded.manifest.version >= 2 ? { identity: PART_IDENTITY } : {}) });
   await mkdir(path.join(repoRoot, OUT_DIR), { recursive: true });
   await writeFile(path.join(repoRoot, outPath), csv, 'utf8');
-  return outPath;
+  return { outPath, errors: [] };
 }
 
 /** Validate `--supplier`; throws ExportError listing the supported values. */

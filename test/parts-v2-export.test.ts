@@ -12,13 +12,14 @@ import { runPartsCheck, runPartsRender } from '../src/commands/parts.js';
 import { configPath } from '../src/config.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
+import { flat, flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D5: the supplier export reads the parts
 // manifest. Version 2 is gated on complete, correct part data; version 1 and
 // a repo with no manifest order exactly what they did before.
 
 function parse(obj: unknown): PartsManifest {
-  const { manifest, findings } = parseManifest(JSON.stringify(obj));
+  const { manifest, findings } = parseManifest(flatJson(obj));
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   return manifest;
 }
@@ -139,7 +140,7 @@ describe('export bom end to end', () => {
       await writeFile(file, JSON.stringify({ ...config, schematic: null }));
     }
     if (manifest !== null) {
-      await writeFile(path.join(t.repo, 'docs', 'parts.intent.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest, null, 2));
+      await writeFile(path.join(t.repo, 'docs', 'parts.intent.json'), typeof manifest === 'string' ? manifest : JSON.stringify(flat(manifest), null, 2));
       if (typeof manifest !== 'string') await runPartsRender(t.repo);
     }
     return t.repo;
@@ -209,7 +210,7 @@ describe('export bom end to end', () => {
       expect(res.warnings.filter((w) => w.includes('R2'))).toEqual([]);
       expect(res.parts!.find((p) => p.ref === 'R2')).toMatchObject({ dnp: true, mpn: m.parts[1]!.mpn });
     }
-    expect(await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo))!), 'utf8')).not.toContain('R2');
+    expect(await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo))!.outPath!), 'utf8')).not.toContain('R2');
   });
 
   it('gives each order line with its refdes and quantity, and the hash of the manifest it came from', async () => {
@@ -223,37 +224,31 @@ describe('export bom end to end', () => {
     expect((await exp(repo, { supplier: 'jlcpcb' })).lines.every((l) => l.quantity === null)).toBe(true);
     expect(res.manifestSha256).toMatch(/^[0-9a-f]{64}$/);
     expect((await runPartsCheck(repo)).manifestSha256).toBe(res.manifestSha256);
-    expect(await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8')).toContain(`(sha256 ${res.manifestSha256})`);
     expect(res.parts![0]!.alternates[0]!.comparison.find((c) => c.field === 'resistance')).toMatchObject({ result: 'unknown' });
   });
 
-  it('joins MPNs that differ in spacing on one order line for a version 2 manifest, never for version 1', async () => {
-    // R1 and R2 share everything an order line is grouped by except a space in the MPN
-    const spaced = (version: number) => {
-      const m = { ...structuredClone(COMPLETE), version };
-      m.parts[1]!.mpn = 'RC0603FR- 0710KL';
-      const strip = ({ ref, value, footprint, mpn }: (typeof m.parts)[number]) => ({ ref, value, footprint, mpn, verified: true });
-      if (version === 1) return { version, parts: m.parts.map(strip) };
-      // one part must say one thing: what differs between a 10k and a 1k entry is left out
-      for (const p of [m.parts[0]!, m.parts[1]!]) Object.assign(p, { category: 'other', specs: {}, suppliers: [], alternates: [], singleSource: 'x' });
-      return m;
-    };
-    const lines = async (repo: string) => (await exp(repo, { allowIncomplete: true })).lines.map((l) => l.refdes);
-    expect(await lines(await repoWith(spaced(2)))).toEqual([['R1', 'R2'], ['U1']]);
+  it('two components with one MPN, however spaced, are refused; version 1 orders them as it did', async () => {
+    const parts = (version: number) => ({ version, parts: ['RC 1', 'RC1'].map((mpn, i) => ({ ref: `R${i + 1}`, value: i ? '1k' : '10k', footprint: 'Resistor_SMD:R_0603_1608Metric', mpn, verified: true })).concat({ ref: 'U1', value: 'ESP32-S3-MINI', footprint: 'RF_Module:ESP32-S3-MINI-1', mpn: 'U', verified: true }) });
+    await expect(exp(await repoWith(parts(2)), { allowIncomplete: true })).rejects.toThrow(/are one part \(MPN RC 1\); keep one/);
     await cleanup!();
-    expect(await lines(await repoWith(spaced(1)))).toEqual([['R1'], ['R2'], ['U1']]);
+    expect((await exp(await repoWith(parts(1)))).lines.map((l) => l.refdes)).toEqual([['R1'], ['R2'], ['U1']]);
   });
 
-  it('the create pipeline joins them the same way', async () => {
-    const rows = async (version: number) => {
-      const parts = ['RC 1', 'RC1'].map((mpn, i) => ({ ref: `R${i + 1}`, value: '10k', footprint: 'R:R_0603', mpn, verified: true }));
-      const repo = await repoWith({ version, parts });
-      const csv = await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo))!), 'utf8');
-      await cleanup!();
-      return csv.trim().split('\n').length - 1;
-    };
-    expect(await rows(2)).toBe(1);
-    expect(await rows(1)).toBe(2);
+  it('refdes that name one component are one order line', async () => {
+    const repo = await repoWith({ version: 2, parts: ['R1', 'R2'].map((ref) => ({ ref, value: '10k', footprint: 'R:R_0603', mpn: 'RC1', verified: true })) }, { schematic: false });
+    const csv = await readFile(path.join(repo, (await emitCreateJlcpcbBom(repo)).outPath!), 'utf8');
+    expect(csv.trim().split('\n').slice(1)).toEqual([expect.stringContaining('"R1,R2"')]);
+  });
+
+  it('the create pipeline writes no file from wrong data, and removes an earlier one', async () => {
+    const repo = await repoWith(COMPLETE);
+    const { outPath } = await emitCreateJlcpcbBom(repo);
+    expect(existsSync(path.join(repo, outPath!))).toBe(true);
+    const bad = structuredClone(COMPLETE);
+    bad.parts[0]!.specs.power = 'a lot';
+    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), JSON.stringify(flat(bad)));
+    expect(await emitCreateJlcpcbBom(repo)).toEqual({ outPath: null, errors: [expect.stringContaining('R1: specs.power')] });
+    expect(existsSync(path.join(repo, outPath!))).toBe(false);
   });
 
   it('version 1 and BOM.md-only exports name no hash', async () => {
@@ -340,7 +335,7 @@ describe('export bom end to end', () => {
     const repo = await repoWith(COMPLETE);
     await rm(path.join(repo, 'docs', 'BOM.md'));
     const out = await emitCreateJlcpcbBom(repo);
-    expect(await readFile(path.join(repo, out!), 'utf8')).toContain('C25804');
+    expect(await readFile(path.join(repo, out!.outPath!), 'utf8')).toContain('C25804');
   });
 
   it('the create pipeline\'s JLCPCB emit never throws on an incomplete manifest, and falls back to BOM.md on an unreadable one', async () => {
@@ -348,8 +343,8 @@ describe('export bom end to end', () => {
     delete (m.parts[0] as Record<string, unknown>).manufacturer;
     const repo = await repoWith(m);
     const out = await emitCreateJlcpcbBom(repo);
-    expect(await readFile(path.join(repo, out!), 'utf8')).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
+    expect(await readFile(path.join(repo, out!.outPath!), 'utf8')).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
     await writeFile(path.join(repo, 'docs', 'parts.intent.json'), 'not json');
-    await expect(emitCreateJlcpcbBom(repo)).resolves.toBe(path.join('outputs', 'jlcpcb-bom.csv'));
+    await expect(emitCreateJlcpcbBom(repo)).resolves.toEqual({ outPath: path.join('outputs', 'jlcpcb-bom.csv'), errors: [] });
   });
 });

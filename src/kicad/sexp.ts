@@ -104,6 +104,8 @@ export interface SchematicSymbol {
   fields: Record<string, string>;
   /** Pin numbers of the whole library symbol, every unit, placed or not. */
   pins: string[];
+  /** Those pins' names, by number (`1` → `G`). */
+  pinNames: Record<string, string>;
 }
 
 export interface PinDef {
@@ -284,6 +286,7 @@ function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol
         ...flagsOf(s, sheet.flags),
         fields,
         pins: [...new Set(defs.map((p) => p.number))],
+        pinNames: Object.fromEntries(defs.map((p) => [p.number, p.name])),
       },
     });
   }

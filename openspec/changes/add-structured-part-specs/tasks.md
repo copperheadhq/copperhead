@@ -1,6 +1,6 @@
 # add-structured-part-specs: Tasks
 
-Status (2026-12-15): all groups are implemented on `feat/parts-manifest-v2` with their tests. The stage-3 prompt change (9.2) is covered by text tests only and has not been run against a live model.
+Status (2026-12-16): all groups are implemented on `feat/parts-manifest-v2` (#641) with their tests, except the diagrams (10.10). Where group 10 and an earlier task differ, group 10 wins. The stage-3 prompt (9.2, 10.7) is covered by text tests only and has not been run against a live model.
 
 ## 1. Data model
 
@@ -23,7 +23,7 @@ Status (2026-12-15): all groups are implemented on `feat/parts-manifest-v2` with
 
 ## 4. Spec and docs
 
-- [x] 4.1 SPEC.md: §3 CLI surface, AC-19.10, AC-19.15–AC-19.20
+- [x] 4.1 SPEC.md: §3 CLI surface, AC-19.10, AC-19.16–AC-19.21
 - [x] 4.2 README export section (and the stale "drift reads by position" note); docs site CLI reference
 - [x] 4.3 `openspec validate add-structured-part-specs` (valid; advisory long-requirement warnings only)
 
@@ -42,18 +42,31 @@ Status (2026-12-15): all groups are implemented on `feat/parts-manifest-v2` with
 
 ## 7. Schematic agreement (D18)
 
-- [x] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` (a sheet's flag covers every part under it) and the symbol's property fields; read-only; fixture with each flag (`test/fixtures/flags`)
-- [x] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pins against pads through `checkPinsAgainstPads` (a DFN with an exposed pad is not drift), and stated `specs.case` against the footprint case (chip passives and tantalum) comparisons for version 2 manifests; absent symbol fields are not drift; `draft_schematic` writes `(dnp yes)` for a `dnp` entry, and `sync` does not propose rewriting the manifest; verify in `test/drift.test.ts`
+- [x] 7.1 `sexp.ts`: `listSymbols` returns `dnp`, `inBom`, `onBoard` and the symbol's property fields; read-only; fixture with each flag
+- [x] 7.2 `drift.ts`: DNP, in-BOM, MPN/Manufacturer/LCSC field (with aliases), pins against pads through `checkPinsAgainstPads` (a DFN with an exposed pad is not drift), and stated `specs.case` against the footprint case (chip passives and tantalum) comparisons for version 2 manifests; absent symbol fields are not drift; verify in `test/drift.test.ts`
 
 ## 8. Export, schema and determinism (D8, D17, D19)
 
 - [x] 8.1 `rows.ts`/`bom-export.ts`: `dnp` entries carry data but order nothing; quantity only from fitted refdes; `--json` lines with refdes, alternates' per-field comparisons, `manifestSha256`; golden CSVs unchanged for every existing fixture
 - [x] 8.2 `schema.ts` + `schemas/parts-intent.v2.schema.json`: generated from the registry; `parts schema` prints it; test fails when the committed file differs from the generated one
-- [x] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); version 2 render names the hash; test that reordered keys and whitespace keep the hash
+- [x] 8.3 Writers use the fixed key order and natural refdes order; RFC 8785 canonical hash (no new dependency); test that reordered keys and whitespace keep the hash
 
 ## 9. Spec, prompts and docs
 
-- [x] 9.1 SPEC.md: AC-19.21 (field kinds, conditioned ratings), AC-19.22 (discriminators and the registry appendix), AC-19.23 (requirements block), AC-19.24 (comparator, alternates), AC-19.25 (cross-entry agreement, MPN keys, manufacturers), AC-19.26 (schematic agreement), AC-19.27 (schema, determinism, hash); revise AC-19.15–AC-19.18 for the new keys and categories
+- [x] 9.1 SPEC.md: AC-19.22 (field kinds, conditioned ratings), AC-19.23 (discriminators and the registry appendix), AC-19.24 (requirements block), AC-19.25 (comparator, alternates), AC-19.26 (cross-entry agreement, MPN keys, manufacturers), AC-19.27 (schematic agreement), AC-19.28 (schema, determinism, hash); revise AC-19.16–AC-19.19 for the new keys and categories
 - [x] 9.2 Stage-3 `draft_bom` prompt and tool description: the conditioned form, discriminators and `requirements`, so the agent writes complete entries the first time
 - [x] 9.3 README and docs site: the manifest field reference generated from the registry; `parts schema`
 - [x] 9.4 `openspec validate add-structured-part-specs`; `npm test`, typecheck, lint
+
+## 10. One component per part, and the #585 review (third pass, design D20–D22)
+
+- [x] 10.1 `manifest.ts`, `resolve.ts`: the `components` map and an entry's `component`; `parseManifest()` joins the component, and the part data check reads the D21 fields; every reader uses the joined part; unknown component, part data on an entry and a repeated MPN key are errors, no `component` is a gap, an unused component is a warning; version 1 byte-identical (`test/parts-v2-manifest.test.ts`)
+- [x] 10.2 `data.ts`: D12 reduced to repeated components, one LCSC number on two components, the shared rating, footprints (warning) and alternates; findings name the component id and its refdes (`test/parts-consistency.test.ts`)
+- [x] 10.3 Registry rows: `gender` optional, `holdCurrent` and conditioned `tripCurrent`, conditioned `vgsTh`, comparison rules for LED `forwardVoltage` and `viewingAngle`, shaped `size` and `pinMap`; connector geometry from footprint names
+- [x] 10.4 `import.ts`: components by MPN key with generated ids; `libId` from the schematic; `rationale`, `group` and Substitutions carried; `noPart` on a pad test point; `validatePartsManifest` findings printed; tests: `10k`/`10K` on one MPN imports, one MPN with two LCSC numbers stops, `TP1` has no gap, a missing `group` is listed
+- [x] 10.5 `render.ts`, `format.ts`, `schema.ts`: join for the render, no hash in the BOM.md header, component order, regenerated schema; the render still reads back as the same order
+- [x] 10.6 `agree.ts`: `pinMap` against the symbol's pins; `pads not checked` when a footprint library is missing
+- [x] 10.7 `draft_bom`: gap counts per kind in `notes:`; description without the registry list, held under 3,000 characters by a test; stage-3 prompt writes `components`
+- [x] 10.8 Stage 6: no `jlcpcb-bom.csv` on a part-data error, an earlier one removed, the errors printed, the stage not failed
+- [x] 10.9 SPEC.md: AC-19.15–AC-19.27 as written in #641 renumbered to AC-19.16–AC-19.28, AC-19.29 (`components` and values read from the design), supersede notes; README and docs site
+- [ ] 10.10 The three diagrams redrawn for `components`

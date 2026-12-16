@@ -12,6 +12,7 @@ import { renderManifest } from '../src/kicad/parts/render.js';
 import { checkDrift } from '../src/memory/drift.js';
 import { runCheck } from '../src/commands/check.js';
 import { syncVerify } from '../src/commands/sync.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // add-structured-part-specs, design D18 (docs-memory delta, "Manifest agrees
 // with the schematic"): a version 2 manifest is held to the symbols' fitted and
@@ -32,6 +33,7 @@ interface Sym {
   footprint?: string;
   flags?: string;
   fields?: Record<string, string>;
+  /** A pin number, or `number:name`. */
   pins?: string[];
   unit?: number;
   libName?: string;
@@ -44,7 +46,7 @@ function sheet(symbols: Sym[]): string {
   const name = (i: number): string => symbols[i]!.libName ?? `T:S${i}`;
   const libs = symbols.map(
     (s, i) =>
-      `(symbol "${name(i)}" (symbol "S${i}_1_1" ${(s.pins ?? ['1', '2']).map((p) => `(pin passive line (at 0 0 0) (length 1) (name "~") (number "${p}"))`).join(' ')}))`,
+      `(symbol "${name(i)}" (symbol "S${i}_1_1" ${(s.pins ?? ['1', '2']).map((p) => `(pin passive line (at 0 0 0) (length 1) (name "${p.split(':')[1] ?? '~'}") (number "${p.split(':')[0]}"))`).join(' ')}))`,
   );
   const drawn = symbols.map(
     (s, i) =>
@@ -68,7 +70,7 @@ async function repo(parts: object[], symbols: Sym[], opts: { version?: number; p
   const root = await mkdtemp(path.join(tmpdir(), 'copperhead-agree-'));
   dirs.push(root);
   await mkdir(path.join(root, 'docs'));
-  const text = JSON.stringify({ version: opts.version ?? 2, parts });
+  const text = flatJson({ version: opts.version ?? 2, parts });
   const { manifest, findings } = parseManifest(text);
   if (!manifest) throw new Error(findings.map((f) => f.detail).join('; '));
   await writeFile(path.join(root, 'docs', 'parts.intent.json'), text);
@@ -325,16 +327,37 @@ describe('where the comparison applies', () => {
     ]);
   });
 
+  it('a pin map that the drawn symbol contradicts is drift; one it cannot be checked against is a note', async () => {
+    const q = { ref: 'Q1', value: 'X', footprint: 'T:SOT', libId: 'T:S0', category: 'transistor', mpn: 'M1', specs: { pinMap: '1=G, 2=S, 3=D' } };
+    const at = async (pins: string[], notes?: string[]) => (await repo([q], [{ ref: 'Q1', value: 'X', footprint: 'T:SOT', pins }], { pads: { 'T:SOT': ['1', '2', '3'] } })).drift(notes);
+    expect(await at(['1:G', '2:S', '3:D'])).toEqual([]);
+    expect(await at(['1:G', '2:D', '3:S'])).toEqual([expect.stringMatching(/Q1 pinMap .*pin 2 is S, not D, pin 3 is D, not S; check the datasheet/)]);
+    const notes: string[] = [];
+    expect(await at(['1', '2', '3'], notes)).toEqual([]);
+    expect(notes).toEqual([expect.stringMatching(/^Q1: pinMap not checked/)]);
+  });
+
+  it('a footprint library that is not installed is one note naming it and its parts, never a silent pass', async () => {
+    const refs = ['R1', 'R2', 'R3', 'R4', 'R5'];
+    const notes: string[] = [];
+    expect(await (await repo(refs.map((ref) => ({ ...R, ref })), refs.map((ref) => ({ ref })))).drift(notes)).toEqual([]);
+    expect(notes).toEqual(['pads not checked: footprints from library Resistor_SMD not installed here (R1, R2, R3 and 2 more)']);
+  });
+
   it('check prints a note, and carries it in its result only when there is one', async () => {
     const lib = 'Local:PAD3';
     const part = { ref: 'U2', value: 'X', footprint: lib, libId: 'T:S0', mpn: 'M1', manufacturer: 'Acme' };
-    const r = await repo([part], [{ ref: 'U2', value: 'X', footprint: lib, pins: ['1', '2'] }], { pads: { [lib]: ['1', '2', '3'] } });
-    await writeFile(path.join(r.root, 'fp-lib-table'), '(fp_lib_table (version 7) (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/footprints/Local.pretty")(options "")(descr "")))\n');
+    const withPads = async (pads: string[]) => {
+      const made = await repo([part], [{ ref: 'U2', value: 'X', footprint: lib, pins: ['1', '2'] }], { pads: { [lib]: pads } });
+      await writeFile(path.join(made.root, 'fp-lib-table'), '(fp_lib_table (version 7) (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/footprints/Local.pretty")(options "")(descr "")))\n');
+      return made;
+    };
+    const r = await withPads(['1', '2', '3']);
     const log: string[] = [];
     const res = await runCheck(r.root, (s) => log.push(s));
     expect(res.drift).toMatchObject({ ok: true, notes: [expect.stringMatching(/U2/)] });
     expect(log.some((l) => l.startsWith('drift note: ') && l.includes('U2'))).toBe(true);
-    const quiet = await runCheck((await repo([R], [{ ref: 'R1' }])).root, () => {});
+    const quiet = await runCheck((await withPads(['1', '2'])).root, () => {});
     expect(quiet.drift).not.toHaveProperty('notes');
   });
 });
@@ -352,7 +375,7 @@ describe('a drafted schematic agrees with the manifest it was drafted from', () 
       { ref: 'R2', value: '10k', package: '0603', group: 'MCU', ...(dnp ? { dnp: true } : {}) },
       { ref: 'C1', value: '100n', package: '0402', group: 'MCU' },
     ];
-    const text = JSON.stringify({ version, parts });
+    const text = flatJson({ version, parts });
     await writeFile(path.join(root, 'docs', 'parts.intent.json'), text);
     await writeFile(path.join(root, 'docs', 'BOM.md'), renderManifest(parseManifest(text).manifest!));
     const res = await draftSchematicToText({ repoRoot: root, intentPath: 'b.intent.json', schematic: 'b.kicad_sch', docsDir: 'docs', symbolDirs: [path.join(FIXTURES, 'symlib')] });

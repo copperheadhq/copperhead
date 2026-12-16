@@ -14,20 +14,15 @@ Create one from an existing `BOM.md` with `copperhead parts import`, or let `cop
   "$schema": "./parts-intent.schema.json",
   "version": 2,
   "requirements": { "tempRange": "-40°C..85°C", "rohs": true },
-  "parts": [
-    {
-      "ref": "R1",
+  "components": {
+    "RC0603FR-0710KL": {
       "category": "resistor",
       "manufacturer": "Yageo",
       "mpn": "RC0603FR-0710KL",
-      "value": "10k",
-      "group": "MCU",
-      "package": "0603",
       "suppliers": [{ "supplier": "lcsc", "partNumber": "C98220" }],
       "alternates": [{ "manufacturer": "Vishay", "mpn": "CRCW060310K0FKEA" }],
       "specs": {
         "type": "general",
-        "resistance": "10k",
         "tolerance": "±1%",
         "power": "0.1W",
         "composition": "thick"
@@ -35,9 +30,15 @@ Create one from an existing `BOM.md` with `copperhead parts import`, or let `cop
       "tempRange": "-55°C..155°C",
       "rohs": true
     }
+  },
+  "parts": [
+    { "ref": "R1", "component": "RC0603FR-0710KL", "value": "10k", "group": "MCU", "package": "0603" },
+    { "ref": "R2", "component": "RC0603FR-0710KL", "value": "10k", "group": "MCU", "package": "0603" }
   ]
 }
 ```
+
+A part is described once, in `components`. Each entry in `parts` says where one goes on the board and names the part it uses. To use a different part in one place, add a component and name it there.
 
 ## Wrong data and missing data
 
@@ -45,22 +46,34 @@ Create one from an existing `BOM.md` with `copperhead parts import`, or let `cop
 
 | Group | Examples | Effect on `export bom` |
 | --- | --- | --- |
-| Errors | an unreadable rating, an unknown key, an alternate worse than the part, one LCSC number on two parts | Always refuses |
-| Missing | no manufacturer, no supplier, a spec the category needs | Refuses unless you pass `--allow-incomplete` |
-| To check | two part numbers that differ only by `O` and `0` | Prints a `CHECK` line and exports |
+| Errors | an unreadable rating, an unknown key, an alternate worse than the part, one LCSC number on two components | Always refuses |
+| Missing | an entry that names no component, no manufacturer, no supplier, a spec the category needs | Refuses unless you pass `--allow-incomplete` |
+| To check | two part numbers that differ only by `O` and `0`, a component nothing uses | Prints a `CHECK` line and exports |
 
 If you don't know a value, leave the field out. A placeholder such as `TBD` or `-` is an error, because it looks like data.
 
-## Fields on every part
+## Fields of an entry
 
 | Field | Meaning |
 | --- | --- |
-| `ref` | One reference designator. One entry per part, never `C5-C8`. Required. |
+| `ref` | One reference designator. One entry each, never `C5-C8`. Required. |
 | `value` | The value as drawn on the schematic. Required. |
-| `category` | What kind of part it is. Can be left out when the refdes makes it certain. |
-| `manufacturer`, `mpn` | Who makes it, and the exact part number to order. |
+| `component` | The part fitted here, by its id in `components`. |
+| `group`, `rationale` | The subsystem it belongs to, and why it is there. |
 | `libId`, `footprint` | The KiCad symbol and footprint. |
 | `package` | For a passive, instead of `libId` and `footprint`: `0603`, `SOD-123`. |
+| `dnp` | `true` for a part that is not fitted. It keeps its data and is ordered nowhere. Mark the symbol "Do not populate" in KiCad too. |
+| `offBoard` | `true` for something you buy that isn't on the board, like a battery with leads. |
+| `noPart` | `true` for something on the board with nothing to buy, like a mounting hole. It names no component. |
+
+## Fields of a component
+
+The id can be any text. `parts import` uses the part number, or the LCSC number or the first refdes when there is none.
+
+| Field | Meaning |
+| --- | --- |
+| `category` | What kind of part it is. Can be left out when the refdes makes it certain. |
+| `manufacturer`, `mpn` | Who makes it, and the exact part number to order. |
 | `suppliers` | A list of `supplier` (`jlcpcb`, `lcsc`, `digikey`, `mouser`, `other`), `partNumber` and optional `packaging`. |
 | `alternates` | Other makers' parts that can replace it: `manufacturer`, `mpn`, and optionally `specs`, `tempRange` and `qualifications`, which must be as good as the part's. |
 | `singleSource` | Why there is no alternate. Use it instead of `alternates`. |
@@ -70,10 +83,11 @@ If you don't know a value, leave the field out. A placeholder such as `TBD` or `
 | `msl` | Moisture sensitivity level: `1`, `2`, `2a`, `3`, `4`, `5`, `5a`, `6`. |
 | `rohs` | `true` or `false`. |
 | `lifecycle` | `status` (`active`, `nrnd`, `ltb`, `obsolete`), with optional `asOf` date and `source`. |
-| `dnp` | `true` for a part that is not fitted. It keeps its data and is ordered nowhere. Mark the symbol "Do not populate" in KiCad too. |
-| `offBoard` | `true` for something you buy that isn't on the board, like a battery with leads. |
-| `noPart` | `true` for something on the board with nothing to buy, like a mounting hole. |
-| `group`, `rationale`, `verified` | The subsystem it belongs to, why it was chosen, and whether its part number was checked against a datasheet. |
+| `verified` | `true` once a person has checked the part number against a datasheet. Without it the part is marked `(UNVERIFIED)` and left out of the order unless you pass `--include-unverified`. |
+
+Two components can't have the same part number, and every entry that shares a component must have the same rating in `value`.
+
+Some ratings are already in the design, so you don't write them again. A resistor's resistance, a capacitor's capacitance and the like are read from `value`. A connector's positions, rows, pitch and orientation are read from a footprint name such as `PinHeader_2x05_P2.54mm_Vertical`. If you do state one, it must agree.
 
 The top-level `requirements` takes `tempRange`, `qualifications` and `rohs`. Every part you order must meet them.
 
@@ -94,7 +108,8 @@ An automotive standard is asked only of the parts it covers: `AEC-Q100` for ICs,
 
 - whether each part is fitted and in the BOM (a setting on a whole sheet counts for every part on it)
 - the symbol's `MPN`, `Manufacturer` and `LCSC` fields, when it has them
-- symbol pins against footprint pads
+- symbol pins against footprint pads (a note says which weren't checked when a footprint library isn't installed)
+- a stated `pinMap` against the symbol's pin names
 - a stated `case` against the footprint's size
 
 ## Checking it in your editor
@@ -237,7 +252,7 @@ Assumed for refdes prefix `Q`.
 | `current` | Ic/Id rating | required | `5A` | at least |
 | `pinMap` | pin map | required | `1=G,2=S,3=D` | the same |
 | `rdsOn` | on-resistance | required for n-mosfet, p-mosfet | `45mΩ @ 4.5V` | at most |
-| `vgsTh` | gate threshold voltage | required for n-mosfet, p-mosfet | `1.5V` | at most |
+| `vgsTh` | gate threshold voltage | required for n-mosfet, p-mosfet | `1.5V @ 250uA` | at most |
 | `hfe` | current gain | required for npn, pnp | `200 @ 2mA` | at least |
 | `r1` | base resistor | required for digital | `10k` | the same |
 | `r2` | base-emitter resistor | required for digital | `47k` | the same |
@@ -297,11 +312,11 @@ Assumed for refdes prefix `J`, `P`, `CN`, `CON`, `USB`.
 | `positions` | position count | required | `4` | the same |
 | `rows` | row count | required | `1` | the same |
 | `pitch` | pitch | required | `2mm` | the same |
-| `gender` | gender | required | `male`, `female`, `hermaphroditic` | the same |
 | `orientation` | orientation | required | `vertical`, `right-angle` | the same |
 | `current` | rated current | optional | `2A` | at least |
 | `voltage` | rated voltage | optional | `100V` | at least |
 | `voltageAc` | AC voltage rating | optional | `250Vac` | at least |
+| `gender` | gender | optional | `male`, `female`, `hermaphroditic` | the same |
 | `plating` | contact plating | optional | `gold`, `tin`, `silver`, `nickel` | the same |
 | `matingMpn` | mating part number | optional | `PHR-4` | the same |
 
@@ -340,12 +355,13 @@ Assumed for refdes prefix `F`.
 | Field | Meaning | Needed | Example or values | An alternate must be |
 | --- | --- | --- | --- | --- |
 | `type` | fuse type | required | `fuse`, `resettable` | the same |
-| `current` | rated (or hold) current | required | `500mA` | the same |
+| `current` | rated current | required for fuse | `500mA` | the same |
 | `voltage` | rated voltage | required unless voltageAc is given | `16V` | at least |
 | `voltageAc` | AC voltage rating | required unless voltage is given | `250Vac` | at least |
 | `speed` | speed | required for fuse | `fast`, `slow` | the same |
 | `breakingCapacity` | breaking capacity | required for fuse | `50A` | at least |
-| `tripCurrent` | trip current | required for resettable | `1A` | at most |
+| `holdCurrent` | hold current | required for resettable | `500mA @ 23°C` | the same |
+| `tripCurrent` | trip current | required for resettable | `1A @ 23°C` | at most |
 | `i2t` | melting I²t | optional | `0.05 A²s` | the same |
 | `timeToTrip` | time to trip | optional | `100ms @ 8A` | at most |
 

@@ -17,9 +17,11 @@ export const MANIFEST_VERSION = 2;
 /**
  * Versions this reader accepts. Version 1 is the part-selection manifest the
  * create pipeline writes; version 2 (change add-structured-part-specs) adds
- * structured part data. A version 1 file parses exactly as it always did:
- * the version 2 fields are read only from a version 2 file, so an old
- * manifest can neither gain a finding nor change what it renders.
+ * structured part data, stated once per part in `components` (design D20) and
+ * joined onto every entry that names it here, so a reader always sees one
+ * complete part. A version 1 file parses exactly as it always did: the
+ * version 2 fields are read only from a version 2 file, so an old manifest
+ * can neither gain a finding nor change what it renders.
  */
 export const SUPPORTED_MANIFEST_VERSIONS: readonly number[] = [1, 2];
 export const MANIFEST_FILENAME = 'parts.intent.json';
@@ -68,8 +70,14 @@ export interface Requirements {
   rohs?: boolean;
 }
 
+/**
+ * One entry as readers see it: its own fields, and those of the component it
+ * names (COMPONENT_KEYS), which a version 2 file states only in `components`.
+ */
 export interface PartEntry {
   ref: string;
+  /** Version 2: the id, in `components`, of the part fitted here. */
+  component?: string;
   /** The component value as drawn on the sheet (`4.7uF`, `STM32F103C8T6`); never prose. */
   value: string;
   /** SUBSYSTEMS.md heading this part belongs to. */
@@ -109,24 +117,30 @@ export interface PartEntry {
   /** Not fitted on this build: the entry keeps its data and orders nothing. */
   dnp?: boolean;
   lifecycle?: Lifecycle;
-  /** Keys the entry carries that version 2 does not define (typos such as "manufactuer"); set by the parser. */
+  /** Keys the entry carries that version 2 does not define (typos such as "ratoinale"); set by the parser. */
   unknownKeys?: string[];
+  /** Part data written on the entry, where nothing reads it, instead of on its component; set by the parser. */
+  misplacedKeys?: string[];
 }
 
-/** Every key a version 2 entry may carry. `verification` is reserved for the web part check and read by nothing yet. */
+/** What one part is, wherever it is fitted. */
+export type Component = Pick<
+  PartEntry,
+  'category' | 'manufacturer' | 'mpn' | 'suppliers' | 'alternates' | 'singleSource' | 'specs' | 'tempRange' | 'qualifications' | 'msl' | 'rohs' | 'lifecycle' | 'verified' | 'unknownKeys'
+>;
+
 export const V1_KEYS = ['ref', 'value', 'group', 'libId', 'footprint', 'package', 'mpn', 'rationale', 'verified', 'offBoard', 'noPart'];
-const V2_KEYS = new Set([...V1_KEYS, 'category', 'manufacturer', 'specs', 'alternates', 'suppliers', 'singleSource', 'tempRange', 'qualifications', 'msl', 'rohs', 'dnp', 'lifecycle', 'verification']);
 
 /** Every top-level key of a version 2 manifest, in the order writers put them. */
-export const MANIFEST_KEY_ORDER: readonly string[] = ['$schema', 'version', 'requirements', 'parts', 'substitutions'];
+export const MANIFEST_KEY_ORDER: readonly string[] = ['$schema', 'version', 'requirements', 'components', 'parts', 'substitutions'];
 
-/**
- * The one order every writer puts an entry's keys in (design D19): what the
- * part is first, then where it goes, what it is rated at, and the rest.
- */
-export const ENTRY_KEY_ORDER = [
-  'ref', 'category', 'manufacturer', 'mpn', 'value', 'group', 'libId', 'footprint', 'package', 'suppliers', 'alternates', 'singleSource',
-  'specs', 'tempRange', 'qualifications', 'msl', 'rohs', 'lifecycle', 'rationale', 'verified', 'dnp', 'offBoard', 'noPart', 'verification',
+/** Every key of a version 2 entry, in the one order writers put them (design D19): what is at one place on the board. */
+export const ENTRY_KEY_ORDER = ['ref', 'component', 'value', 'group', 'libId', 'footprint', 'package', 'rationale', 'dnp', 'offBoard', 'noPart'] as const;
+
+/** Every key of a component, in the one order writers put them: what the part is, where it is bought, what it is rated at. */
+export const COMPONENT_KEYS = [
+  'category', 'manufacturer', 'mpn', 'suppliers', 'alternates', 'singleSource',
+  'specs', 'tempRange', 'qualifications', 'msl', 'rohs', 'lifecycle', 'verified',
 ] as const;
 
 export interface Substitution {
@@ -140,7 +154,10 @@ export interface Substitution {
 
 export interface PartsManifest {
   version: number;
+  /** Every entry, joined with the component it names. */
   parts: PartEntry[];
+  /** Version 2: every part by id, used or not. Look up with `Object.hasOwn`. */
+  components?: Record<string, Component>;
   substitutions?: Substitution[];
   /** Version 2: what the board needs of every orderable part. */
   requirements?: Requirements;
@@ -149,8 +166,12 @@ export interface PartsManifest {
 }
 
 export interface ManifestFinding {
-  /** The refdes the finding concerns, when it concerns one. */
+  /** The refdes the finding concerns, when it concerns one; the first, when a component's finding concerns several. */
   ref?: string;
+  /** Every refdes of a finding about a component used more than once. */
+  refs?: string[];
+  /** What a gap is missing (`alternates`, `specs.tolerance`), for counting gaps by kind. */
+  missing?: string;
   detail: string;
 }
 
@@ -188,6 +209,9 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
     findings.push({ detail: '"parts" must be an array of part entries' });
     return { manifest: null, findings };
   }
+  const components = version === 2 ? parseComponents(o.components, findings) : null;
+  const strKeys = version === 2 ? (['group', 'libId', 'footprint', 'package', 'rationale'] as const) : (['group', 'libId', 'footprint', 'package', 'mpn', 'rationale'] as const);
+  const boolKeys = version === 2 ? (['dnp', 'offBoard', 'noPart'] as const) : (['verified', 'offBoard', 'noPart'] as const);
   const parts: PartEntry[] = [];
   const seen = new Set<string>();
   o.parts.forEach((p, i) => {
@@ -219,33 +243,37 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
       findings.push({ ref, detail: `${ref}: "value" must be a string` });
       return;
     }
-    for (const k of ['group', 'libId', 'footprint', 'package', 'mpn', 'rationale'] as const) {
+    for (const k of strKeys) {
       if (!optStr(e[k])) {
         findings.push({ ref, detail: `${ref}: "${k}" must be a string, got ${JSON.stringify(e[k])}` });
         return;
       }
     }
-    for (const k of ['verified', 'offBoard', 'noPart'] as const) {
+    for (const k of boolKeys) {
       if (!optBool(e[k])) {
         findings.push({ ref, detail: `${ref}: "${k}" must be true or false, got ${JSON.stringify(e[k])}` });
         return;
       }
     }
-    const v2 = version === 2 ? parseV2Fields(ref, e) : { fields: {} };
-    if (v2.finding) {
-      findings.push({ ref, detail: v2.finding });
+    if (components && e.component !== undefined && !nonEmpty(e.component)) {
+      findings.push({ ref, detail: `${ref}: "component" must be the id of an entry in "components", got ${JSON.stringify(e.component)}` });
       return;
     }
     seen.add(ref);
-    const entry: PartEntry = { ref, value: e.value.trim(), ...v2.fields };
-    for (const k of ['group', 'libId', 'footprint', 'package', 'mpn', 'rationale'] as const) {
+    const entry: PartEntry = { ref, value: e.value.trim() };
+    if (components) {
+      if (isStr(e.component)) entry.component = e.component;
+      const misplaced = COMPONENT_KEYS.filter((k) => Object.hasOwn(e, k));
+      if (misplaced.length) entry.misplacedKeys = misplaced;
+      const unknown = Object.keys(e).filter((k) => !within(ENTRY_KEY_ORDER, k) && !within(COMPONENT_KEYS, k));
+      if (unknown.length) entry.unknownKeys = unknown;
+    }
+    for (const k of strKeys) {
       const v = e[k];
       if (isStr(v) && v.trim()) entry[k] = v.trim();
     }
-    if (e.verified !== undefined) entry.verified = e.verified as boolean;
-    if (e.offBoard !== undefined) entry.offBoard = e.offBoard as boolean;
-    if (e.noPart !== undefined) entry.noPart = e.noPart as boolean;
-    parts.push(entry);
+    for (const k of boolKeys) if (e[k] !== undefined) entry[k] = e[k] as boolean;
+    parts.push(components ? joined(entry, components) : entry);
   });
   let substitutions: Substitution[] | undefined;
   if (o.substitutions !== undefined) {
@@ -285,6 +313,7 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
     manifest: {
       version,
       parts,
+      ...(components ? { components } : {}),
       ...(substitutions ? { substitutions } : {}),
       ...(requirements ? { requirements } : {}),
       ...(version === 2 ? { sha256: canonicalSha256(raw) } : {}),
@@ -331,15 +360,47 @@ function parseRequirements(v: unknown): { requirements: Requirements } | { findi
   return { requirements: out };
 }
 
+const within = (list: readonly string[], v: string): boolean => list.includes(v);
+
 /**
- * The version 2 fields of one entry, typed, or the first shape finding. Only
+ * An entry with its component's data, the one place the two are joined. A
+ * component's unknown keys stay with the component: they are its findings.
+ */
+function joined(entry: PartEntry, components: Record<string, Component>): PartEntry {
+  if (entry.component === undefined || !Object.hasOwn(components, entry.component)) return entry;
+  const { unknownKeys: _own, ...data } = components[entry.component]!;
+  return { ...data, ...entry };
+}
+
+function parseComponents(v: unknown, findings: ManifestFinding[]): Record<string, Component> {
+  if (v === undefined) return {};
+  if (!isObj(v)) {
+    findings.push({ detail: '"components" must be an object of id → part, like {"RC0603FR-0710KL": {"category": "resistor", …}}' });
+    return {};
+  }
+  const out: [string, Component][] = [];
+  for (const [id, c] of Object.entries(v)) {
+    const where = `component "${id}"`;
+    if (!id.trim()) findings.push({ detail: 'a component id must not be empty' });
+    else if (!isObj(c)) findings.push({ detail: `${where} must be an object` });
+    else {
+      const r = parseComponent(where, c);
+      if (r.finding) findings.push({ detail: r.finding });
+      else out.push([id, r.fields]);
+    }
+  }
+  return Object.fromEntries(out);
+}
+
+/**
+ * One component's fields, typed, or the first shape finding. Only
  * JSON types are checked here; whether a category, supplier or spec value is
  * one the registry knows is a separate, per-field finding (data.ts), so one
  * mistyped voltage never makes the whole manifest unreadable.
  */
-function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Partial<PartEntry>; finding?: string } {
-  const fields: Partial<PartEntry> = {};
-  for (const k of ['category', 'manufacturer', 'singleSource', 'tempRange', 'msl'] as const) {
+function parseComponent(ref: string, e: Record<string, unknown>): { fields: Component; finding?: string } {
+  const fields: Component = {};
+  for (const k of ['category', 'manufacturer', 'mpn', 'singleSource', 'tempRange', 'msl'] as const) {
     const v = e[k];
     if (!optStr(v)) return { fields, finding: `${ref}: "${k}" must be a string, got ${JSON.stringify(v)}` };
     if (isStr(v) && v.trim()) fields[k] = k === 'category' ? v.trim().toLowerCase() : v.trim();
@@ -354,7 +415,7 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
     if (!list) return { fields, finding: `${ref}: "qualifications" must be an array of strings, like ["AEC-Q200-G1"]` };
     fields.qualifications = list;
   }
-  for (const k of ['rohs', 'dnp'] as const) {
+  for (const k of ['rohs', 'verified'] as const) {
     const v = e[k];
     if (!optBool(v)) return { fields, finding: `${ref}: "${k}" must be true or false, got ${JSON.stringify(v)}` };
     if (v !== undefined) fields[k] = v;
@@ -409,7 +470,7 @@ function parseV2Fields(ref: string, e: Record<string, unknown>): { fields: Parti
     }
     fields.suppliers = suppliers;
   }
-  const unknown = Object.keys(e).filter((k) => !V2_KEYS.has(k));
+  const unknown = Object.keys(e).filter((k) => !within(COMPONENT_KEYS, k));
   if (unknown.length) fields.unknownKeys = unknown;
   return { fields };
 }
@@ -435,12 +496,13 @@ function ordered(o: Record<string, unknown>, order: readonly string[]): Record<s
 
 /**
  * A version 2 manifest's JSON text as every writer writes it (design D19):
- * entry keys in one order, specs in the registry's order (`specOrder`),
- * entries in natural refdes order. Only the order changes; every value,
+ * components by id and entries in natural refdes order, keys in one order,
+ * specs in the registry's order (`specOrder`, given a component and the
+ * refdes that use it). Only the order changes; every value,
  * including a key no version defines, is kept. Text that is not a version 2
  * manifest is returned as it was.
  */
-export function formatManifestJson(json: string, specOrder: (entry: Record<string, unknown>) => readonly string[]): string {
+export function formatManifestJson(json: string, specOrder: (component: Record<string, unknown>, refs: readonly string[]) => readonly string[]): string {
   let o: unknown;
   try {
     o = JSON.parse(json);
@@ -449,11 +511,15 @@ export function formatManifestJson(json: string, specOrder: (entry: Record<strin
   }
   if (!isObj(o) || o.version !== 2 || !Array.isArray(o.parts) || !o.parts.every((p) => isObj(p) && isStr(p.ref))) return json;
   const parts = (o.parts as Record<string, unknown>[])
-    .map((p) => {
-      const e = ordered(p, ENTRY_KEY_ORDER);
-      if (isObj(e.specs)) e.specs = ordered(e.specs, specOrder(p));
-      return e;
-    })
+    .map((p) => ordered(p, ENTRY_KEY_ORDER))
     .sort((a, b) => compareRefs((a.ref as string).trim(), (b.ref as string).trim()));
-  return `${JSON.stringify(ordered({ ...o, parts }, MANIFEST_KEY_ORDER), null, 2)}\n`;
+  const component = ([id, c]: [string, unknown]): [string, unknown] => {
+    if (!isObj(c)) return [id, c];
+    const out = ordered(c, COMPONENT_KEYS);
+    const refs = parts.filter((p) => p.component === id).map((p) => (p.ref as string).trim());
+    if (isObj(out.specs)) out.specs = ordered(out.specs, specOrder(c, refs));
+    return [id, out];
+  };
+  const components = isObj(o.components) ? Object.fromEntries(Object.entries(o.components).sort(([a], [b]) => (a < b ? -1 : 1)).map(component)) : o.components;
+  return `${JSON.stringify(ordered({ ...o, ...(components === undefined ? {} : { components }), parts }, MANIFEST_KEY_ORDER), null, 2)}\n`;
 }

@@ -129,10 +129,10 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
         ? `${e.ref}: no "footprint"; give "package" or an explicit installed footprint id`
         : `${e.ref}: no "footprint"; give the exact installed footprint id (Lib:Name), or set "offBoard": true for a part with no place on the board`);
     }
-    if (e.noPart && e.mpn) {
+    if (e.noPart && e.mpn && manifest.version < 2) {
       add(e.ref, `${e.ref}: "noPart" is true but "mpn" is ${JSON.stringify(e.mpn)}; a board feature has no part number — drop "mpn", or drop "noPart" if this is a part you buy`);
     } else if (!passive && !e.mpn && !e.noPart) {
-      add(e.ref, `${e.ref}: no "mpn"; every active part needs a manufacturer part number (it is rendered UNVERIFIED until "verified": true). A board feature with nothing to buy (a mounting hole, a fiducial, a pad test point) sets "noPart": true instead`);
+      add(e.ref, `${e.ref}: no "mpn"${manifest.version >= 2 ? (e.component === undefined ? '; name its component in "component", with the "mpn" there' : ` on component "${e.component}"`) : ''}; every active part needs a manufacturer part number (it is rendered UNVERIFIED until "verified": true). A board feature with nothing to buy (a mounting hole, a fiducial, a pad test point) sets "noPart": true instead`);
     }
 
     // symbol: exists, drawable

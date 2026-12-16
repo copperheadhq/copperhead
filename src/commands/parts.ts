@@ -14,6 +14,8 @@ import { loadManifest, invalidManifestDetail } from '../kicad/parts/resolve.js';
 import { renderManifest } from '../kicad/parts/render.js';
 import { checkPartData, type PartRecord } from '../kicad/parts/data.js';
 import { importBom, unreadV1Keys, upgradeManifest } from '../kicad/parts/import.js';
+import { validateHere } from '../kicad/parts/stage.js';
+import { listSymbols } from '../kicad/sexp.js';
 import type { ManifestFinding } from '../kicad/parts/manifest.js';
 
 export class PartsError extends Error {}
@@ -65,6 +67,8 @@ export interface PartsImportResult {
   /** What the export's completeness gate will still ask for. */
   gaps: ManifestFinding[];
   errors: ManifestFinding[];
+  /** What `draft_bom` would still ask for before drafting from this manifest (a group, an installed symbol). Never stops the import. */
+  draftFindings: string[];
   json: string;
 }
 
@@ -98,7 +102,10 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
     }
     const bomAbs = path.join(opts.repoRoot, bomRel);
     if (!existsSync(bomAbs)) throw new PartsError(`no ${bomRel} to import`);
-    result = importBom(await readFile(bomAbs, 'utf8'));
+    // the sheet already says which symbol each part is drawn with
+    const sch = config.schematic && path.join(opts.repoRoot, config.schematic);
+    const symbols = sch && existsSync(sch) ? await listSymbols(sch) : [];
+    result = importBom(await readFile(bomAbs, 'utf8'), new Map(symbols.map((s) => [s.ref, s.libId])));
     source = 'bom-md';
   }
 
@@ -106,6 +113,8 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
     throw new PartsError(`nothing was written; the import stopped on ${result.errors.length} problem(s):\n${result.errors.map((e) => `  - ${e}`).join('\n')}`);
   }
   const report = checkPartData(result.manifest);
+  const said = new Set(report.errors.map((e) => e.detail));
+  const validation = await validateHere(opts.repoRoot, config, result.manifest, { maxFindings: Infinity });
   const base: PartsImportResult = {
     source,
     manifestPath: manifestRel,
@@ -116,6 +125,7 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
     notes: result.notes,
     gaps: report.gaps,
     errors: report.errors,
+    draftFindings: validation.findings.map((f) => f.detail).filter((d) => !said.has(d)),
     json: result.json,
   };
   if (opts.dryRun) return base;
