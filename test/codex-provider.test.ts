@@ -379,3 +379,93 @@ describe('CodexProvider', () => {
     await provider.close();
   });
 });
+
+describe('CodexProvider: a turn answered in more than one agent message (#604)', () => {
+  const proposeTool: ToolSchema = {
+    name: 'propose_change',
+    description: 'Propose a change',
+    parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  };
+  const tools = [readTool, proposeTool];
+  const structured = (text: string, calls: Array<[id: string, name: string, args: string]> = []): string =>
+    JSON.stringify({ text, toolCalls: calls.map(([id, name, args]) => ({ id, name, arguments: args })) });
+  /** A turn as the SDK's `Thread.run` returns it: `finalResponse` is the last agent message only. */
+  const turnOf = (...messages: string[]) => ({
+    items: [
+      { id: 'r0', type: 'reasoning', text: 'thinking' },
+      ...messages.map((text, i) => ({ id: `m${i}`, type: 'agent_message', text })),
+    ],
+    finalResponse: messages[messages.length - 1]!,
+    usage: null,
+  });
+  const providerFor = (run: ReturnType<typeof vi.fn>) =>
+    new CodexProvider({ workingDirectory: process.cwd(), client: { startThread: () => ({ run }) } });
+
+  it('dispatches a call made in an earlier message, not only those in the last', async () => {
+    // the live run: propose_change in the first message, a status line in the second
+    const run = vi.fn().mockResolvedValue(
+      turnOf(
+        structured('Plan: package the outputs.', [['call_propose', 'propose_change', '{"id":"outputs"}']]),
+        structured('Proposal submitted for validation.'),
+      ),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'export' }], tools);
+    expect(turn.toolCalls).toEqual([{ id: 'call_propose', name: 'propose_change', args: { id: 'outputs' } }]);
+    expect(turn.text).toBe('Plan: package the outputs.\n\nProposal submitted for validation.');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps calls in order across messages, and a call repeated under the same id once', async () => {
+    const run = vi.fn().mockResolvedValue(
+      turnOf(
+        structured('', [
+          ['c0', 'read_file', '{"path":"z"}'],
+          ['c1', 'read_file', '{"path":"a"}'],
+        ]),
+        structured('', [
+          ['c1', 'read_file', '{"path":"a"}'],
+          ['c2', 'read_file', '{"path":"b"}'],
+        ]),
+      ),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(turn.toolCalls.map((call) => [call.id, call.args.path])).toEqual([
+      ['c0', 'z'],
+      ['c1', 'a'],
+      ['c2', 'b'],
+    ]);
+    expect(turn.text).toBeNull();
+  });
+
+  it('skips an earlier message that is plain commentary', async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValue(turnOf('Let me look at the spec first.', structured('', [['c1', 'read_file', '{"path":"a"}']])));
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(turn.toolCalls).toEqual([{ id: 'c1', name: 'read_file', args: { path: 'a' } }]);
+    expect(turn.text).toBeNull();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('corrects a bad call in an earlier message instead of dropping it', async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(turnOf(structured('', [['c1', 'read_file', '{"path":42}']]), structured('done')))
+      .mockResolvedValueOnce(turnOf(structured('', [['c2', 'read_file', '{"path":"a"}']])));
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toContain('do not match read_file schema');
+    expect(turn.toolCalls).toEqual([{ id: 'c2', name: 'read_file', args: { path: 'a' } }]);
+  });
+
+  it('still requires the last message to be a structured turn', async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(turnOf(structured('', [['c1', 'read_file', '{"path":"a"}']]), 'All done.'))
+      .mockResolvedValueOnce(turnOf(structured('', [['c1', 'read_file', '{"path":"a"}']])));
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toContain('invalid structured output');
+    expect(turn.toolCalls).toHaveLength(1);
+  });
+});

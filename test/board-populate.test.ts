@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -25,13 +26,30 @@ import {
   populateBoard,
 } from '../src/kicad/populate.js';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
-import { isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
+import { contractGapDetail, isManagedPath, layoutDocGap, STAGES } from '../src/commands/create.js';
 import { loadConfig } from '../src/config.js';
 import { bomFootprintRows } from '../src/memory/bom-table.js';
 import { normalizeReport } from '../src/kicad/report.js';
 import { catalog } from '../src/capabilities/index.js';
 import { dispatchTool, type RunContext } from '../src/agent/tools.js';
 import { ObligationsLedger } from '../src/agent/ledger.js';
+
+/**
+ * Router discovery is stubbed so completion does not depend on whether this
+ * machine has Java and Freerouting (add-autoroute-stage): unavailable by
+ * default, as on a stock machine; a test flips it to available.
+ */
+const router = vi.hoisted(() => ({ available: false }));
+vi.mock('../src/routing-engine/index.js', async (orig) => {
+  const real = await orig<typeof import('../src/routing-engine/index.js')>();
+  return {
+    ...real,
+    discoverRouter: async () =>
+      router.available
+        ? { ok: true, engine: 'freerouting', version: '2.1.0', python: { path: 'python3', version: '10.0.8' } }
+        : { ok: false, engine: 'freerouting', missing: [{ what: 'java', why: 'no Java runtime was found', hint: 'install a Java runtime' }] },
+  };
+});
 
 /**
  * #314: the schematic's parts reach the board with their exact footprints, or
@@ -611,8 +629,64 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   afterEach(() => {
     vi.unstubAllEnvs();
   });
-  const withLayoutDoc = async (repo: string): Promise<void> =>
-    writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+  afterEach(() => {
+    router.available = false;
+  });
+  /** The unavailable label with the board's own unrouted count (AC-24.15), as an agent writes it at finish. */
+  const withLayoutDoc = async (repo: string): Promise<void> => {
+    const unrouted = existsSync(path.join(repo, PCB)) ? ((await runDrc(path.join(repo, PCB))).unrouted ?? 0) : 0;
+    await writeFile(
+      path.join(repo, 'docs', 'LAYOUT.md'),
+      `# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable: no Java runtime (install Java 21+); ${unrouted} connections unrouted.\n`,
+      'utf8',
+    );
+  };
+
+  it('without a router, Draft quality must say so (AC-24.15, AC-24.16)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; route by hand.\n', 'utf8');
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /no router can run on this machine, and the "## Draft quality" section in docs\/LAYOUT\.md does not say so: write "router unavailable", the reason and how to install it \(router unavailable: java: no Java runtime was found\. install a Java runtime\), and the unrouted count \(\d+\)/,
+      );
+      // the label alone, with no reason or count, is not enough (review #545, finding 8)
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement. Router unavailable.\n', 'utf8');
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(/It is missing what is missing \(java\), how to install it, the unrouted count \(\d+\)$/);
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('with a router available, an unrouted board completes only on the route step\'s own partial label (AC-24.12, AC-24.13)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      router.available = true;
+      await writeFile(path.join(repo, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement; the router ran.\n', 'utf8');
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /a router is available and the board still has \d+ unrouted connection\(s\): the stage completes on a partial route only once the route step has labelled it \("Autorouted, partially", \d+ still unrouted\)/,
+      );
+      // a label from a draft made with no router states the count, but nothing was routed (Codex, #545)
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      // the route step's own partial label completes it
+      const unrouted = (await runDrc(path.join(repo, PCB))).unrouted ?? 0;
+      await writeFile(
+        path.join(repo, 'docs', 'LAYOUT.md'),
+        `# Layout\n\n## Draft quality\n\nGrid placement.\n\n- **Autorouted, partially** by freerouting 2.6.0 (copperhead routing engine): 3 track segment(s) and 0 via(s) added; ${unrouted} connection(s) still unrouted (GND: R1.1 to C1.2); DRC clean. Route those by hand, or move parts and route again.\n`,
+        'utf8',
+      );
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
 
   it("the scaffolded Draft quality placeholder never completes it, on a populated, DRC-clean board", async () => {
     const { repo, cleanup } = await draftedProject();
@@ -648,8 +722,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('the populated board completes it; a renamed or swapped footprint does not', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -666,11 +740,35 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
     }
   });
 
+  it('a part moved off the board does not complete it, though DRC passes (AC-15.46)', async () => {
+    const { repo, cleanup } = await draftedProject();
+    try {
+      await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      const board = path.join(repo, PCB);
+      const populated = await readFile(board, 'utf8');
+      // C1 parked 5 mm below the outline, as a live run left two resistors
+      const end = /\(gr_rect\s+\(start [-\d.]+ [-\d.]+\)\s+\(end ([-\d.]+) ([-\d.]+)\)/.exec(populated)!;
+      await writeFile(board, moveFootprint(populated, 'C1', Number(end[1]) - 5, Number(end[2]) + 5), 'utf8');
+      await withLayoutDoc(repo);
+      // what KiCad says about it: nothing
+      expect((await runDrc(board)).ok).toBe(true);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(false);
+      expect(await contractGapDetail('layout-draft', repo, await loadConfig(repo))).toMatch(
+        /^the layout-draft contract is not met: 1 part\(s\) have pads outside the Edge\.Cuts outline: C1 \(C1\.1, C1\.2\)\. DRC does not report a part left off the board/,
+      );
+      await writeFile(board, populated, 'utf8');
+      await withLayoutDoc(repo);
+      expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('a board that fails DRC does not complete it, even with every part and the LAYOUT.md section', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       expect(await layoutDraft.isComplete(repo, 'docs/')).toBe(true);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
@@ -687,8 +785,8 @@ describe('layout-draft completion compares the board with the schematic (AC-15.3
   it('a pad moved to another net does not complete it, and populate will not keep stale nets', async () => {
     const { repo, cleanup } = await draftedProject();
     try {
-      await withLayoutDoc(repo);
       await populateBoard({ repoRoot: repo, schematic: SCH, board: PCB, env: hermetic() });
+      await withLayoutDoc(repo);
       const board = path.join(repo, PCB);
       const populated = await readFile(board, 'utf8');
       const netlist = parseNetlist(await exportNetlist(path.join(repo, SCH)));
@@ -1064,6 +1162,59 @@ describe('populate edge cases (#314)', () => {
       expect(await kicadLoadError(board)).toBeNull();
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // 0.15.0 test report, bug 12: a KiCad 10 library footprint on a board labelled
+  // KiCad 8 carried a setting KiCad 9 cannot parse, so KiCad 9 could not open it
+  const KICAD10_MOD = `(footprint "R_0603_1608Metric"
+	(version 20260206)
+	(generator "pcbnew")
+	(layer "F.Cu")
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(pad "1" smd roundrect (at -0.7875 0) (size 0.875 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
+	(embedded_fonts no)
+)
+`;
+  const at = (boardVersion?: number) =>
+    instantiateFootprint(KICAD10_MOD, {
+      fpId: 'Resistor_SMD:R_0603_1608Metric',
+      ref: 'R1',
+      value: '10k',
+      uuid: '00000000-0000-0000-0000-000000000001',
+      at: { x: 110, y: 110 },
+      path: '/x',
+      sheetname: '/',
+      sheetfile: 'demo.kicad_sch',
+      padNet: () => undefined,
+      boardVersion,
+    });
+
+  it('drops a newer KiCad\'s default-valued footprint settings that the board\'s format cannot read', () => {
+    const v8 = at(20240108);
+    expect(v8).not.toContain('duplicate_pad_numbers_are_jumpers');
+    expect(v8).not.toContain('embedded_fonts');
+    const v9 = at(20241229);
+    expect(v9).not.toContain('duplicate_pad_numbers_are_jumpers');
+    expect(v9).toContain('(embedded_fonts no)');
+    for (const v of [20260206, undefined]) {
+      expect(at(v)).toContain('(duplicate_pad_numbers_are_jumpers no)');
+      expect(at(v)).toContain('(embedded_fonts no)');
+    }
+    // a non-default value changes the part, so it stays even on an old board
+    const jumpers = instantiateFootprint(KICAD10_MOD.replace('jumpers no', 'jumpers yes'), {
+      fpId: 'x:y', ref: 'JP1', value: 'J', uuid: '00000000-0000-0000-0000-000000000002', at: { x: 0, y: 0 },
+      path: '/y', sheetname: '/', sheetfile: 'demo.kicad_sch', padNet: () => undefined, boardVersion: 20240108,
+    });
+    expect(jumpers).toContain('(duplicate_pad_numbers_are_jumpers yes)');
+  });
+
+  it('the routing fixtures labelled KiCad 8 carry no KiCad 10 footprint settings', async () => {
+    for (const f of ['placed', 'prerouted']) {
+      const text = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route', `${f}.kicad_pcb`), 'utf8');
+      expect(text).toMatch(/\(version 20240108\)/);
+      expect(text).not.toContain('duplicate_pad_numbers_are_jumpers');
     }
   });
 
