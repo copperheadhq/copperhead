@@ -110,15 +110,23 @@ export const markdownText = (cell: string): string => {
  * or join unrelated rows on one line (#535).
  */
 export const lcscNumber = (cell: string): string => {
-  const text = markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '');
-  const s = text.replace(/[`*\s]/g, '').toUpperCase();
-  if (isPlaceholderCell(s)) return '';
-  // An LCSC number is "C" and digits. A cell holding exactly one, beside a note
-  // ("C25804 (basic)") or as a link's text, is that number; anything else is
-  // kept as written, so it shows in the file rather than being guessed at.
-  const found = new Set([...text.matchAll(/\bC\d+\b/gi)].map((m) => m[0].toUpperCase()));
-  return found.size === 1 ? [...found][0]! : s;
+  const text = markdownText(cell).replace(/\(\s*UNVERIFIED\s*\)|\bUNVERIFIED\b/gi, '').trim();
+  if (isPlaceholderCell(text)) return '';
+  const plain = text.replace(/[`*\s]/g, '').toUpperCase();
+  if (/^C\d+$/.test(plain)) return plain;
+  // A cell holding exactly one number is that number, whatever surrounds it: a
+  // note ("C25804 (basic)"), a product URL ("..._C25804.html"). What a note in
+  // parentheses names, such as a refdes ("C15850 (same as C3)"), counts only
+  // when there is no number outside it. Anything else is kept as written, so it
+  // shows in the file rather than being guessed at; `hasLcscNumber` is false.
+  const numbers = (s: string): string[] => [...new Set([...s.matchAll(/(?<![A-Za-z0-9])C\d+(?![A-Za-z0-9])/gi)].map((m) => m[0].toUpperCase()))];
+  const outside = numbers(text.replace(/\([^)]*\)/g, ' '));
+  const found = outside.length ? outside : numbers(text);
+  return found.length === 1 ? found[0]! : text;
 };
+
+/** The row names an LCSC number ("C" and digits), not a note such as "pending" that JLCPCB can match to nothing. */
+const hasLcscNumber = (r: BomRow): boolean => /^C\d+$/.test(r.lcsc);
 
 /**
  * Parse BOM.md into rows by column header, tolerating extra/reordered columns.
@@ -318,7 +326,7 @@ function partition(
       excluded.push({ row, reason: 'not fitted' });
     } else if (row.offBoard && supplier === 'jlcpcb') {
       excluded.push({ row, reason: 'off-board' });
-    } else if (!row.hasMpn && !(supplier === 'jlcpcb' && row.lcsc)) {
+    } else if (!row.hasMpn && !(supplier === 'jlcpcb' && hasLcscNumber(row))) {
       excluded.push({ row, reason: 'no MPN' });
     } else if (row.unverified && !includeUnverified) {
       excluded.push({ row, reason: 'UNVERIFIED' });
@@ -380,7 +388,7 @@ function buildWarnings(
     // Name the MPN beside each designator: the JLCPCB file has no MPN column,
     // so two blank-LCSC lines with the same Comment and Footprint are otherwise
     // indistinguishable to whoever matches them by hand (#535).
-    const blank = included.filter((r) => !r.lcsc).map(describe);
+    const blank = included.filter((r) => !hasLcscNumber(r)).map((r) => (r.lcsc ? `${r.refdes} (${r.mpn}; its LCSC cell says "${r.lcsc}")` : describe(r)));
     if (blank.length) {
       warnings.push(
         `NOTE: no LCSC part # for ${blank.join(', ')} — JLCPCB accepts the upload but needs manual matching for these`,
@@ -465,7 +473,7 @@ function collect(rows: BomRow[], key: (r: BomRow) => string): Map<string, BomRow
 function lcscConsistencyWarnings(included: BomRow[], id: PartIdentity): string[] {
   const warnings: string[] = [];
   const mpnKey = mpnKeyBy(id);
-  const withLcsc = included.filter((r) => r.lcsc);
+  const withLcsc = included.filter(hasLcscNumber);
 
   for (const [lcsc, rows] of collect(withLcsc, (r) => r.lcsc)) {
     if (new Set(rows.map(mpnKey)).size > 1) {
@@ -476,17 +484,17 @@ function lcscConsistencyWarnings(included: BomRow[], id: PartIdentity): string[]
   }
 
   for (const rows of collect(included, mpnKey).values()) {
-    const known = [...new Set(rows.filter((r) => r.lcsc).map((r) => r.lcsc))];
+    const known = [...new Set(rows.filter(hasLcscNumber).map((r) => r.lcsc))];
     if (known.length > 1) {
       warnings.push(
         `WARNING: MPN ${rows[0]!.mpn} has different LCSC numbers: ${rows
-          .filter((r) => r.lcsc)
+          .filter(hasLcscNumber)
           .map((r) => `${r.refdes} (${r.lcsc})`)
           .join(', ')} — check BOM.md`,
       );
     } else if (known.length === 1) {
-      const missing = rows.filter((r) => !r.lcsc).map((r) => r.refdes);
-      const source = rows.find((r) => r.lcsc)!;
+      const missing = rows.filter((r) => !hasLcscNumber(r)).map((r) => r.refdes);
+      const source = rows.find(hasLcscNumber)!;
       if (missing.length) {
         warnings.push(
           `NOTE: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} the same MPN as ${source.refdes} (${source.mpn}), which has LCSC ${known[0]} — add it to BOM.md to skip manual matching`,
@@ -538,7 +546,7 @@ export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOpti
         // 10uF 0805 share both), so the MPN keeps different parts apart (#535).
         // NUL separators cannot occur in a BOM.md cell, so keys never collide.
         groupBy(included, (r) =>
-          r.lcsc ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${mpnKey(r)}`,
+          hasLcscNumber(r) ? `${r.value}\0${r.footprint}\0${r.lcsc}` : `${r.value}\0${r.footprint}\0\0${mpnKey(r)}\0${r.lcsc}`,
         )
       : groupBy(included, mpnKey);
 
