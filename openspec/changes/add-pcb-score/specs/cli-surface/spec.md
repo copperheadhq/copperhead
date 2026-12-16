@@ -13,7 +13,13 @@ The CLI SHALL provide `copperhead score pcb [--file <board.kicad_pcb>] [--json]`
 - **WHEN** `copperhead score pcb` runs without `--file` in a repo whose `.copperhead/config.json` has no board configured
 - **THEN** stderr prints an actionable error naming the missing board configuration and the process exits `1`
 
-## MODIFIED Requirements
+### Requirement: `check --json` includes advisory `pcbScore`
+`copperhead check --json` SHALL include an advisory `pcbScore` field summarizing the PCB score composite, metric breakdown, findings, and skipped families when a board is configured (`null` when no board is configured), and SHALL never alter the `check` exit code or `ok` boolean based on `pcbScore` findings or composite.
 
-### Requirement: `check --json` advisory telemetry
-`copperhead check --json` SHALL include an advisory `pcbScore` field summarizing the PCB score breakdown and finding counts when a board is configured (`null` when no board is configured), and SHALL never alter the `check` exit code or `ok` boolean based on `pcbScore` findings or composite.
+#### Scenario: check --json exposes pcbScore without gating
+- **WHEN** `copperhead check --json` runs on a repo whose configured board passes DRC cleanly while `pcbScore` reports findings
+- **THEN** the JSON output contains `pcbScore` with composite, breakdown, and findings, `ok` remains `true`, and the process exits `0`
+
+#### Scenario: check --json with no configured board emits null pcbScore
+- **WHEN** `copperhead check --json` runs on a schematic-only repo with no board configured
+- **THEN** the JSON output includes `pcbScore: null` and exits without erroring on the missing board

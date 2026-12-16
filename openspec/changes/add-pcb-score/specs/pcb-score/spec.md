@@ -21,10 +21,10 @@ For capacitors bridging a power rail and a ground net near an integrated circuit
 - **THEN** the analyzer emits a `decoupling-distance` finding naming `C4`, `U1`, `3V3`, and the measured distance in mm
 
 ### Requirement: Power-net width and via bottleneck check (`ampacity-neckdown`)
-On routed boards, the analyzer SHALL inspect connected trace segments and vias on power nets (and nets named by `.copperhead/constraints.json` `track-width` or current budgets) and SHALL report narrowest-segment width bottlenecks and single-via current chokes with net name, measured minimum width, and location. On boards with no routed tracks on power nets, routing-dependent ampacity checks SHALL be listed in `skipped` cleanly.
+On routed boards, the analyzer SHALL inspect connected trace segments and vias on power nets (and any net named by an existing `.copperhead/constraints.json` constraint with `kind: "track-width"` and `min` in mm) and SHALL report narrowest-segment width bottlenecks (segment widths below the constrained `min`, or below the configured neck-down ratio of the net's dominant/median width) and single-via bottlenecks, naming the net, measured minimum width in mm, and location. Arbitrary electrical current budgets are deferred; only geometric widths and existing `track-width` (`min` mm) constraints apply in this milestone. On boards with no routed tracks on power nets, routing-dependent checks SHALL be listed in `skipped` cleanly.
 
 #### Scenario: Power rail necks down to thin trace
-- **WHEN** net `3V3` is routed predominantly at 0.5 mm (`<= 1` bottleneck) but narrows through a 0.15 mm segment between pads
+- **WHEN** net `3V3` is routed predominantly at 0.5 mm (or constrained by `kind: "track-width"`, `min: 0.5`) and narrows through a 0.15 mm segment between pads
 - **THEN** the analyzer emits an `ampacity-neckdown` finding naming `3V3` and reporting the 0.15 mm bottleneck
 
 ### Requirement: Differential pair skew and symmetry check (`diff-pair-skew`)
@@ -35,8 +35,12 @@ On routed boards containing complementary differential net pairs (`*_P`/`*_N`, `
 - **THEN** the analyzer emits a `diff-pair-skew` finding naming both nets and the 4.5 mm delta
 
 ### Requirement: Critical placement hygiene (`placement-hygiene`)
-The analyzer SHALL evaluate connector proximity to the `Edge.Cuts` outline boundary and crystal proximity to connected IC pins, reporting findings naming the affected refdes and measured clearance or distance in mm.
+The analyzer SHALL evaluate connector proximity to the `Edge.Cuts` outline boundary and crystal proximity to connected IC pins, reporting findings naming the affected refdes and measured clearance or distance in mm. When a readable board has no closed `Edge.Cuts` outline, the connector-edge check SHALL be recorded in `skipped` rather than failing the run, while all other checks proceed normally.
 
 #### Scenario: Distant crystal is flagged
 - **WHEN** crystal `Y1` is placed farther than the crystal-proximity threshold from its connected MCU pins
 - **THEN** the analyzer emits a `placement-hygiene` finding naming `Y1` and the measured distance in mm
+
+#### Scenario: Readable board without closed Edge.Cuts outline skips connector-edge cleanly
+- **WHEN** `score pcb` runs on a readable `.kicad_pcb` that has components and traces but no closed `Edge.Cuts` outline
+- **THEN** the connector-edge check is listed under `skipped` cleanly and remaining metrics still score and exit `0`

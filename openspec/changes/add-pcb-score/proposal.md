@@ -14,7 +14,7 @@ No equivalent verification exists for `.kicad_pcb` boards:
 
 - **New deterministic analyzer and scorer (`src/kicad/pcb-score.ts`)**: consumes `importKicadBoard` (`src/pcb-ir/import-kicad.ts`), `geometry.ts`, schematic `pinNets` / `docs/BOM.md` (when available), and `.copperhead/constraints.json` to emit structured PCB findings, per-metric breakdown, and a weighted 0–100 composite score across four core families:
   1. `decoupling-distance`: pad-to-IC-power-pin distance and via-transition count for decoupling capacitors sharing a power net and `GND`.
-  2. `ampacity-neckdown`: minimum routed segment width and via-count bottlenecks across power nets and `.copperhead/constraints.json` current/width nets.
+  2. `ampacity-neckdown`: minimum routed segment width and via-count bottlenecks across power nets and `.copperhead/constraints.json` `track-width` (`min` mm, `nets`) layout constraints (deferring new current-budget constraint schemas to a follow-up change).
   3. `diff-pair-skew`: routed track length delta and via-count asymmetry between complementary differential net pairs (`*_P`/`*_N`, `DP`/`DM`, `TX+`/`TX-`).
   4. `placement-hygiene`: connector distance to the `Edge.Cuts` outline boundary and crystal proximity to MCU oscillator pins.
 - **CLI subcommand `copperhead score pcb`**: added alongside `copperhead score schematic` under `score` in `src/cli.ts`, supporting `--file <board.kicad_pcb>` (repo-less scoring) and `--json`, exiting `0` cleanly regardless of composite (advisory parity with `score schematic`, `AC-16.26`).
@@ -34,7 +34,7 @@ No equivalent verification exists for `.kicad_pcb` boards:
 
 ## Impact
 
-- **Code**: new `src/kicad/pcb-score.ts`; `src/cli.ts` (`score pcb` subcommand); `src/capabilities/handlers.ts` and `src/capabilities/index.ts` (`score_pcb` schema/handler/viewHint); `src/commands/check.ts` (advisory `pcbScore`); `src/commands/create.ts` (`layout-draft` prompt).
+- **Code**: new `src/kicad/pcb-score.ts`; small additive `allowMissingOutline?: boolean` option in `src/pcb-ir/import-kicad.ts` (`importKicadBoard`, default `false` unchanged); `src/cli.ts` (`score pcb` subcommand); `src/capabilities/handlers.ts` and `src/capabilities/index.ts` (`score_pcb` schema/handler/viewHint); `src/commands/check.ts` (advisory `pcbScore`); `src/commands/create.ts` (`layout-draft` prompt).
 - **Docs & Specs**: new reference doc page / CLI doc update alongside `docs/src/content/docs/reference/schematic-legibility.md`; on archive, `openspec/specs/SPEC.md` gains `AC-25` and the `score pcb` entry in §3.
 - **Tests**: new `test/pcb-score.test.ts` covering offline unit fixtures (distant decoupling cap, power trace neck-down, skewed diff pair, connector edge placement, network guard, `--file` repo-less execution) plus `score_pcb` conformance checks.
 - **Dependencies**: none new (reuses `src/pcb-ir/`, `src/kicad/sexp.ts`, and `src/memory/constraints.ts`).
