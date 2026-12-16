@@ -9,6 +9,7 @@ import { flatten } from './envelope.js';
 import { CachingProvider } from './response-cache.js';
 import { withWatchdog, TurnTimeoutError, MAX_TURN_TIMEOUTS } from './recovery.js';
 import { buildSystemPrompt } from './prompts.js';
+import { appendChangelog } from '../memory/changelog.js';
 import { loadConstraints, reopenDeferredAffects, type ConstraintRegistry } from '../memory/constraints.js';
 
 const constraintsRel = '.copperhead/constraints.json';
@@ -222,40 +223,6 @@ function otherProvider(current: Provider): Provider | null {
   if (current.name === 'openai' && process.env.ANTHROPIC_API_KEY) return new AnthropicProvider();
   if (current.name === 'anthropic' && process.env.OPENAI_API_KEY) return new OpenAIProvider();
   return null;
-}
-
-async function appendChangelog(
-  repoRoot: string,
-  config: CopperheadConfig,
-  entry: { changeId: string | null; request: string; files: string[]; verification: string },
-): Promise<void> {
-  const p = path.join(repoRoot, config.docs, 'CHANGELOG.md');
-  const date = new Date().toISOString().slice(0, 10);
-  const block = [
-    ``,
-    `## ${date} — ${entry.request}`,
-    ``,
-    `- Change: ${entry.changeId ?? 'n/a'}`,
-    `- Files: ${entry.files.join(', ') || '(none)'}`,
-    `- Verification: ${entry.verification}`,
-  ].join('\n');
-  let text: string;
-  try {
-    text = await readFile(p, 'utf8');
-  } catch {
-    text = '# Design changelog\n\nAppend-only, newest first. One entry per committed copperhead run.\n';
-  }
-  // newest first: insert right after the header block (first blank line after content start)
-  const lines = text.split('\n');
-  let insertAt = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.startsWith('## ')) {
-      insertAt = i;
-      break;
-    }
-  }
-  lines.splice(insertAt, 0, ...block.split('\n').slice(1), '');
-  await writeFile(p, lines.join('\n'), 'utf8');
 }
 
 /**
@@ -750,6 +717,28 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
             'again if they are still needed, then call finish in a later reply.';
           await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
           r.toolResult(call.name, `held back: ${names.join(', ')} did not run in this reply`, false);
+          messages.push({ role: 'tool', toolCallId: call.id, content: result });
+          continue;
+        }
+      }
+      // #606: a refusal after a validate_change in this same reply unlocked tools
+      // was written against the tool list the reply began with, which lacked them
+      // (the gated tools: export_outputs, the drafts, the edits). "The catalog has
+      // no export tool" is then stale, not a blocker. So it is answered, not run,
+      // naming the tools that appeared, and the model looks again in a later reply.
+      // A done is not held: its own gates check the work it claims.
+      if (call.name === 'finish' && call.args.outcome === 'refuse') {
+        const advertised = new Set(tools.map((t) => t.name));
+        const appeared = availableTools(ctx)
+          .map((t) => t.name)
+          .filter((name) => !advertised.has(name));
+        if (appeared.length) {
+          const result =
+            `not run: this refusal was written before validate_change in this reply unlocked ${appeared.map((n) => `"${n}"`).join(', ')}, ` +
+            'which were not among your tools when you wrote it. Look at the tools you have now, and refuse again in a later reply ' +
+            'if the change still cannot be done.';
+          await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+          r.toolResult(call.name, `held back: written before ${appeared.join(', ')} unlocked`, false);
           messages.push({ role: 'tool', toolCallId: call.id, content: result });
           continue;
         }

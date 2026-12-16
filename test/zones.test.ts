@@ -16,6 +16,7 @@ import {
   runDrc,
   zoneRefillSupported,
 } from '../src/kicad/cli.js';
+import { kicadCliPath, refillPython } from '../src/kicad/python.js';
 import type { CheckReport } from '../src/kicad/report.js';
 import {
   assignZoneIds,
@@ -646,9 +647,12 @@ describe('zone fill refresh with kicad-cli', { timeout: 180_000 }, () => {
 
 describe('zone fill refresh without a usable kicad-cli', () => {
   const saved = process.env.COPPERHEAD_KICAD_CLI;
+  const savedPython = process.env.COPPERHEAD_KICAD_PYTHON;
   afterEach(() => {
     if (saved === undefined) delete process.env.COPPERHEAD_KICAD_CLI;
     else process.env.COPPERHEAD_KICAD_CLI = saved;
+    if (savedPython === undefined) delete process.env.COPPERHEAD_KICAD_PYTHON;
+    else process.env.COPPERHEAD_KICAD_PYTHON = savedPython;
     resetKicadCliCache();
   });
 
@@ -661,6 +665,8 @@ describe('zone fill refresh without a usable kicad-cli', () => {
     await writeFile(bin, `#!/bin/sh\necho "$@" >> "${log}"\necho "${help}"\n`, 'utf8');
     await chmod(bin, 0o755);
     process.env.COPPERHEAD_KICAD_CLI = bin;
+    // and no KiCad Python to refill with instead, even where python3 has pcbnew
+    process.env.COPPERHEAD_KICAD_PYTHON = path.join(dir, 'no-such-python');
     resetKicadCliCache();
     return { log };
   }
@@ -678,6 +684,49 @@ describe('zone fill refresh without a usable kicad-cli', () => {
     expect(await zoneRefillSupported()).toBe(false);
     await expect(refreshZoneFills(await project(await fixture('unfilled')))).rejects.toBeInstanceOf(ZoneRefillUnavailableError);
     expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual(['pcb drc --help']);
+  });
+
+  // 0.15.0 test report, bug 2: KiCad 9's kicad-cli has no --refill-zones or
+  // --save-board, but its Python module has the same filler. A stand-in
+  // kicad-cli hides the two flags from the real one's help, the way KiCad 9's
+  // lacks them, and passes every other call through.
+  it.skipIf(process.platform === 'win32')('refills through KiCad\'s Python when kicad-cli has no refill flags, with the fills kicad-cli computes', async () => {
+    resetKicadCliCache();
+    const real = kicadCliPath({ env: process.env, exists: existsSync });
+    const python = real ? await refillPython() : null;
+    if (!real || !python) return; // no KiCad Python here (CI without pcbnew): nothing to compare against
+    const unfilled = await fixture('unfilled');
+    const byCli = await refreshZoneFills(await project(unfilled));
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-k9-'));
+    dirs.push(dir);
+    const bin = path.join(dir, 'kicad-cli');
+    await writeFile(
+      bin,
+      `#!/bin/sh\nif [ "$1 $2 $3" = "pcb drc --help" ]; then "${real}" "$@" | sed -e 's/ \\[--refill-zones\\]//' -e 's/ \\[--save-board\\]//' -e '/--refill-zones/d' -e '/--save-board/d'; exit 0; fi\nexec "${real}" "$@"\n`,
+      'utf8',
+    );
+    await chmod(bin, 0o755);
+    process.env.COPPERHEAD_KICAD_CLI = bin;
+    // nothing sits beside the stand-in, so name KiCad's Python as a user would
+    process.env.COPPERHEAD_KICAD_PYTHON = python;
+    resetKicadCliCache();
+    expect(await zoneRefillSupported()).toBe(false);
+    const byPython = await refreshZoneFills(await project(unfilled)).finally(() => {
+      delete process.env.COPPERHEAD_KICAD_PYTHON;
+    });
+    expect(byPython.zones).toEqual(byCli.zones);
+    expect(byPython.text).toBe(byCli.text);
+    expect(byPython.report?.ok).toBe(byCli.report?.ok);
+  }, 180_000);
+
+  it.skipIf(process.platform === 'win32')('names KiCad 10 and KiCad\'s Python when neither can refill', async () => {
+    await fakeKicad('Usage: pcb drc [--help] [--output OUTPUT_FILE] INPUT_FILE');
+    const err = await refreshZoneFills(await project(await fixture('unfilled'))).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ZoneRefillUnavailableError);
+    expect((err as Error).message).toMatch(/KiCad 10 added them/);
+    expect((err as Error).message).toMatch(/COPPERHEAD_KICAD_PYTHON/);
+    expect((err as Error).message).not.toMatch(/KiCad 9 or later has them/);
   });
 
   it.skipIf(process.platform === 'win32')('runs no kicad-cli for a board without pours', async () => {

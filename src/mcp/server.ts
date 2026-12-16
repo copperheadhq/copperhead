@@ -248,7 +248,11 @@ export function createMcpServer(opts: ServerOptions): McpServer {
         return toMcp(
           seal({
             ok: res.ok,
-            summary: res.ok ? 'check passed' : 'check found violations',
+            summary: res.boardMissing
+              ? `configured board ${res.boardMissing} is missing`
+              : res.ok
+                ? 'check passed'
+                : 'check found violations',
             viewHint: 'diagnostic',
             data: res,
           }),

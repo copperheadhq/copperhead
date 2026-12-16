@@ -49,6 +49,8 @@ export interface RunContext {
   boardAtStart?: string | null;
   /** Unrouted connections on `boardAtStart`, computed on the first run_drc. */
   unroutedBaseline?: number;
+  /** KiCad's DRC of `boardAtStart`, computed by the first auto_route that needs it: what the run's own edits are judged against (#590). */
+  startDrc?: CheckReport | null;
   /**
    * The fill key (board text plus its rule files) last found to hold the
    * fills KiCad computes, so `run_drc` does not refill an unchanged board
