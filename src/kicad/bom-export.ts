@@ -1,4 +1,4 @@
-import { parseMarkdownTableGroups, isOffBoardCell, isNoPartCell, type TableRow } from '../memory/bom-table.js';
+import { parseCanonicalTables, isOffBoardCell, isNoPartCell, type TableRow } from '../memory/bom-table.js';
 
 /**
  * Supplier-format BOM export (capability supplier-bom-export). Deterministic,
@@ -43,10 +43,6 @@ export interface BomRow {
 // Header aliases → canonical field. Matched after normalizing a header cell to
 // lowercase alphanumerics, so "LCSC Part #" and "lcsc_part" both hit `lcsc`.
 const HEADER_ALIASES: Record<string, keyof Pick<BomRow, 'refdes' | 'value' | 'footprint' | 'mpn' | 'manufacturer' | 'lcsc'>> = {
-  refdes: 'refdes',
-  ref: 'refdes',
-  designator: 'refdes',
-  reference: 'refdes',
   value: 'value',
   comment: 'value',
   val: 'value',
@@ -88,19 +84,15 @@ const orderableMpn = (cell: string): string => cell.replace(/\(\s*UNVERIFIED\s*\
  * read by its own header; any other table in the file (the manifest render's
  * Substitutions, a cost roll-up) is not a list of parts and yields no rows.
  *
- * NOTE: the drift gate this exporter runs behind (checkDrift in
- * ../memory/drift.ts) reads Refdes|Value|Footprint *by position*, not by header.
- * So while this parser tolerates reordering those base columns, reordering them
- * makes checkDrift compare the wrong cells and the export refuses with a bogus
- * drift message. Keep the base three columns first and in order; only append.
+ * Share the drift reader's table boundaries and exact Refdes header. In
+ * particular a Designator column in a supporting table is not a placement.
  */
 export function parseBom(md: string): BomRow[] {
   const rows: BomRow[] = [];
-  for (const tableRows of parseMarkdownTableGroups(md)) {
-    const headerIdx = tableRows.findIndex((r) => r.cells.some((c) => HEADER_ALIASES[norm(c)] === 'refdes'));
-    const header = headerIdx === -1 ? undefined : tableRows[headerIdx];
-    if (!header) continue; // not a parts table
-    const col: Partial<Record<keyof BomRow, number>> = {};
+  for (const { header, rows: tableRows } of parseCanonicalTables(md)) {
+    const refdes = header.cells.findIndex((c) => /^refdes$/i.test(c));
+    if (refdes < 0) continue;
+    const col: Partial<Record<keyof BomRow, number>> = { refdes };
     header.cells.forEach((c, i) => {
       const field = HEADER_ALIASES[norm(c)];
       // First occurrence wins, so a stray later column never shadows the real one.
@@ -112,7 +104,7 @@ export function parseBom(md: string): BomRow[] {
       return i === undefined ? '' : (row.cells[i] ?? '').trim();
     };
 
-    for (const row of tableRows.slice(headerIdx + 1)) {
+    for (const row of tableRows) {
       const refdes = at(row, 'refdes');
       if (!refdes) continue; // blank line / stray row
       const mpnCell = at(row, 'mpn');
@@ -321,7 +313,7 @@ function emitJlcpcb(lines: Line[]): string {
 }
 
 function emitCart(lines: Line[], opts: ExportOptions, mpnHeader: string): string {
-  // DigiKey / Mouser cart upload: one line per MPN with a computed order
+  // DigiKey / Mouser cart upload: one line per MPN and manufacturer with a computed order
   // quantity and the designators as the customer reference.
   const header = `${mpnHeader},Manufacturer,Quantity,Customer Reference`;
   const body = lines.map((l) => {
@@ -336,11 +328,20 @@ function emitCart(lines: Line[], opts: ExportOptions, mpnHeader: string): string
  * so the emitters are golden-file testable in isolation (design D5).
  */
 export function buildExport(rows: BomRow[], supplier: Supplier, opts: ExportOptions): ExportResult {
+  // Validate before grouping, even when the two placements name different parts.
+  const placements = new Set<string>();
+  for (const row of rows) {
+    if (row.offBoard || row.noPart) continue;
+    if (placements.has(row.refdes)) {
+      throw new Error(`Duplicate reference ${row.refdes} in BOM.md. Keep one row per placement before exporting.`);
+    }
+    placements.add(row.refdes);
+  }
   const { included, excluded } = partition(rows, supplier, opts.includeUnverified);
   const lines =
     supplier === 'jlcpcb'
       ? groupBy(included, (r) => `${r.value} ${r.footprint} ${r.lcsc}`)
-      : groupBy(included, (r) => r.mpn);
+      : groupBy(included, (r) => JSON.stringify([r.mpn, r.manufacturer]));
 
   let csv: string;
   if (supplier === 'jlcpcb') csv = emitJlcpcb(lines);
