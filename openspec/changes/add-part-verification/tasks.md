@@ -1,6 +1,6 @@
 # add-part-verification: Tasks
 
-Status (2026-12-09): planned, not started. Depends on add-structured-part-specs groups 5–8 (registry rules, comparator, MPN keys, manufacturer table, canonical hash).
+Status (2026-12-09): planned, not started. Depends on add-structured-part-specs groups 5–8 and 10 (components, registry rules, comparator, MPN keys, manufacturer table, canonical hash).
 
 ## 1. Spikes and prerequisites
 
@@ -18,7 +18,7 @@ Status (2026-12-09): planned, not started. Depends on add-structured-part-specs 
 
 - [ ] 3.1 `src/research/evidence.ts`: content-addressed object store (temp + rename, skip if present), `index.jsonl`, allowlisted headers and query parameters, non-2xx stored, `--max-age` reuse, `gc`; `.copperhead/evidence/` added to the `.gitignore` template and to `init`
 - [ ] 3.2 JSON Pointer resolve (RFC 6901) and key-selector resolve with exactly-one rule; duplicate-key JSON refusal; tests for escaping, out-of-range, zero and two selector matches
-- [ ] 3.3 `src/research/record.ts`: pretty-printed writer (fixed key order, natural refdes order, alternates after their entry) and reader for `docs/parts.verification.json`, hash over the RFC 8785 form (test: re-verifying one part changes only lines inside its record), entry digest, per-source commit level (facts vs verdicts-only), recompute-from-facts
+- [ ] 3.3 `src/research/record.ts`: pretty-printed writer (fixed key order, component id order, alternates after their component) and reader for `docs/parts.verification.json`, hash over the RFC 8785 form (test: re-verifying one part changes only lines inside its record), `inputDigest` over the resolved fields the verdicts read (tests: rationale, group, dnp, verified and an added ref keep it; value, MPN, a spec, a supplier number and the footprint case change it), per-source commit level (facts vs verdicts-only), recompute-from-facts
 
 ## 4. Sources and mapping (D2, D3, D4)
 
@@ -31,14 +31,14 @@ Status (2026-12-09): planned, not started. Depends on add-structured-part-specs 
 - [ ] 5.1 `src/research/verify.ts`: facts → registry comparator → per-field, per-source verdicts → part status with reasons; LCSC-MPN cross-check; alternates; `dnp` verified, `noPart` skipped; package compared only when the add-structured-part-specs case derivation yields a case, otherwise `not-comparable` and not required for VERIFIED (D6); tests: an LQFP-48 IC matching by MPN and manufacturer is VERIFIED, a 0603 capacitor reported as 0805 is CONFLICT
 - [ ] 5.2 Policy object (version + digest over registry rules, unit, manufacturer and mapping tables); `asOf` from the injected clock; lint rule against `Date.now()`/`new Date()` outside the clock module; lifecycle staleness
 - [ ] 5.3 Determinism tests: online-then-offline records byte-identical (offline reuses the recorded `asOf`); offline replay with no credentials set; a lookup that succeeds after 429 retries records the same facts and verdicts as one that succeeds at once; tampered object → `evidence-mismatch`; missing object → `evidence-missing`; no credentials → no VERIFIED; sources disagreeing → CONFLICT; unknown never counts as match
-- [ ] 5.4 Partial-run merge in `record.ts` (D16): unchecked refs byte-identical; per (ref, source) replace only on a final response, keep on quota/network/5xx or not asked; drop all earlier facts when the entry digest changed; recompute with the run's `asOf`; tests: `--source jlcpcb` rerun keeps a digikey CONFLICT, `parts verify R3` leaves C5 byte-identical
-- [ ] 5.5 Acceptances (D17): `factDigest` over canonical `{source, field, raw}`; match by `(ref, alternate, field, source)` with equal entry and fact digests; accepted mismatch excluded from CONFLICT and never counted as a match; an accepted `obsolete` lifecycle excluded from CONFLICT; lapsed acceptances reported and kept; tests: accepted catalog error not CONFLICT, accepted obsolete part not CONFLICT, changed value lapses, changed entry lapses
+- [ ] 5.4 Partial-run merge in `record.ts` (D16): unchecked components byte-identical; per (component, source) replace only on a final response, keep on quota/network/5xx or not asked; drop all earlier facts when the input digest changed; recompute with the run's `asOf`; tests: `--source jlcpcb` rerun keeps a digikey CONFLICT, `parts verify R3` leaves C5 byte-identical
+- [ ] 5.5 Acceptances (D17): `factDigest` over canonical `{source, field, raw}`; match by `(component, alternate, field, source)` with equal input and fact digests; accepted mismatch excluded from CONFLICT and never counted as a match; an accepted `obsolete` lifecycle excluded from CONFLICT; lapsed acceptances reported and kept; tests: accepted catalog error not CONFLICT, accepted obsolete part not CONFLICT, changed value lapses, changed verification input lapses, reworded rationale does not
 
 ## 6. Commands (D1, D11, D15, D17)
 
 - [ ] 6.1 `parts verify` options, exit codes, `--json`, attribution per source, quota → `quota` reason and resumable run, kept and dropped sources named; `parts evidence gc`; `parts accept` (offline, non-empty reason, refuses `mpn`/`manufacturer` and a field with no current mismatch or obsolete lifecycle, exit 2)
 - [ ] 6.2 `check`: stale-record warning, recompute error/warning by policy digest, status and reasons recomputed by D7 (alternates included) and a differing stored status is an error, current computed CONFLICT exits 1, a record older than `lifecycleMaxAgeDays` relative to today warns without changing the exit code, verdict-only shape check (cites a lookup of its source; reported as not recomputable, never as differing); tests: status edited CONFLICT→VERIFIED exits 1, DigiKey-only VERIFIED record on a fresh clone exits 0, accepted mismatches listed and not failing, lapsed acceptance (fact digest recomputed from committed `raw`) counts again; still network-free (AC-2.1 test)
-- [ ] 6.3 `export bom`: the old-record warning in `--json`; current computed CONFLICT refuses regardless of flags, whatever the stored `status` says; accepted mismatch does not refuse and is listed in `--json`; `--json` status and `asOf`
+- [ ] 6.3 `export bom`: a current computed VERIFIED counts as verified (tests: `verified: false` with a VERIFIED record is ordered, a stale one is not); the old-record warning in `--json`; current computed CONFLICT refuses regardless of flags, whatever the stored `status` says; accepted mismatch does not refuse and is listed in `--json`; `--json` status and `asOf`
 
 ## 7. Spec and docs
 

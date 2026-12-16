@@ -4,12 +4,45 @@
 
 ### Requirement: Parts manifest version 2
 
-`parseManifest` SHALL accept versions 1 and 2 and refuse any other naming both. A version 2 entry MAY carry `category`, `manufacturer`, `specs`, `suppliers` (`{supplier: jlcpcb|lcsc|digikey|mouser|other, partNumber}`), `alternates` (`{manufacturer, mpn}`) and `singleSource`; their JSON types SHALL be shape findings. A version 1 manifest SHALL be validated and rendered exactly as before, whatever extra keys it carries.
+`parseManifest` SHALL accept versions 1 and 2 and refuse any other naming both. A version 2 manifest SHALL carry a `components` map whose values MAY carry `category`, `manufacturer`, `mpn`, `specs`, `suppliers` (`{supplier: jlcpcb|lcsc|digikey|mouser|other, partNumber}`), `alternates` (`{manufacturer, mpn}`), `singleSource` and `verified`; their JSON types SHALL be shape findings. `create` SHALL write version 2. A version 1 manifest SHALL be validated and rendered exactly as before, whatever extra keys it carries.
 
 #### Scenario: Version 1 is unaffected
 
 - **WHEN** a version 1 manifest carries a `specs` object with an unreadable rating
 - **THEN** it renders byte-identically to before and no finding is raised
+
+### Requirement: Part data is stated once per component
+
+A version 2 entry SHALL name its component by id in `component` and SHALL carry only what belongs to its place on the board (`ref`, `value`, `group`, `package`, `libId`, `footprint`, `rationale`, `dnp`, `offBoard`, `noPart`). An entry naming an unknown component, and part data written on an entry, SHALL be errors; an orderable entry with no `component` SHALL be a gap; a component no entry uses SHALL be a warning. Every reader SHALL use the resolved part: the entry joined with its component, with `package` expanded. Every writer that creates a component SHALL generate its id from the MPN key, else the LCSC number, else the first refdes.
+
+#### Scenario: Forty capacitors, one component
+
+- **WHEN** C1 to C40 name one component that is complete
+- **THEN** its data is written once, no entry has a gap, and the DigiKey CSV has one line for the 40 parts
+
+#### Scenario: Dangling component
+
+- **WHEN** C5 names a component that is not in `components`
+- **THEN** the error names C5 and the id, and the export refuses whatever the flags
+
+#### Scenario: Shorthand and spelled-out passive
+
+- **WHEN** R1 gives `"package": "0603"` and R2, with the same component, gives `"footprint": "Resistor_SMD:R_0603_1608Metric"`
+- **THEN** neither has a footprint gap and there is no two-footprints warning
+
+### Requirement: What the design states is read from it
+
+When a component does not state its category's primary rating, it SHALL be read from the entry's `value`; a connector's `positions`, `rows`, `pitch` and `orientation` SHALL be read from a footprint name that gives them. A stated value that differs from the one read SHALL be an error naming both. A field neither states SHALL be a gap when required. A transistor's `pinMap` SHALL NOT be derived from its symbol.
+
+#### Scenario: Rating in the Value
+
+- **WHEN** R1 has value `10k` and its component states no `resistance`
+- **THEN** R1 has no gap for `resistance` and its resolved resistance is 10 kΩ
+
+#### Scenario: Connector geometry
+
+- **WHEN** J1 has footprint `Connector_PinHeader_2.54mm:PinHeader_2x02_P2.54mm_Vertical` and its component states none of the four fields
+- **THEN** J1 resolves to 4 positions, 2 rows, 2.54mm pitch and vertical, with no gap for them
 
 ### Requirement: One category registry and one unit parser
 
@@ -47,12 +80,12 @@ Required, conditionally required and optional fields per category, each with a k
 
 ### Requirement: Part-data errors and gaps
 
-Version 2 part data SHALL be checked into errors (unknown key, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate that is the part itself (equal MPN key and canonical manufacturer), an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, entries for one MPN that disagree, one LCSC number on two MPNs), gaps (category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps.
+Version 2 part data SHALL be checked into errors (unknown key, the component errors above, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate that is the part itself (equal MPN key and canonical manufacturer), an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, two components for one MPN, entries of one component with different ratings, one LCSC number on two components), gaps (an entry's component, category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps as findings; `draft_bom` SHALL print the number of gaps of each kind as a note.
 
 #### Scenario: Stage 3 is not blocked by research
 
 - **WHEN** `draft_bom` validates a version 2 manifest whose only issue is missing alternates
-- **THEN** it reports clean and renders BOM.md
+- **THEN** it reports clean, renders BOM.md and notes how many alternates are missing
 
 ### Requirement: Version 2 render
 
@@ -65,12 +98,27 @@ A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and A
 
 ### Requirement: `parts import`, `parts check`, `parts render`
 
-`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source with grouped rows split into the parts they name (which a cart then counts one by one), apart from a placeholder manufacturer or footprint left blank and MPNs that differ only in spacing joined on one line, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, and SHALL write nothing with `--dry-run`. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
+`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source with grouped rows split into the parts they name (which a cart then counts one by one), apart from a placeholder manufacturer or footprint left blank and MPNs that differ only in spacing joined on one line, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, and SHALL write nothing with `--dry-run`. It SHALL group entries into components by MPN key, SHALL stop naming both rows when rows with one MPN state different LCSC numbers, manufacturers or ratings, carry `rationale`, `group` and the Substitutions table, read a missing `libId` from the schematic when there is one, set `noPart` on a pad test point with no MPN or supplier number, and print the stage-3 validator's findings on the result without failing. It SHALL list a missing `group` and SHALL NOT guess one. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
 
 #### Scenario: Import keeps the order
 
 - **WHEN** `parts import` runs on a BOM.md with decorated LCSC cells and a grouped `C5-C8` row
 - **THEN** the manifest has C5, C6, C7 and C8 as separate entries with normalized LCSC numbers, every supplier CSV has the same order lines, and the note says the carts now count four parts for that row
+
+#### Scenario: Import leaves a manifest stage 3 can use
+
+- **WHEN** a repo with a schematic imports a BOM.md with no Symbol or Group column
+- **THEN** each entry's `libId` is the one its symbol has, and the output lists every entry with no `group`
+
+#### Scenario: One MPN, two LCSC numbers
+
+- **WHEN** BOM.md gives R1 and R2 the same MPN and different LCSC numbers
+- **THEN** the import exits non-zero naming R1, R2 and both numbers, and writes nothing
+
+#### Scenario: Pad test point
+
+- **WHEN** a version 1 manifest holds `{"ref": "TP1", "package": "1.5mm"}` with no MPN and is upgraded
+- **THEN** TP1 is `noPart` and has no gaps
 
 #### Scenario: Ambiguous token is left for the user
 
@@ -93,7 +141,7 @@ A field of kind conditioned SHALL be written `<value> @ <condition>[, <condition
 
 ### Requirement: Common fields and project requirements
 
-A version 2 entry MAY carry `tempRange`, `qualifications`, `msl`, `rohs`, `dnp` and `lifecycle`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification that applies to its category or a better grade of it (absent: gap; an AEC standard applies only to the kinds of part it covers, and covered parts that none of the required standards reaches SHALL be named in a warning) and SHALL be `rohs: true` when required. Mounting, pad count and a chip case the footprint name encodes SHALL NOT be stored; they are read from the footprint. A case the footprint does not determine (a tantalum or polymer capacitor's EIA metric case with height code) SHALL be stated in `specs.case`; `check` SHALL compare its EIA size with the footprint's and SHALL NOT compare the height.
+A component MAY carry `tempRange`, `qualifications`, `msl`, `rohs` and `lifecycle`; an entry MAY carry `dnp`; a supplier entry MAY carry `packaging`. The manifest MAY carry a top-level `requirements` (`tempRange`, `qualifications`, `rohs`). When it does, every orderable part SHALL state a `tempRange` containing it (absent: gap; narrower: error), SHALL list every required qualification that applies to its category or a better grade of it (absent: gap; an AEC standard applies only to the kinds of part it covers, and covered parts that none of the required standards reaches SHALL be named in a warning) and SHALL be `rohs: true` when required. Mounting, pad count and a chip case the footprint name encodes SHALL NOT be stored; they are read from the footprint. A case the footprint does not determine (a tantalum or polymer capacitor's EIA metric case with height code) SHALL be stated in `specs.case`; `check` SHALL compare its EIA size with the footprint's and SHALL NOT compare the height.
 
 #### Scenario: Part narrower than the product
 
@@ -134,39 +182,39 @@ A single pure function SHALL compare an original and a substitute value of one r
 - **WHEN** an inductor states `"isat": "3A @ 30%"` and its alternate `"isat": "3.2A @ 10%"`
 - **THEN** the comparison is unknown, reported in `--json`, and is neither an error nor a match
 
-### Requirement: Entries for one part agree
+### Requirement: One part is one component
 
-Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category, every parsed spec, `tempRange`, `qualifications`, supplier numbers and alternates; a field both state differently SHALL be an error naming both refdes and the field, and a field only one of them states SHALL NOT be. An alternate named in more than one entry, or used elsewhere as a part, SHALL agree on every rating both state under the same conditions. Differing footprints SHALL be a warning naming both and SHALL NOT block the export. One LCSC number on entries with different MPN keys SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
+Two components with equal MPN keys SHALL be an error naming both ids. Entries of one component SHALL have the same primary rating; different ratings SHALL be an error naming both refdes. An alternate named on more than one component, or itself a component, SHALL agree on every rating both state under the same conditions. Differing footprints on one component SHALL be a warning naming both and SHALL NOT block the export. One LCSC number on two components SHALL be an error. The MPN key SHALL be NFKC, trimmed, without internal whitespace and uppercased, and SHALL NOT fold `O`/`0` or `I`/`1` or strip a suffix; keys equal only after such folding SHALL be a warning. Manufacturer names SHALL be compared through one alias table (including acquired brands) and kept as written in output; an unknown manufacturer SHALL NOT be a finding. An alternate from the same canonical manufacturer SHALL NOT satisfy the second-source gap.
 
 #### Scenario: One alternate rated two ways
 
-- **WHEN** C1 and C2 both name the alternate TDK `ALT1`, one with voltage `25V` and the other with `50V`
-- **THEN** the error names C1, C2 and the voltage field
+- **WHEN** two components both name the alternate TDK `ALT1`, one with voltage `25V` and the other with `50V`
+- **THEN** the error names both components and the voltage field
 
 #### Scenario: One part on two land patterns
 
-- **WHEN** Q1 and Q2 have one MPN and the footprints `TO-220-3_Vertical` and `TO-220-3_Horizontal`
+- **WHEN** Q1 and Q2 have one component and the footprints `TO-220-3_Vertical` and `TO-220-3_Horizontal`
 - **THEN** `parts check` warns naming both, and the export is written with one JLCPCB line for each footprint
 
-#### Scenario: Same MPN, different voltage
+#### Scenario: One MPN written twice
 
-- **WHEN** C5 and C9 both have MPN `CL21A106KAYNNNE` and specs.voltage `25V` and `16V`
-- **THEN** the error names C5 and C9 and the voltage field
+- **WHEN** two components both have MPN `CL21A106KAYNNNE`, used by C5 and by C9
+- **THEN** the error names both components, C5 and C9, and says to keep one
+
+#### Scenario: One component, two ratings
+
+- **WHEN** R1 at `10k` and R2 at `22k` name one component
+- **THEN** the error names R1, R2 and both values
 
 #### Scenario: One LCSC number, no MPN
 
-- **WHEN** R1 is 10k and R2 is 22k, both with LCSC number C25804 and at least one without an MPN
-- **THEN** the error names R1, R2 and the number
+- **WHEN** R1 and R2 name two components, both with LCSC number C25804 and at least one without an MPN
+- **THEN** the error names both components and the number
 
 #### Scenario: Value and spec disagree
 
-- **WHEN** R1 has value `22k 1%` and `specs.resistance` `10k`
+- **WHEN** R1 has value `22k 1%` and its component's `specs.resistance` is `10k`
 - **THEN** the error names both
-
-#### Scenario: One entry says less
-
-- **WHEN** C5 and C9 have one MPN and only C5 states `tempRange`
-- **THEN** there is no disagreement finding
 
 #### Scenario: One part number, two makers
 
@@ -180,7 +228,17 @@ Entries whose MPN keys are equal SHALL agree on canonical manufacturer, category
 
 ### Requirement: Manifest agrees with the schematic
 
-With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry (neither `noPart` nor `dnp`) for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a finding of the stage-3 pin-to-pad check (`checkPinsAgainstPads`, pins matched by number, with its mechanical, shield, heatsink and exposed-pad exemptions); and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent or a placeholder SHALL NOT be reported. The flags SHALL be read as KiCad applies them, a sheet's flag covering every part under it, and every unit of a multi-unit part SHALL be compared. The schematic SHALL be read only. `draft_schematic` SHALL write `(dnp yes)` for a part the manifest marks `"dnp": true`, and `sync` SHALL NOT propose changing the manifest to match a symbol's field.
+With a version 2 manifest and a schematic, `check` SHALL report as drift, per refdes: an entry's `dnp` differing from the symbol's `(dnp …)`; an orderable entry (neither `noPart` nor `dnp`) for a symbol with `(in_bom no)`; a symbol `MPN`, `Manufacturer` or `LCSC` field (with the aliases `manf#`, `MFR`, `LCSC Part #`, `JLCPCB Part #`, any case) differing from the manifest, naming both values and that the manifest is the source; a transistor's `pinMap` differing from its symbol's pin names by number; a finding of the stage-3 pin-to-pad check (`checkPinsAgainstPads`, pins matched by number, with its mechanical, shield, heatsink and exposed-pad exemptions); and a stated passive `specs.case` differing from the footprint name's case. A symbol field that is absent or a placeholder SHALL NOT be reported. When a footprint library is not installed, `check` SHALL say that the part's pads were not checked. The flags SHALL be read as KiCad applies them, a sheet's flag covering every part under it, and every unit of a multi-unit part SHALL be compared. The schematic SHALL be read only. `draft_schematic` SHALL write `(dnp yes)` for a part the manifest marks `"dnp": true`, and `sync` SHALL NOT propose changing the manifest to match a symbol's field.
+
+#### Scenario: Swapped transistor pins
+
+- **WHEN** Q1's component states `"pinMap": "1=S,2=G,3=D"` and its symbol is `Q_NMOS_GSD`
+- **THEN** `check` reports drift naming Q1 and pins 1 and 2
+
+#### Scenario: Library missing on a CI runner
+
+- **WHEN** U2's footprint library is not installed and `check` runs
+- **THEN** it prints that U2's pads were not checked, naming the library, and the exit code does not change
 
 #### Scenario: Exposed pad is not drift
 
@@ -219,12 +277,17 @@ With a version 2 manifest and a schematic, `check` SHALL report as drift, per re
 
 ### Requirement: Generated JSON Schema and deterministic writes
 
-A JSON Schema (draft 2020-12) for version 2 SHALL be generated from the registry and shipped as `schemas/parts-intent.v2.schema.json`; the committed file SHALL equal the generated one, and it SHALL NOT refuse a manifest the validator accepts. `$schema` SHALL be a known manifest key, and an unknown top-level key SHALL be a finding. Every manifest writer SHALL write keys in one fixed order and entries in natural refdes order. `parts check --json` and `export bom --json` SHALL carry `manifestSha256`, the SHA-256 of the manifest's RFC 8785 canonical form, and the version 2 BOM.md render SHALL name it.
+A JSON Schema (draft 2020-12) for version 2 SHALL be generated from the registry and shipped as `schemas/parts-intent.v2.schema.json`; the committed file SHALL equal the generated one, and it SHALL NOT refuse a manifest the validator accepts. `$schema` SHALL be a known manifest key, and an unknown top-level key SHALL be a finding. Every manifest writer SHALL write keys in one fixed order, components by id and entries in natural refdes order; `draft_bom` SHALL NOT rewrite a manifest it was not passed. `parts check --json` and `export bom --json` SHALL carry `manifestSha256`, the SHA-256 of the manifest's RFC 8785 canonical form; BOM.md SHALL NOT.
 
 #### Scenario: Misspelled requirements
 
 - **WHEN** a version 2 manifest has a top-level key `requirments`
 - **THEN** it is reported as not a manifest field, and the schema refuses it too
+
+#### Scenario: A change the table does not show
+
+- **WHEN** a component's `msl` is edited and nothing else
+- **THEN** BOM.md is still the manifest's render and `check` reports no drift
 
 #### Scenario: Same content, same hash
 

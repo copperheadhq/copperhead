@@ -6,7 +6,7 @@ The supplier export (`export bom`) orders from a markdown table. Everything that
 
 ## What Changes
 
-- **Manifest version 2.** An entry may carry `category`, `manufacturer`, typed `specs`, `suppliers` (`{supplier, partNumber}`; the LCSC number lives here), `alternates` (`{manufacturer, mpn}`) and `singleSource` (why there is no second source). Version 1 manifests are read, validated and rendered exactly as before.
+- **Manifest version 2.** Each part is stated once in a `components` map: `category`, `manufacturer`, `mpn`, typed `specs`, `suppliers` (`{supplier, partNumber}`; the LCSC number lives here), `alternates` (`{manufacturer, mpn}`) and `singleSource` (why there is no second source). Each refdes entry names its component and keeps what belongs to its place on the board. `create` writes version 2. Version 1 manifests are read, validated and rendered exactly as before.
 - **One category registry** (`src/kicad/parts/categories.ts`): each category's refdes prefixes and required/optional typed fields. Every rule iterates it; no category has its own code path.
 - **One unit parser** (`src/kicad/parts/units.ts`): SI prefixes, RKM, fractions, tolerances; it never guesses (`10M` is no capacitance, `25` is no voltage).
 - **Errors and gaps.** Wrong data is an error; missing required data is a gap. The stage-3 validator reports errors; the export refuses on errors always and on gaps unless `--allow-incomplete`.
@@ -21,10 +21,12 @@ The supplier export (`export bom`) orders from a markdown table. Everything that
 - **Ratings carry their test conditions.** `rdsOn: "45mΩ @ 4.5V"`, `isat: "3A @ 30%"`, `bValue: "3950K @ 25/50"`, `peakPower: "400W @ 10/1000us"`. A conditioned rating without its condition is an error. New field kinds `int`, `range`, `conditioned`.
 - **Common fields** `tempRange`, `qualifications`, `msl`, `rohs`, `dnp`, `lifecycle`, a supplier's `packaging`, and a project-level `requirements` block every part must meet. Nothing KiCad already determines (mounting, a chip case the footprint name encodes, pad count) is stored; it is checked. A tantalum case with its height code, which the footprint does not fully determine, is stated and cross-checked.
 - **One three-valued comparator** (`match | mismatch | unknown`) with per-field substitution rules from the registry. Alternates may state specs; a mismatch is an error. The web checker will reuse it.
-- **Cross-entry and cross-file consistency.** Entries with one MPN must agree on everything; one LCSC number with two MPNs is an error; manufacturer names are canonicalized through an alias table; lookalike MPNs (`O`/`0`) warn; placeholder strings are errors. `check` compares the manifest with the schematic's DNP and in-BOM flags, its MPN/Manufacturer/LCSC fields and its pad counts.
-- **Deterministic files.** A JSON Schema generated from the registry for editors; writers use a fixed key and refdes order; `--json` outputs and the BOM.md render carry the manifest's SHA-256.
+- **Cross-entry and cross-file consistency.** One MPN is one component, and entries sharing it must have the same rating; one LCSC number on two components is an error; manufacturer names are canonicalized through an alias table; lookalike MPNs (`O`/`0`) warn; placeholder strings are errors. `check` compares the manifest with the schematic's DNP and in-BOM flags, its MPN/Manufacturer/LCSC fields and its pad counts.
+- **Deterministic files.** A JSON Schema generated from the registry for editors; writers use a fixed key and refdes order; `--json` outputs carry the manifest's SHA-256.
 
-Not in scope: verifying any of this against a distributor (the web checker, a later change; add-part-research-tools); verification results live in `docs/parts.verification.json`, never in the manifest (add-part-verification D10). Also not in scope: lifecycle refresh, assembly variants, a CPL export.
+**Third pass (after the #585 review; design D20–D22):** the `components` map; ratings and connector geometry read from the Value and the footprint name instead of typed twice; a transistor's `pinMap` compared with its symbol; import that leaves a manifest stage 3 can use; no order file from wrong data at stage 6; gap counts in `draft_bom`.
+
+Not in scope: verifying any of this against a distributor (the web checker, a later change; add-part-research-tools); verification results live in `docs/parts.verification.json`, never in the manifest (add-part-verification D10). Also not in scope: `needs` and `source` (design, Deferred), lifecycle refresh, assembly variants, a CPL export.
 
 ## Capabilities
 
@@ -41,5 +43,6 @@ _None._
 ## Impact
 
 - **Code**: new `src/kicad/parts/{units,categories,data,rows,import,compare,manufacturers,schema}.ts`, `src/commands/parts.ts`, `schemas/parts-intent.v2.schema.json`; `src/kicad/sexp.ts` (`listSymbols` reads `dnp`, `in_bom`, `on_board` and fields), `src/memory/drift.ts`; `manifest.ts`, `render.ts`, `validate.ts`, `bom-export.ts`, `commands/export.ts`, `cli.ts`, `memory/bom-table.ts`.
-- **Specs**: SPEC.md AC-19.10 revised, AC-19.15–AC-19.20 added (first pass), AC-19.21–AC-19.27 added (second pass), §3 CLI surface.
+- **Specs**: SPEC.md AC-19.10 revised, AC-19.16–AC-19.21 added (first pass), AC-19.22–AC-19.28 added (second pass), AC-19.29 added (third pass), §3 CLI surface. AC-19.15 is left to #474. This change supersedes "BOM.md is the sole input" (add-supplier-bom-export) and "The supplier export reads the rendered BOM as parts only" (structured-part-selection) for a repo with a manifest, and revises AC-19.4, AC-19.7 and AC-19.10.
+- **Order**: #579 lands first (D16 uses its `isPlaceholderCell`). #474 stores a crystal's load as `crystal.loadPf`; the registry's `loadCapacitance` is the same value and is its one home, so #474 should read it from there in a version 2 manifest.
 - **Unchanged contracts**: `check` and `export` stay LLM-free and network-free; KiCad files are untouched; no new dependency; version 1 manifests and BOM.md-only repos export byte-identically.
