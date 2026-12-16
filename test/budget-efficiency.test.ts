@@ -408,6 +408,24 @@ describe('batching guidance in the system prompt (AC-15.5)', () => {
   });
 });
 
+describe('system prompt prefix stability', () => {
+  it('keeps project docs ahead of the run logs and constraint registry', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const config = await loadConfig(repo);
+      const constraints = { supply: { value: '3V3', source: 'brief', affects: [] } };
+      const prompt = await buildSystemPrompt(repo, config, constraints);
+      const logs = prompt.indexOf('## docs/DECISIONS.md');
+      expect(prompt.slice(0, logs)).toContain('## docs/SUBSYSTEMS.md');
+      expect(prompt.slice(logs)).toContain('## docs/CHANGELOG.md');
+      expect(prompt.slice(prompt.indexOf('## docs/CHANGELOG.md'))).toContain(JSON.stringify(constraints, null, 2));
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe('Anthropic prompt caching (AC-15.14, AC-15.15)', () => {
   it('marks three cache_control breakpoints and counts cached tokens', async () => {
     // The provider streams (AC-3.26): the request it sends and the final
