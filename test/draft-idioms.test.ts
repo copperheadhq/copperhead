@@ -216,6 +216,42 @@ describe('crystal flanking: load caps mirror about the crystal (7.5)', () => {
     }
   }, 30000);
 
+  it('mirrors the load caps with a drive resistor beside an unrelated pin row', async () => {
+    const { syms, cleanup } = await draftRepo(
+      {
+        version: 1,
+        parts: [
+          { ref: 'U1', libId: 'CopperMCU:MCU8', value: 'MCU8', group: 'Main' },
+          { ref: 'Y1', libId: 'Device:Crystal', value: '16MHz', group: 'Main' },
+          { ref: 'C1', libId: 'Device:C', value: '22p', group: 'Main' },
+          { ref: 'C2', libId: 'Device:C', value: '22p', group: 'Main' },
+          { ref: 'R1', libId: 'Device:R', value: '220', group: 'Main' },
+          { ref: 'R2', libId: 'Device:R', value: '1k', group: 'Main' },
+        ],
+        nets: [
+          { name: 'OSC_IN', pins: ['U1.4', 'Y1.1', 'C1.1'] },
+          { name: 'OSC_OUT', pins: ['U1.5', 'R1.1'] },
+          { name: 'XTAL_DRV', pins: ['R1.2', 'Y1.2', 'C2.1'] },
+          { name: 'LED_EN', pins: ['U1.6', 'R2.1'] },
+          { name: 'GND', pins: ['C1.2', 'C2.2', 'U1.2', 'R2.2'] },
+        ],
+      },
+      ['Main'],
+    );
+    try {
+      const y1 = at(syms, 'Y1');
+      const c1 = at(syms, 'C1');
+      const c2 = at(syms, 'C2');
+      expect(c1.x).toBeLessThan(y1.x);
+      expect(c2.x).toBeGreaterThan(y1.x);
+      expect(c2.x - y1.x).toBeCloseTo(y1.x - c1.x, 5);
+      expect(c1.y).toBeCloseTo(c2.y, 5);
+      expect(c1.y).toBeGreaterThan(y1.y);
+    } finally {
+      await cleanup();
+    }
+  }, 30000);
+
   it('a crystal with ground pins flanks the same way: only its signal pins count', async () => {
     const { syms, cleanup } = await draftRepo(
       {

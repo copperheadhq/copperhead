@@ -1961,12 +1961,17 @@ function draftOnce(
         if (oa.dx !== -ob.dx || oa.dy !== -ob.dy) return null; // leads must oppose
         return { a: pins[0]!, b: pins[1]! };
       };
+      const isCrystal = (key: string): boolean => /crystal|reson/i.test(instByKey.get(key)?.part.libId ?? '');
+      // Ground pins hang vertically. Only the two horizontal signal pins
+      // participate in the placement of the load caps.
+      const canFlankCrystal = (key: string, sym = instByKey.get(key)?.sym): boolean =>
+        isCrystal(key) && sym?.pins.filter((pin) => outward(pin).dx !== 0).length === 2;
       const hangable = (key: string): boolean =>
         memberKeySet.has(key) &&
         !decapOwner.has(key) &&
         !hungKeys.has(key) &&
         !isConnector(instByKey.get(key)!.part) &&
-        !/crystal|reson/i.test(instByKey.get(key)?.part.libId ?? '') &&
+        !isCrystal(key) &&
         leadsOf(key) !== null;
       /** Lead span along the hang or run, mm: connection point to connection
        * point, or for a test point the body's reach past its one pin. */
@@ -2052,21 +2057,22 @@ function draftOnce(
       /** Gap before a part on a row: room for the wired net's name above the wire, at least one plain gap. */
       const gapFor = (netName: string): number => Math.max(INLINE_GAP, grid(ceilU(Math.max(1, netName.length) * TEXT_RESERVE * LABEL_HEIGHT + 2 * U) ));
       const claimInline = (icKey: string, pin: DraftPin, dx: -1 | 1, first: { key: string; pin: string }): void => {
-        const pinNet = netByEndpoint.get(`${instByKey.get(icKey)!.ref}.${pin.number}`)?.name ?? '';
+        const ic = instByKey.get(icKey)!;
+        const pinNet = netByEndpoint.get(`${ic.ref}.${pin.number}`)?.name ?? '';
         const chain: { key: string; nearPin: string; gap: number }[] = [{ key: first.key, nearPin: first.pin, gap: gapFor(pinNet) }];
         hungKeys.add(first.key);
         boundTo.set(first.key, icKey);
-        let farNet: string | null = null;
+        let farNet: IntentNet | undefined;
         for (let n = 0; n < 3; n++) {
           const cur = chain[chain.length - 1]!;
           if (isTransistor(cur.key)) {
-            farNet = null; // the run ends in the transistor; its other pins take what the wire pass gives
+            farNet = undefined; // the run ends in the transistor; its other pins take what the wire pass gives
             break;
           }
           const l = leadsOf(cur.key)!;
           const far = l.a.number === cur.nearPin ? l.b : l.a;
           const beyond = netByEndpoint.get(`${instByKey.get(cur.key)!.ref}.${far.number}`);
-          farNet = beyond?.name ?? null;
+          farNet = beyond;
           if (!beyond || beyond.pins.length !== 2) break;
           const next = beyond.pins.map(epKey).find((e) => e !== null && e.key !== cur.key);
           if (!next || chain.some((c) => c.key === next.key)) break;
@@ -2077,7 +2083,7 @@ function draftOnce(
             chain.push({ key: next.key, nearPin: next.pin, gap: gapFor(beyond.name) });
             hungKeys.add(next.key);
             boundTo.set(next.key, icKey);
-            farNet = null;
+            farNet = undefined;
             break;
           }
           if (!hangable(next.key)) break;
@@ -2085,13 +2091,27 @@ function draftOnce(
           hungKeys.add(next.key);
           boundTo.set(next.key, icKey);
         }
+        // The other oscillator pin may label a remote crystal with a flag
+        // that overhangs this row. Leave space beyond that flag for this
+        // run's name, while keeping the series part on its IC pin's row.
+        const crystal = farNet?.pins.map(epKey).find((e) => e && canFlankCrystal(e.key));
+        if (crystal) {
+          const adjacentRows = LABEL_HEIGHT * (1 + LOCAL_LABEL_RISE) + TEXT_PAD;
+          for (const other of ic.sym.pins) {
+            if (other.number === pin.number || outward(other).dx !== dx || Math.abs(other.y - pin.y) > adjacentRows) continue;
+            const net = netByEndpoint.get(`${ic.ref}.${other.number}`);
+            if (!net?.pins.some((ep) => epKey(ep)?.key === crystal.key)) continue;
+            const flagReach = dx * (other.x - pin.x) + net.name.length * TEXT_RESERVE * LABEL_HEIGHT + FLAG_PAD;
+            chain[0]!.gap = Math.max(chain[0]!.gap, gapFor(pinNet) + grid(ceilU(flagReach + TEXT_PAD)));
+          }
+        }
         let len = 0;
         for (const c of chain) len += c.gap + spanOf(c.key);
         // room for the label the far end may carry; a run that ends at a
         // terminal carries none (the reserve pushed every input chain a
         // label's width away from the part beside it)
-        if (farNet && !isTestPoint(chain[chain.length - 1]!.key)) len += STUB * U + Math.max(1, farNet.length) * TEXT_RESERVE * LABEL_HEIGHT;
-        inlines.push({ ic: icKey, pin, dx, chain, len, farNet, offset: 0, lift: 0 });
+        if (farNet && !isTestPoint(chain[chain.length - 1]!.key)) len += STUB * U + Math.max(1, farNet.name.length) * TEXT_RESERVE * LABEL_HEIGHT;
+        inlines.push({ ic: icKey, pin, dx, chain, len, farNet: farNet?.name ?? null, offset: 0, lift: 0 });
       };
       const epKey = (ep: string): { key: string; pin: string } | null => {
         const m = /^([^.]+)\.(.+)$/.exec(ep);
@@ -2232,7 +2252,7 @@ function draftOnce(
           // (esp32-amp shipped fourteen such parts as labelled islands).
           if (eps.length > MAX_WIRED_ENDPOINTS) trace(`${ic.ref}.${pin.number} ${net.name}: ${eps.length} endpoints, local parts still hang`);
           // a crystal's load caps belong to the flanking idiom below
-          if (eps.some((e) => /crystal|reson/i.test(instByKey.get(e.key)?.part.libId ?? ''))) continue;
+          if (eps.some((e) => isCrystal(e.key))) continue;
           // the chain enters the first part through whichever lead is on the
           // pin's net: through the top lead it hangs DOWN from the row,
           // through the bottom lead it rises above it (the pull-up shape)
@@ -2580,6 +2600,9 @@ function draftOnce(
         const farNet = netByEndpoint.get(`${instByKey.get(last.key)!.ref}.${farPin.number}`);
         if (!farNet || (netClasses.get(farNet.name)?.cls ?? 'signal') !== 'signal') continue;
         const eps = farNet.pins.map(epKey).filter((e): e is { key: string; pin: string } => e !== null);
+        // A crystal's load caps still flank the crystal when a series part
+        // separates one crystal pin from its IC pin.
+        if (eps.some((e) => canFlankCrystal(e.key))) continue;
         let lanes = 0;
         for (const first of eps) {
           if (first.key === last.key || !hangable(first.key)) continue;
@@ -3060,7 +3083,6 @@ function draftOnce(
         const bot = pins.find((p) => outward(p).dy === 1);
         return top && bot ? { top, bot } : null;
       };
-      const isCrystal = (key: string): boolean => /crystal|reson/i.test(placed.get(key)?.part.libId ?? '');
       /** An instance the chain pass may move: two vertical leads, in this group,
        * not already spoken for by the decap row or the crystal template. */
       const chainable = (key: string): boolean =>
@@ -3226,9 +3248,8 @@ function draftOnce(
       // Ground pins hang off the body vertically, so a 4-pin crystal
       // (Crystal_GND24, the passive table's 3225) flanks like a 2-pin one.
       for (const m of members) {
-        if (!isCrystal(m.key)) continue;
         const xpl = placed.get(m.key);
-        if (!xpl || xpl.sym.pins.filter((p) => outward(p).dx !== 0).length !== 2) continue;
+        if (!xpl || !canFlankCrystal(m.key, xpl.sym)) continue;
         const moves = new Map<string, Placed>();
         const segments: { axisX: number; ys: number[] }[] = [];
         const clearBoxes: Bounds[] = [];
