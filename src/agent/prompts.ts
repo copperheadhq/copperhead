@@ -41,23 +41,26 @@ export async function buildSystemPrompt(
     for (const [k, v] of Object.entries(config.budgets)) parts.push(`- ${k}: ${v}`);
   }
 
-  if (Object.keys(constraints).length) {
-    parts.push('', '## Constraint registry (.copperhead/constraints.json)', '', '```json');
-    parts.push(JSON.stringify(constraints, null, 2), '```');
+  if (config.schematic) {
+    parts.push('', `## KiCad files`, '', `- schematic: ${config.schematic}`);
+    if (config.board) parts.push(`- board: ${config.board}`);
   }
 
   const docsDir = path.join(repoRoot, config.docs);
   if (existsSync(docsDir)) {
     const files = (await readdir(docsDir)).filter((f) => f.endsWith('.md')).sort();
+    // Keep append-only logs behind stable docs so edits preserve the prompt prefix.
+    const logs = ['DECISIONS.md', 'CHANGELOG.md'];
+    files.sort((a, b) => logs.indexOf(a) - logs.indexOf(b));
     for (const f of files) {
       const text = await readFile(path.join(docsDir, f), 'utf8');
       parts.push('', `## docs/${f}`, '', text);
     }
   }
 
-  if (config.schematic) {
-    parts.push('', `## KiCad files`, '', `- schematic: ${config.schematic}`);
-    if (config.board) parts.push(`- board: ${config.board}`);
+  if (Object.keys(constraints).length) {
+    parts.push('', '## Constraint registry (.copperhead/constraints.json)', '', '```json');
+    parts.push(JSON.stringify(constraints, null, 2), '```');
   }
 
   return parts.join('\n');
