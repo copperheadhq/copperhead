@@ -1,14 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, cp, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, cp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { validateIntent, type SchematicIntent } from '../src/kicad/draft/ir.js';
 import { draftSchematicPlacement } from '../src/kicad/draft/engine.js';
 import { draftSchematic } from '../src/kicad/draft/draft.js';
-import { readSheetGeometry } from '../src/kicad/sexp.js';
-import { CAPTION_SIZE } from '../src/kicad/emit.js';
+import { checkLegibility } from '../src/kicad/legibility.js';
+import { pinNets, readSheetGeometry } from '../src/kicad/sexp.js';
+import { CAPTION_SIZE, emitSchematic } from '../src/kicad/emit.js';
 import { measureWiringStyle } from '../src/kicad/score.js';
 
 /**
@@ -92,6 +93,54 @@ function stack(n: number, paper?: string): SchematicIntent {
   // isolates the in-group balance from the sheet budget's own column split
   return paper ? { version: 1, parts, nets, noConnect, hints: { paper } } : { version: 1, parts, nets, noConnect };
 }
+
+describe('2D packing after routing', () => {
+  it('keeps an infeasible paper pin and stops before the retry budget goes negative', async () => {
+    const intent = stack(18, 'A5');
+    intent.parts.forEach((part, i) => { part.group = `G${Math.floor(i / 3)}`; });
+    const { report } = await place(intent);
+    expect(report.sheetFit).toMatchObject({ paper: 'A5', compaction: 'overflow' });
+    expect(report.sheetFit.packed).toBeUndefined();
+    expect(report.sheetFit.misses).toHaveLength(1);
+    expect(report.sheetFit.misses[0]).toMatch(/vs \d+×\d+ usable/);
+    expect(report.notes.join(' ')).toContain('will overflow the frame');
+  });
+
+  it('fits mixed-height groups on A5 with or without a paper hint and carries their connections along', async () => {
+    const intent = stack(7);
+    const groups = ['G1', 'G2', 'G3', 'G3', 'G4', 'G5', 'G5'];
+    intent.parts.forEach((part, i) => { part.group = groups[i]!; });
+    const groupOrder = ['G5', 'G4', 'G3', 'G2', 'G1'];
+    intent.hints = { paper: 'A5', groupOrder };
+    const { model, report } = await place(intent);
+    expect(report.sheetFit).toMatchObject({ paper: 'A5', compaction: 'pinned', packed: true, misses: [] });
+    expect(report.notes.join(' ')).not.toMatch(/overflow|still wrong/);
+    expect(report.mergedNets).toEqual([]);
+    expect(model.rectangles.map((r) => r.name)).toEqual(groupOrder);
+    for (const [i, r] of model.rectangles.entries()) {
+      expect(r.x1 >= 10 && r.y1 >= 10 && r.x2 <= 200 && r.y2 <= 138).toBe(true);
+      expect(r.x2 <= 90 || r.y2 <= 104).toBe(true);
+      for (const prev of model.rectangles.slice(0, i)) {
+        expect(r.x1 - prev.x2 >= 5.08 - 1e-6 || r.y1 - prev.y2 >= 5.08 - 1e-6).toBe(true);
+      }
+    }
+    const text = emitSchematic(model);
+    expect(emitSchematic((await place(intent)).model)).toBe(text);
+    const auto = await place({ ...intent, hints: { groupOrder } });
+    expect(auto.report.sheetFit).toMatchObject({ paper: 'A5', compaction: 'compacted', packed: true });
+
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-packed-'));
+    try {
+      const file = path.join(repo, 'board.kicad_sch');
+      await writeFile(file, text);
+      expect((await checkLegibility(file)).findings).toEqual([]);
+      const nets = new Map((await pinNets(file)).map((p) => [`${p.ref}.${p.pinNumber}`, p.net]));
+      for (const net of intent.nets) for (const pin of net.pins) expect(nets.get(pin), pin).toBe(net.name);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('the decoupling bank counts against the sheet budget', () => {
   it('lands a bank-heavy group on the sheet its cells need, not the one its bank rows forced', async () => {

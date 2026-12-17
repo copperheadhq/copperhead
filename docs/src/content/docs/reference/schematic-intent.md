@@ -92,7 +92,7 @@ An array of `"REF.PIN"` strings. Each pin must exist on its part and must not ap
 
 | Field | Type | Rules |
 | --- | --- | --- |
-| `groupOrder` | array of strings | Left-to-right (then top-to-bottom, after shelf-wrapping) group order, matched case-insensitively. Wins over SUBSYSTEMS.md heading order; groups listed nowhere sort last by name. |
+| `groupOrder` | array of strings | Case-insensitive group order. Rows read left to right and columns read top to bottom. In a staggered 2D packing, each group is to the right of or below every earlier group. The hint takes precedence over SUBSYSTEMS.md heading order. Groups listed nowhere sort last by name. |
 | `paper` | string | Pins the sheet to a standard size (`A5`, `A4`, `A3`, `A2`, `A1`, `A0`). A non-standard name is not an error: the engine notes it in the report and derives the paper from content, which is also the default when the hint is absent. |
 | `date` | string | The title-block date. Part of the intent rather than the wall clock, so the same intent emits the same bytes on any day; when absent the engine stamps the fixed epoch `2020-01-01`. |
 
