@@ -53,6 +53,17 @@ const BY_NAME: ReadonlyMap<string, string> = new Map(Object.entries(MAKERS).flat
 /** The canonical maker of a name, or the name as written when the table does not know it. */
 export const canonicalManufacturer = (name: string): string => BY_NAME.get(fold(name)) ?? name.trim();
 
+/**
+ * Every name the maker of `name` goes by: its canonical name and the aliases
+ * and brands the table lists, or just `name` when the table does not know it.
+ * The supplier and web checks (add-part-verification) look for these on a page.
+ */
+export function manufacturerNames(name: string): string[] {
+  const canon = canonicalManufacturer(name);
+  const listed = MAKERS[canon];
+  return listed ? [canon, ...listed] : [name.trim()];
+}
+
 /** One maker, whatever the spelling or the brand it bought. */
 export const sameManufacturer = (a: string, b: string): boolean => manufacturerKey(a) === manufacturerKey(b);
 export const manufacturerKey = (name: string): string => fold(canonicalManufacturer(name)) || name.trim().toLowerCase();
