@@ -60,6 +60,7 @@
 - [x] 6.4 Scaffold `docs/DECISIONS.md` (append-only decision log header + format) and generate `.copperhead/README.md` documenting every config key, budgets semantics, constraints.json format, and runs/ layout; README regenerates on re-runs and is exempt from the `--force` hand-edit refusal
 - [x] 6.5 Scaffold `docs/CHANGELOG.md` and implement per-commit changelog append (date, change id, request, files touched, verification result, newest first) wired into the loop's commit path
 - [x] 6.6 Implement git pre-commit hook install at `init` (thin script calling `copperhead check`), `--no-hooks` opt-out, idempotent re-install; test that a desynced hand edit is blocked at `git commit`
+- [x] 6.7 Hash and compare a generated doc with LF line endings, so docs that git checked out with CRLF (`core.autocrlf` on Windows) are not read as hand edits (AC-1.4)
 
 ## 7. `check` command
 
