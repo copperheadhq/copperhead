@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadConfig } from '../config.js';
+import { unescapeNetName } from '../kicad/net-name.js';
 import { listNets, listSymbols, pinNets, type PinNet, type SchematicSymbol } from '../kicad/sexp.js';
 import { parseBomTable, parsePinoutRows, type BomRow } from '../memory/bom-table.js';
 import { copper, dim, err, warn } from '../agent/theme.js';
@@ -110,7 +111,8 @@ async function loadDocs(
       for (const line of text.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('|---')) continue;
-        if (!re.test(trimmed)) continue;
+        // init writes a net the way the file stores it (`KEY{slash}DAH`): match it as KiCad names it, show it as written
+        if (!re.test(trimmed) && !re.test(unescapeNetName(trimmed))) continue;
         out.push({ file, excerpt: trimmed.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim() });
         if (out.length >= 8) return out;
       }
@@ -209,9 +211,14 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
     return { ok: false, error: `schematic missing: ${config.schematic}`, suggestions: [] };
   }
 
-  const [symbols, nets, pins] = await Promise.all([listSymbols(schPath), listNets(schPath), pinNets(schPath)]);
+  const [symbols, rawNets, rawPins] = await Promise.all([listSymbols(schPath), listNets(schPath), pinNets(schPath)]);
+  // KiCad stores some characters of a net name as a word in braces (a `/` as `{slash}`) and names the net with the
+  // character. Show that name. A pin name is not decoded: KiCad shows it as it is stored.
+  const nets = [...new Set(rawNets.map(unescapeNetName))];
+  const pins = rawPins.map((p): PinNet => ({ ...p, net: p.net === null ? null : unescapeNetName(p.net) }));
   const docsDir = path.join(repoRoot, config.docs);
-  const docs = await loadDocs(docsDir);
+  const loaded = await loadDocs(docsDir);
+  const docs = { ...loaded, pinout: loaded.pinout.map((r) => ({ ...r, net: unescapeNetName(r.net) })) };
   const refs = symbols.map((s) => s.ref);
   const fail = (error: string): ExplainFailure => ({
     ok: false,
@@ -294,6 +301,13 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
   }
   if (uniqueRefs.length > 1) {
     return fail(`pin name ${q} is on ${uniqueRefs.join(', ')} — use REF.PIN`);
+  }
+
+  // a net typed the way the file stores it (`KEY{slash}DAH`) is the net KiCad calls KEY/DAH
+  const shown = unescapeNetName(q);
+  if (shown !== q) {
+    const again = await explainQuery(repoRoot, shown);
+    return again.ok ? { ok: true, hit: { ...again.hit, query: q } } : again;
   }
 
   return fail(pinError ?? `nothing named ${q} in the schematic`);
