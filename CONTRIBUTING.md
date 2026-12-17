@@ -22,7 +22,7 @@ The offline test suite runs without any credentials. Integration tests that call
 
 The docs site has its own package and lockfile under `docs/`. Installing the
 CLI dependencies at the repository root does not install the docs dependencies.
-The site requires Node.js 22.12 or newer and npm 9.6.5 or newer.
+The site requires Node.js 22.12 or newer and npm 10.8.2 or newer.
 
 From the repository root:
 
