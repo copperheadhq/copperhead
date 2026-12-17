@@ -169,6 +169,22 @@ describe('PR lint', () => {
       expect(problems.join()).toContain('cannot be n/a');
     });
 
+    it('reads n/a inside the template bullets', () => {
+      const manual = '- Sandbox variant used (`create` / `edit`): n/a: internal change\n- Commands run and outcome: n/a: covered by unit tests';
+      const src = lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC });
+      expect(src.problems.join()).toContain('cannot be n/a');
+      const docs = lintPullRequest({ title: 'docs: x', body: filled({ manual, visual: 'n/a: docs' }), files: DOCS });
+      expect(docs.problems).toEqual([]);
+      const noReason = '- Sandbox variant used: edit\n- Commands run and outcome: n/a';
+      const bare = lintPullRequest({ title: 'docs: x', body: filled({ manual: noReason, visual: 'n/a: docs' }), files: DOCS });
+      expect(bare.problems.join()).toContain('needs a reason');
+    });
+
+    it('accepts an n/a sandbox followed by real commands', () => {
+      const manual = '- Sandbox variant used (`create` / `edit`): n/a: a throwaway repo\n- Commands run and outcome:\n\n```text\n$ copperhead doctor\nok\n```';
+      expect(lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC }).problems).toEqual([]);
+    });
+
     it('rejects a log that names the sandbox but no commands', () => {
       const manual = '- Sandbox variant used (`create` / `edit`): edit\n- Commands run and outcome:';
       const { problems } = lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC });

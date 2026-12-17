@@ -223,14 +223,21 @@ function checkManualLog(lines, srcChanged, problems) {
     problems.push('Testing: the manual test log is empty.');
     return;
   }
-  const declaredNa = NA_ANY.test(content[0]);
+  // Judge n/a by what was run: the first line that is not the sandbox label, read as the value
+  // after a template label ("- Commands run and outcome: n/a: ..." is an n/a log). The sandbox
+  // label counts only when it is all there is, so "Sandbox: n/a, a throwaway repo" followed by
+  // real commands is not an n/a log.
+  const runLines = content.filter((l) => !SANDBOX_LABEL.test(l));
+  const value = (l) => l.replace(/^\s*[-*]\s*(sandbox variant|commands run)[^:]*:\s*/i, '');
+  const first = value(runLines[0] ?? content[0]);
+  const declaredNa = NA_ANY.test(first);
   if (declaredNa && srcChanged) {
     problems.push(
       'Testing: this PR changes src/, so the manual test log cannot be n/a. Run the CLI against the manual-tests sandbox and paste the commands and output.',
     );
-  } else if (declaredNa && !NA_WITH_REASON.test(content[0])) {
+  } else if (declaredNa && !NA_WITH_REASON.test(first)) {
     problems.push('Testing: a manual test log of "n/a" needs a reason ("n/a: <reason>").');
-  } else if (!declaredNa && !content.some((l) => !SANDBOX_LABEL.test(l))) {
+  } else if (!declaredNa && runLines.length === 0) {
     problems.push(
       'Testing: the manual test log names a sandbox but not what you ran. Paste the commands and their output.',
     );
