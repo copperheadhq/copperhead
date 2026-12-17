@@ -56,6 +56,28 @@ export type Pt = [number, number];
 const TURN = 2 * Math.PI;
 const norm = (a: number): number => ((a % TURN) + TURN) % TURN;
 
+/** Modern arcs store three points on the curve; KiCad 5 stored a center, start and signed sweep. */
+export function graphicArcPoints(node: List): [Pt, Pt, Pt] | undefined {
+  const start = child(node, 'start');
+  const end = child(node, 'end');
+  if (!start || !end) return undefined;
+  const mid = child(node, 'mid');
+  if (mid) return [point(start), point(mid), point(end)];
+
+  const degrees = Number(atom(child(node, 'angle'), 1));
+  if (!Number.isFinite(degrees) || degrees === 0 || Math.abs(degrees) >= 360) return undefined;
+  const [cx, cy] = point(start);
+  const [sx, sy] = point(end);
+  const [dx, dy] = [sx - cx, sy - cy];
+  const round = (value: number) => Math.sign(value) * Math.round(Math.abs(value));
+  const pointAt = (fraction: number): Pt => {
+    // KiCad's legacy sweep is clockwise with y increasing down the board.
+    const a = (degrees * fraction * Math.PI) / 180;
+    return [cx + round(dx * Math.cos(a) - dy * Math.sin(a)), cy + round(dx * Math.sin(a) + dy * Math.cos(a))];
+  };
+  return [[sx, sy], pointAt(0.5), pointAt(1)];
+}
+
 /** The circle through an arc's start, mid, and end, with the arc's angles; null when the three are collinear. */
 export function arcCircle(start: Pt, mid: Pt, end: Pt) {
   const [ax, ay] = start;
@@ -164,8 +186,9 @@ export function boardText(source: string): string {
       add([cx + r, cy + r]);
       continue;
     }
-    if (node[0] === 'gr_arc' && child(node, 'mid')) {
-      arcExtremes(point(child(node, 'start')), point(child(node, 'mid')), point(child(node, 'end'))).forEach(add);
+    const arc = node[0] === 'gr_arc' ? graphicArcPoints(node) : undefined;
+    if (arc) {
+      arcExtremes(...arc).forEach(add);
       continue;
     }
     for (const key of ['start', 'end', 'mid', 'center']) {
