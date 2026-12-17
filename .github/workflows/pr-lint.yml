@@ -39,8 +39,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # A rename lists its old path too, so a file moved out of src/ still counts as a src/ change.
           # On failure the list is left out and the lint treats the PR as changing src/.
-          if ! gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/pr-files.txt"; then
+          if ! gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/pr-files.txt"; then
             rm -f "$RUNNER_TEMP/pr-files.txt"
             echo "::warning::Could not list the PR's changed files."
           fi

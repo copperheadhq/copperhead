@@ -48,8 +48,12 @@ const EMPTY_LABEL = /^\s*[-*]\s*[^:]+:\s*$/;
 const FENCE = /^\s*(```|~~~)/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 
-/** "n/a" with a reason, at the start of a line or bullet. */
-const NA_WITH_REASON = /^\s*(?:[-*]\s*)?n\/a\b[\s:,(–-]*\S/i;
+/** "n/a" with a reason (a word, not just punctuation), at the start of a line or bullet. */
+const NA_WITH_REASON = /^\s*(?:[-*]\s*)?n\/a\b[\s:,(–-]*[A-Za-z0-9`]/i;
+/** The same reason rule, anywhere in a checklist line. */
+const NA_IN_LINE = /\bn\/a\b[\s:,(–-]*[A-Za-z0-9`]/i;
+/** The manual log's sandbox label, which on its own says nothing about what was run. */
+const SANDBOX_LABEL = /^\s*[-*]\s*sandbox variant\b/i;
 const NA_ANY = /^\s*(?:[-*]\s*)?n\/a\b/i;
 
 function normalizeHeading(text) {
@@ -71,10 +75,17 @@ export function parseSections(body) {
   const sections = new Map();
   let section = null;
   let sub = null;
-  let inFence = false;
+  // The open code fence, e.g. "```" or "~~~~", or null outside a code block. As in CommonMark,
+  // a block closes only on a bare fence of the same character, at least as long as the opener.
+  let fence = null;
   const preamble = [];
   for (const line of stripped.split(/\r?\n/)) {
-    if (FENCE.test(line)) inFence = !inFence;
+    const marker = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    }
+    const inFence = fence !== null;
     const h2 = !inFence && line.match(/^\s*##\s+(.+?)\s*#*\s*$/);
     const h3 = !inFence && line.match(/^\s*###\s+(.+?)\s*#*\s*$/);
     if (h2) {
@@ -219,6 +230,10 @@ function checkManualLog(lines, srcChanged, problems) {
     );
   } else if (declaredNa && !NA_WITH_REASON.test(content[0])) {
     problems.push('Testing: a manual test log of "n/a" needs a reason ("n/a: <reason>").');
+  } else if (!declaredNa && !content.some((l) => !SANDBOX_LABEL.test(l))) {
+    problems.push(
+      'Testing: the manual test log names a sandbox but not what you ran. Paste the commands and their output.',
+    );
   }
 }
 
@@ -263,7 +278,7 @@ function checkChecklist(section, problems) {
       missing.push(name);
       continue;
     }
-    if (!item.ticked && !/\bn\/a\b[\s:,(–-]*[A-Za-z0-9`]/i.test(item.text)) undecided.push(name);
+    if (!item.ticked && !NA_IN_LINE.test(item.text)) undecided.push(name);
   }
   if (missing.length) {
     problems.push(`Invariant checklist: these lines were deleted, restore them: ${missing.join('; ')}.`);

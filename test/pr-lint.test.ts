@@ -130,8 +130,12 @@ describe('PR lint', () => {
     it('accepts n/a with a reason when src/ did not change, but not a bare n/a', () => {
       const ok = lintPullRequest({ title: 'docs: x', body: filled({ visual: 'n/a: README only', manual: 'n/a: docs only' }), files: DOCS });
       expect(ok.problems).toEqual([]);
-      const bare = lintPullRequest({ title: 'docs: x', body: filled({ visual: 'n/a', manual: 'n/a: docs only' }), files: DOCS });
-      expect(bare.problems.join()).toContain('Visual evidence');
+      for (const visual of ['n/a', 'n/a:', 'n/a: -', 'N/A (...)']) {
+        const bare = lintPullRequest({ title: 'docs: x', body: filled({ visual, manual: 'n/a: docs only' }), files: DOCS });
+        expect(bare.problems.join(), visual).toContain('Visual evidence');
+      }
+      const bareLog = lintPullRequest({ title: 'docs: x', body: filled({ visual: 'n/a: docs', manual: 'n/a:' }), files: DOCS });
+      expect(bareLog.problems.join()).toContain('needs a reason');
     });
 
     it('treats an unknown file list as a src/ change', () => {
@@ -163,6 +167,12 @@ describe('PR lint', () => {
     it('cannot be n/a when src/ changed', () => {
       const { problems } = lintPullRequest({ title: 'fix: x', body: filled({ manual: 'n/a: covered by unit tests' }), files: SRC });
       expect(problems.join()).toContain('cannot be n/a');
+    });
+
+    it('rejects a log that names the sandbox but no commands', () => {
+      const manual = '- Sandbox variant used (`create` / `edit`): edit\n- Commands run and outcome:';
+      const { problems } = lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC });
+      expect(problems.join()).toContain('names a sandbox but not what you ran');
     });
 
     it('rejects the unfilled bullets alone', () => {
@@ -198,6 +208,15 @@ describe('PR lint', () => {
     const manual = '```text\n$ copperhead check\n## Why\n```';
     const { problems } = lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC });
     expect(problems).toEqual([]);
+  });
+
+  it('closes a code block only on a matching fence', () => {
+    // A ~~~ line or a fence with an info string inside a ``` block is content, not a close.
+    const manual = '```text\n$ cat notes.md\n~~~\n```js\n## Why\n```';
+    const { problems } = lintPullRequest({ title: 'fix: x', body: filled({ manual }), files: SRC });
+    expect(problems).toEqual([]);
+    const longer = '````text\n$ cat README.md\n```\n## Why\n````';
+    expect(lintPullRequest({ title: 'fix: x', body: filled({ manual: longer }), files: SRC }).problems).toEqual([]);
   });
 
   it('asks a release PR only for the parts that apply to it', () => {

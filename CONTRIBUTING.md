@@ -28,7 +28,9 @@ Any change under `src/` must be exercised by hand in this sandbox before you ope
 
 - This repo uses spec-driven development with OpenSpec. Behavior changes should stay consistent with `openspec/specs/SPEC.md`; if your change alters spec-level behavior, update the spec alongside the code.
 - Keep pull requests focused: one logical change per PR.
-- Add or upd## Opening a pull request
+- Add or update tests for anything you change. The offline suite must stay green.
+
+## Opening a pull request
 
 Opening a PR fills the description with [our template](.github/pull_request_template.md). Fill in every section; you may delete only the ones marked optional, and Architecture when the PR is not a feature.
 
@@ -48,8 +50,6 @@ Opening a PR fills the description with [our template](.github/pull_request_temp
 A release PR (titled `chore(release): ...`) needs only What, Why, User-visible changes, and the automated test status table.
 
 The `PR lint` check ([pr-lint.mjs](.github/scripts/pr-lint.mjs)) runs on every non-draft PR, comments what is missing, and fails until it is fixed. It checks that each required section is present and filled in, not left with the template's placeholders. It verifies presence, not truth: a reviewer still confirms the manual log and screenshots are real and the ticked invariants hold. Keep prose em-dash-free (use colons, commas, or parentheses).
-
-s hold. Keep prose em-dash-free (use colons, commas, or parentheses).
 
 ## Contributor License Agreement
 
