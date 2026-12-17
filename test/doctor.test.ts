@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -267,6 +268,45 @@ describe('copperhead doctor', () => {
     }
   });
 
+  it('fails Cursor preflight when agent is absent from PATH', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({ repoRoot: repo, model: 'cursor', deps: deps({ env: { PATH: repo } }) });
+      expect(r.ok).toBe(false);
+      expect(r.checks.find((c) => c.name === 'provider')).toMatchObject({
+        status: 'fail',
+        hint: expect.stringContaining('COPPERHEAD_CURSOR_PATH'),
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    { file: 'agent', override: undefined, status: 'info' },
+    { file: 'cursor agent', override: './cursor agent', status: 'info' },
+    { file: 'agent', override: './missing', status: 'fail' },
+    { file: 'cursor-agent', override: 'cursor-agent', status: 'info' },
+  ])('checks Cursor without running it (installed $file, override $override)', async ({ file, override, status }) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const windows = process.platform === 'win32';
+      const launcher = path.join(repo, windows ? file + '.cmd' : file);
+      await writeFile(launcher, windows ? '@echo ran > "%~f0.ran"\r\n' : '#!/bin/sh\necho ran > "$0.ran"\n', { mode: 0o755 });
+      const env = {
+        PATH: repo,
+        COPPERHEAD_MODEL: 'cursor:gpt-5',
+        COPPERHEAD_CURSOR_PATH: override?.startsWith('./') ? path.join(repo, override) : override,
+      };
+      const r = await runDoctor({ repoRoot: repo, deps: deps({ env }) });
+      expect(r.checks.find((c) => c.name === 'provider')?.status).toBe(status);
+      expect(r.ok).toBe(status === 'info');
+      expect(existsSync(launcher + '.ran')).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('an old node major fails the node check', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
@@ -285,8 +325,8 @@ describe('copperhead doctor', () => {
     expect(checkCredential('o3', {}).status).toBe('fail');
     expect(checkCredential('codex:gpt-5', {}).status).toBe('info');
     expect(checkCredential('claude-code:opus', {}).status).toBe('info');
-    expect(checkCredential('cursor', {}).status).toBe('info');
-    expect(checkCredential('cursor:gpt-5', {}).status).toBe('info');
+    expect(checkCredential('cursor', { COPPERHEAD_CURSOR_PATH: process.execPath }).status).toBe('info');
+    expect(checkCredential('cursor:gpt-5', { COPPERHEAD_CURSOR_PATH: process.execPath }).status).toBe('info');
   });
 
   it('an empty saved-login override fails like makeProvider would, not info', () => {
