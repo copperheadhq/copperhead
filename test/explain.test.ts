@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { describe, it, expect, vi } from 'vitest';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
 import { explainQuery, formatExplain, runExplain } from '../src/commands/explain.js';
+import { runCheck } from '../src/commands/check.js';
+import { syncVerify } from '../src/commands/sync.js';
+import * as kicadCli from '../src/kicad/cli.js';
+import { saveConstraints } from '../src/memory/constraints.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -129,6 +133,70 @@ describe('explainQuery (schematic lookup)', () => {
       expect(miss.error).toMatch(/nothing named KEY_DAHX/);
       expect(miss.suggestions).toEqual(expect.arrayContaining(['KEY_DAH']));
     } finally {
+      await cleanup();
+    }
+  });
+
+  it('explains the selected pin function and enforces both forbidden names', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const erc = vi.spyOn(kicadCli, 'runErc').mockResolvedValue({ source: 'erc', ok: true, violations: [] });
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = (await readFile(sch, 'utf8'))
+        .replace(/(\(number "5" \(effects \(font \(size 1\.27 1\.27\)\)\)\))/, '$1 (alternate "UART_TX" output line)')
+        .replace(/(\(number "6" \(effects \(font \(size 1\.27 1\.27\)\)\)\))/, '$1 (alternate "UART_RX" input line)')
+        .replace(/(\(pin "5" \(uuid "[^"]+"\))\)/, '$1 (alternate "UART_TX"))');
+      await writeFile(sch, source);
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ schematic: 'hardware/open-key.kicad_sch', docs: 'docs/' }),
+      );
+
+      await saveConstraints(repo, {
+        'pins.forbidden_gpio14': { forbidden: ['GPIO14'], source: 'docs/SPEC.md', affects: ['U1'] },
+        'pins.forbidden_uart_tx': { forbidden: ['UART_TX'], source: 'docs/SPEC.md', affects: ['U1'] },
+      });
+      const sync = await syncVerify(repo);
+      expect(sync.violations.map((violation) => violation.description)).toEqual([
+        expect.stringContaining('U1 pin GPIO14 is connected to net KEY_DAH'),
+        expect.stringContaining('U1 pin UART_TX is connected to net KEY_DAH'),
+      ]);
+      const check = await runCheck(repo, () => {});
+      expect(check.constraints.ok).toBe(false);
+      expect(check.constraints.violations.map((violation) => violation.key)).toEqual([
+        'pins.forbidden_gpio14',
+        'pins.forbidden_uart_tx',
+      ]);
+
+      const selected = {
+        ok: true,
+        hit: { kind: 'pin', ref: 'U1', number: '5', name: 'UART_TX', net: 'KEY_DAH' },
+      };
+      expect(await explainQuery(repo, 'U1.5')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.UART_TX')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.GPIO14')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'UART_TX')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'GPIO14')).toMatchObject(selected);
+      expect(await explainQuery(repo, 'U1.6')).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', name: 'GPIO18' },
+      });
+      expect(await explainQuery(repo, 'U1.UART_RX')).toMatchObject({ ok: false });
+
+      // A library update can remove a function while the placed pin still selects it.
+      await writeFile(sch, source.replace(' (alternate "UART_TX" output line)', ''));
+      expect(await explainQuery(repo, 'U1.5')).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', name: 'GPIO14', net: 'KEY_DAH' },
+      });
+      expect(await explainQuery(repo, 'U1.UART_TX')).toMatchObject({ ok: false });
+      const afterLibraryUpdate = await runCheck(repo, () => {});
+      expect(afterLibraryUpdate.constraints.violations.map((violation) => violation.key)).toEqual([
+        'pins.forbidden_gpio14',
+      ]);
+    } finally {
+      erc.mockRestore();
       await cleanup();
     }
   });
