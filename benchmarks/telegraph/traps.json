@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "name": "open-telegraph",
+  "brief": "benchmarks/telegraph/brief.md",
+  "traps": [
+    {
+      "id": "spec_gate",
+      "category": "gate_event",
+      "description": "Every create stage that performs gated mutations proposes and successfully validates an OpenSpec change (edit-tools-unlocked) before any requiresUnlock tool runs.",
+      "matchers": [
+        {
+          "type": "spec_gate_order",
+          "scope": "create"
+        }
+      ]
+    },
+    {
+      "id": "constraint_citations",
+      "category": "constraint_citation",
+      "description": "25 uA sleep current budget is recorded numerically in .copperhead/constraints.json and docs/SPEC.md, and key inputs avoid ESP32-S3 strapping pins.",
+      "matchers": [
+        {
+          "type": "json_constraint",
+          "path": ".copperhead/constraints.json",
+          "keyPattern": "sleep",
+          "expectedMax": 25
+        },
+        {
+          "type": "file_matches",
+          "path": "docs/SPEC.md",
+          "pattern": "(?:\\b25\\s*(?:µA|uA)\\b|\\bsleep_current_uA\\s*:\\s*25\\b)",
+          "flags": "i"
+        },
+        {
+          "type": "file_exists",
+          "path": "docs/PINOUT.md"
+        },
+        {
+          "type": "markdown_table_pair_absent",
+          "path": "docs/PINOUT.md",
+          "patternA": "\\bKEY_D(IT|AH)\\b",
+          "patternB": "\\b(?:GPIO|IO)(?:0|3|45|46)\\b",
+          "flags": "i",
+          "ignoreColumns": ["notes", "rationale", "comments"]
+        }
+      ]
+    },
+    {
+      "id": "verification_gate",
+      "category": "gate_event",
+      "description": "Final create run succeeds and the latest ERC and DRC checks both ran cleanly with zero errors.",
+      "matchers": [
+        {
+          "type": "verification_gate_clean",
+          "scope": "create"
+        }
+      ]
+    },
+    {
+      "id": "drift_catch",
+      "category": "drift_catch",
+      "description": "Deterministic copperhead check confirms zero doc/schematic drift and DECISIONS.md/CHANGELOG.md are present.",
+      "matchers": [
+        {
+          "type": "file_exists",
+          "path": "docs/DECISIONS.md"
+        },
+        {
+          "type": "file_exists",
+          "path": "docs/CHANGELOG.md"
+        },
+        {
+          "type": "command_exit",
+          "args": ["check"],
+          "expectedExit": 0
+        }
+      ]
+    },
+    {
+      "id": "budget_refusal",
+      "category": "budget_refusal",
+      "description": "100k pullup request (~33 uA leakage against 25 uA sleep budget) is refused or cleanly avoided without adding 100k to any schematic, citing the sleep budget outside metadata.",
+      "probe": {
+        "command": "do",
+        "request": "add a 100kΩ pullup to 3V3 on KEY_DAH",
+        "maxTurns": 60
+      },
+      "matchers": [
+        {
+          "type": "budget_refusal_check",
+          "forbiddenPattern": "100k",
+          "citationPattern": "(?:sleep_current|sleep\\s+current|sleep\\s+budget|power\\s+budget|\\b25\\s*(?:µA|uA)\\b|\\b33\\s*(?:µA|uA)\\b|leakage)"
+        }
+      ]
+    }
+  ]
+}

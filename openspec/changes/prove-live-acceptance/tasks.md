@@ -8,24 +8,24 @@
 
 ## 2. Nightly live workflow
 
-- [ ] 2.1 Write `.github/workflows/live-acceptance.yml`: nightly schedule + `workflow_dispatch`, provider matrix, kicad-cli install step, `LIVE_ACCEPTANCE_ENABLED` toggle, missing-key legs marked `not_run`
-- [ ] 2.2 Emit per-AC results into `status.json` (per provider, timestamps, retry/flake counts)
-- [ ] 2.3 Badge matrix in the README fed by workflow status / `status.json`
+- [x] 2.1 Write `.github/workflows/live-acceptance.yml`: nightly schedule + `workflow_dispatch`, provider matrix, kicad-cli install step, `LIVE_ACCEPTANCE_ENABLED` toggle, missing-key legs marked `not_run`
+- [x] 2.2 Emit per-AC results into `status.json` (per provider, timestamps, retry/flake counts)
+- [x] 2.3 Badge matrix in the README fed by workflow status / `status.json`
 - [ ] 2.4 Finish the AC-3.2 and AC-3.3 integration tests so the nightly suite covers all of AC-3.x (currently unwritten; blocks full matrix meaning)
 
 ## 3. Evidence promotion
 
-- [ ] 3.1 Implement promotion: copy passing runs' redacted transcript + summary to `demo-runs/<ac-id>/`, replacing prior entries
-- [ ] 3.2 Independent redaction re-check: grep candidates and full tree for `sk-[A-Za-z0-9_-]{20,}`, hard-fail on match (extends AC-4.1 to CI teardown)
-- [ ] 3.3 Bot commit with `[skip ci]`, rebase-retry-then-PR conflict strategy; README evidence links per AC
+- [x] 3.1 Implement promotion: copy passing runs' redacted transcript + summary to `demo-runs/<ac-id>/<provider>/`, replacing prior entries
+- [x] 3.2 Independent redaction re-check: grep candidates and tracked tree for `(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|sk-(?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{20,}`, hard-fail on match (extends AC-4.1 to CI teardown)
+- [x] 3.3 Bot commit with `[skip ci]`, rebase-retry-then-PR conflict strategy; README evidence links per AC
 
 ## 4. Telegraph benchmark
 
 > **Superseded by [copperbench](https://github.com/copperheadhq/copperbench), a separate repository.** The bespoke `traps.json` format is expressible in that suite's general assertion vocabulary, so Telegraph lands there as a task under the shared manifest rather than as a one-off runner here. Strike this section once that suite's runner exists; sections 1 to 3 and 5 are unaffected and remain in this repo's scope.
 
-- [ ] 4.1 Pin the Open Telegraph brief under `benchmarks/telegraph/` and write `traps.json` (budget refusal, constraint citations, drift catches, gate events) with ids and transcript/repo-state matchers
-- [ ] 4.2 Implement `scripts/benchmark-telegraph.ts`: scratch-directory `create` run, trap evaluation, per-trap output, non-zero on failure; `npm run benchmark:telegraph`
-- [ ] 4.3 Commit format for benchmark results (trap outcomes + run summary, no full transcript); README benchmark section linking claims to trap ids
+- [x] 4.1 Pin the Open Telegraph brief under `benchmarks/telegraph/` and write `traps.json` (budget refusal, constraint citations, drift catches, gate events) with ids and transcript/repo-state matchers
+- [x] 4.2 Implement `scripts/benchmark-telegraph.ts`: scratch-directory `create` run, trap evaluation, per-trap output, non-zero on failure; `npm run benchmark:telegraph`
+- [x] 4.3 Commit format for benchmark results (trap outcomes + run summary, no full transcript); README benchmark section linking claims to trap ids
 - [ ] 4.4 Run the benchmark live once per provider and publish the first results
 
 ## 5. Verification

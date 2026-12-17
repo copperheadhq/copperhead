@@ -14,11 +14,11 @@ The repository SHALL run the key-gated AC-3.x integration suite on a nightly sch
 - **THEN** the other leg reports `not_run` in `status.json` and the badge, not a pass
 
 ### Requirement: Evidence promotion with redaction re-check
-A passing acceptance run SHALL have its redacted `transcript.jsonl` and `summary.md` committed under `demo-runs/<ac-id>/`, replacing the previous entry for that AC. Before committing, the workflow SHALL grep the candidate files and the full tree for `sk-[A-Za-z0-9_-]{20,}` and SHALL hard-fail the promotion on any match.
+A passing acceptance run SHALL have its redacted `transcript.jsonl` and `summary.md` committed under `demo-runs/<ac-id>/<provider>/`, replacing the previous entry for that AC and provider. Runs ending with `provider-error` SHALL NOT be promoted. Before committing, the workflow SHALL grep the candidate files and the tracked tree for `(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|sk-(?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{20,}` and SHALL hard-fail the promotion on any match.
 
 #### Scenario: Passing run is published
-- **WHEN** AC-3.4 passes in the nightly run
-- **THEN** `demo-runs/ac-3.4/` contains that run's transcript and summary, and the README's evidence link resolves to it
+- **WHEN** AC-3.4 passes in the nightly run for `openai`
+- **THEN** `demo-runs/ac-3.4/openai/` contains that run's transcript and summary, and the README's evidence link resolves to it
 
 #### Scenario: Redaction failure blocks publication
 - **WHEN** a candidate transcript contains a string matching the key pattern
