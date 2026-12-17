@@ -159,6 +159,15 @@ site ownership forbid redistributing it. The committed record
 (\`docs/parts.verification.json\`) cites these objects by hash, and
 \`parts verify --offline\` re-proves it from them. Gitignored.
 
+## datasheets/
+
+The local datasheet cache of \`fetch_datasheet\` (only when \`research.enabled\`
+is set): each PDF and its page-by-page text, named by the PDF's SHA-256. Never
+committed: vendor terms often restrict redistributing a datasheet. The
+committed index is \`docs/datasheets.json\`; citations name its ids, and
+\`check\` proves each quote against this cache. On a fresh clone, run
+\`copperhead datasheets fetch\` to refill it. Gitignored.
+
 ## cache/
 
 Library lookups (symbol pin tables, footprint pad sets) keyed by the library

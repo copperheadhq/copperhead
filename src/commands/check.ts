@@ -13,6 +13,7 @@ import { scoreFromGeometry, type ScoreReport } from '../kicad/score.js';
 import { checkLegibility, formatLegibility, LEGIBILITY_FAMILIES, type LegibilityFinding } from '../kicad/legibility.js';
 import { openspecValidate } from '../openspec/cli.js';
 import { staleFills, unfilledZones } from '../kicad/zones.js';
+import { checkCitations, formatCitations, type CitationReport } from '../research/citations.js';
 
 /**
  * `copperhead check` (alias `verify`): deterministic, zero LLM calls, CI-safe
@@ -51,6 +52,12 @@ export interface CheckResult {
   drift: { ok: boolean; mismatches: DriftMismatch[]; warning?: string; notes?: string[] };
   openspec: { ok: boolean; detail: string } | null;
   constraints: { ok: boolean; violations: ConstraintViolation[] };
+  /**
+   * Datasheet citations (add-part-research-tools D8), proven offline against
+   * the local cache. `checked: 0` when the repo has none. A citation whose
+   * datasheet is not cached locally is not checkable, never a failure.
+   */
+  citations: CitationReport;
   /**
    * Advisory at every severity (design C6): findings inform, the exit code
    * never depends on them, so existing repos gain information, not failures.
@@ -169,7 +176,11 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
     }
   }
 
+  const citations = await checkCitations(repoRoot, config.docs);
+  for (const line of formatCitations(citations)) log(line);
+
   const ok =
+    citations.ok &&
     (erc?.ok ?? true) &&
     boardMissing === null &&
     (drc?.ok ?? true) &&
@@ -188,6 +199,7 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
     drift: { ok: drift.length === 0, mismatches: drift, ...(driftWarning ? { warning: driftWarning } : {}), ...(driftNotes.length ? { notes: driftNotes } : {}) },
     openspec,
     constraints: { ok: constraintViolations.length === 0, violations: constraintViolations },
+    citations,
     legibility,
   };
 }

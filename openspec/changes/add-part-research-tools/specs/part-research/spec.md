@@ -55,11 +55,11 @@ With `research.enabled` true in `.copperhead/config.json`, the agent loop in `do
 
 ### Requirement: Citations are checked offline
 
-A citation SHALL be `{datasheet, page, quote}` naming a `docs/datasheets.json` entry, a 1-based page and a quote of at most 300 characters, normalised as web quotes are. A constraint's structured `source` and every entry of `docs/parts.citations.json` SHALL be checked by `check` without network: a dangling index id, a cached text whose hash differs from the index, or a quote not found on the cited page SHALL be an error naming the citing file and citation; a missing local cache SHALL make the citation "not checkable", listed and counted, never an error; a citation of a superseded entry SHALL be a warning. A plain-string `source` SHALL remain valid and unchecked.
+A citation SHALL be `{datasheet, page, quote}` naming a `docs/datasheets.json` entry, a 1-based page and a quote of at most 300 characters, normalised as web quotes are. A constraint's `citation` and every entry of `docs/parts.citations.json` SHALL be checked by `check` without network: a dangling index id, a cached text whose hash differs from the index, or a quote not found on the cited page SHALL be an error naming the citing file and citation; a missing local cache SHALL make the citation "not checkable", listed and counted, never an error; a citation of a superseded entry SHALL be a warning. A constraint without `citation` SHALL be checked as before.
 
 #### Scenario: Quote found
 
-- **WHEN** a constraint's `source` cites page 14 of a cached datasheet with a quote that is on page 14 of its extracted text
+- **WHEN** a constraint's `citation` names page 14 of a cached datasheet with a quote that is on page 14 of its extracted text
 - **THEN** `check` reports the citation valid
 
 #### Scenario: Quote on another page

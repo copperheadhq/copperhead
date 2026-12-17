@@ -91,7 +91,7 @@ A PDF over `research.maxPdfMB` (default 10) is refused, and the index records th
 
 ### D7. Reading: extracted text is the ground truth
 
-The agent reads the `.pdf.txt` with `read_file`; no fourth tool. Extraction is a pure-JS text extractor (no native dependency), and its name and version are in the index, so a citation can be re-checked with the same extractor.
+The agent reads the `.pdf.txt` with `read_file`; no fourth tool. Each page in it starts with a `[page N]` line and pages are separated by a form feed, so the agent sees page numbers to cite and the checker splits pages without guessing. Extraction is `pdf-text` version 1, built on unpdf (pdf.js, MIT, no native code, pinned), and its name and version are in the index, so a citation can be re-checked with the same extractor.
 
 Text extraction loses table structure, and providers that accept PDFs directly (Anthropic, OpenAI) read tables better. A provider-native "look at these pages" tool is deferred to a spike (task 1.3) because tool results that carry documents differ per provider. Whatever the agent reads with, a citation still has to be proven against the extracted text (D8). Native PDF input can help the agent find a value, never prove it.
 
@@ -101,7 +101,7 @@ A citation is `{datasheet: <index id>, page, quote}`, with `quote` at most 300 c
 
 Citations appear in two places:
 
-- A constraint's `source` in `.copperhead/constraints.json` (any constraint, not only sourcing: #232), as `{"source": {"datasheet": "...", "page": 14, "quote": "..."}}`. A plain-string `source` stays valid and is not checked, as today.
+- A constraint's `citation` in `.copperhead/constraints.json` (any constraint, not only sourcing: #232), beside its free-text `source`: `{"source": "TPS63020 datasheet", "citation": {"datasheet": "...", "page": 14, "quote": "..."}}`. `source` stays a string, as every reader of the registry expects; a constraint without `citation` is checked as before.
 - `docs/parts.citations.json`: `{citations: [{component, field, datasheet, page, quote}]}` for manifest spec fields, written by the agent in stage 3 or `do` beside the manifest. Kept out of the manifest so citing a value never changes the manifest's hash or its BOM.md render (the reason add-part-verification keeps its record out of the manifest).
 
 `check` (offline) checks every citation:
@@ -135,7 +135,7 @@ When a `search_parts` result informs a selection, the same turn writes `sourcing
 
 Added to `net.ts` beside `verification` and `web-evidence`, with the shared rules plus:
 
-- Hosts: the catalog and search API hosts are fixed in code (`api.search.brave.com`, the `jlcsearch` host, the jlcparts download host); datasheet hosts come from `research.allowHosts` (an exact host, or `*.<domain>` matching subdomains at a label boundary and never the domain itself) plus the host of a `datasheetUrl` returned by a supplier source in the same run.
+- Hosts: the catalog and search API hosts are fixed in code (`api.search.brave.com`, the `jlcsearch` host, the jlcparts download host); datasheet hosts come from `research.allowHosts` (an exact host, or `*.<domain>` matching subdomains at a label boundary and never the domain itself), or, when it is unset, from a shipped list of manufacturer and distributor hosts (`DEFAULT_DATASHEET_HOSTS` in `net.ts`), plus the host of a `datasheetUrl` returned by a supplier source in the same run. `robots.txt` is obeyed, as for the `web-evidence` profile.
 - Redirects followed up to 3 hops, every hop checked again (HTTPS, public address, allowlist).
 - Content types: JSON for catalog and search calls; `application/pdf` (sniffed, not trusted from the header) up to `maxPdfMB` for datasheets.
 - Budgets per run: `research.maxSearches` (default 30 `web_search` and `search_parts` calls together) and `research.maxDatasheets` (default 10). An exhausted budget makes the tool return an error saying so, and the run goes on.

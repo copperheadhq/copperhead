@@ -63,9 +63,41 @@ export function sanitizeRouterConfig(raw: unknown): RouterUserConfig | undefined
   return Object.keys(out).length ? out : undefined;
 }
 
+/**
+ * Optional `research` block (add-part-research-tools D2, D11). Absent or
+ * `enabled: false` means no research tool exists and nothing changes. Invalid
+ * values are dropped, so the defaults apply.
+ */
+export interface ResearchUserConfig {
+  enabled: boolean;
+  /** Datasheet hosts the `research` profile may fetch: exact, or `*.example.com`. Default: DEFAULT_DATASHEET_HOSTS. */
+  allowHosts?: string[];
+  /** Largest datasheet PDF fetched, in MB (default 10, at most 32). */
+  maxPdfMB?: number;
+  /** Most `fetch_datasheet` calls in one run (default 10). */
+  maxDatasheets?: number;
+}
+
+/** Keep only the well-formed `research` keys. */
+export function sanitizeResearchConfig(raw: unknown): ResearchUserConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const hosts = Array.isArray(r.allowHosts)
+    ? r.allowHosts.filter((h): h is string => typeof h === 'string' && /^(\*\.)?[a-z0-9.-]+$/i.test(h.trim())).map((h) => h.trim().toLowerCase())
+    : undefined;
+  return {
+    enabled: r.enabled === true,
+    ...(hosts && hosts.length ? { allowHosts: hosts } : {}),
+    ...(typeof r.maxPdfMB === 'number' && r.maxPdfMB > 0 && r.maxPdfMB <= 32 ? { maxPdfMB: r.maxPdfMB } : {}),
+    ...(Number.isInteger(r.maxDatasheets) && (r.maxDatasheets as number) > 0 ? { maxDatasheets: r.maxDatasheets as number } : {}),
+  };
+}
+
 export interface CopperheadConfig {
   schematic: string | null;
   board: string | null;
+  /** Agent research tools (add-part-research-tools); absent means off. */
+  research?: ResearchUserConfig;
   /** The layout-draft board router (add-autoroute-stage). */
   router?: RouterUserConfig;
   /** Schematic legibility checker thresholds and severity overrides. */
@@ -215,6 +247,7 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
     ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
+    ...(sanitizeResearchConfig(raw.research) ? { research: sanitizeResearchConfig(raw.research)! } : {}),
   };
 }
 

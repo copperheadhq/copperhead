@@ -849,6 +849,29 @@ partsCmd
     process.stdout.write(manifestSchemaText());
   });
 
+const datasheetsCmd = program
+  .command('datasheets')
+  .description('the datasheet index (docs/datasheets.json) and its local, gitignored cache (.copperhead/datasheets/)');
+
+datasheetsCmd
+  .command('fetch [ids...]')
+  .description('refill the local datasheet cache from docs/datasheets.json (all entries, or the named ids), so `check` can prove citations; networked, no LLM')
+  .action(async (ids: string[]) => {
+    const repo = repoOf(program.opts());
+    try {
+      const config = await loadConfig(repo);
+      const { refetchDatasheets } = await import('./research/datasheets.js');
+      const lines = await refetchDatasheets(repo, config.docs, ids ?? [], { ...(config.research ? { research: config.research } : {}) });
+      if (program.opts().json) console.log(JSON.stringify(lines, null, 2));
+      else if (!lines.length) console.log(`no datasheets indexed in ${config.docs}datasheets.json`);
+      else for (const l of lines) console.log(`${l.id}: ${l.result} (${l.detail})`);
+      process.exit(lines.some((l) => l.result === 'failed' || l.result === 'changed') ? 1 : 0);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+
 program.parseAsync().catch((err: Error) => {
   console.error(err.message);
   process.exit(1);

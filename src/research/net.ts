@@ -13,9 +13,12 @@
  * `Retry-After` honoured and the jitter RNG injected, and a URL that carries a
  * configured credential never sent.
  *
- * This file holds the `web-evidence` profile (D25): the only profile that
- * fetches a URL it did not build. The `verification` profile for the supplier
- * APIs (fixed hosts, redirects refused, JSON only) lands with the sources.
+ * This file holds the `web-evidence` profile (D25), which fetches pages a
+ * finder proposed, and the `research` profile (add-part-research-tools D11),
+ * which fetches datasheet PDFs from allowlisted hosts. Both run through one
+ * class with the shared rules; a profile only names its limits. The
+ * `verification` profile for the supplier APIs (fixed hosts, redirects
+ * refused, JSON only) lands with the sources.
  *
  * DNS rebinding between the check and the connect is a residual risk the
  * design accepts (D13): pinning the address would need `undici` as a dependency.
@@ -207,6 +210,8 @@ async function defaultResolve(host: string): Promise<string[]> {
 
 /** The `web-evidence` profile's settings (D25). Every number has a ceiling the profile cannot pass. */
 export interface WebEvidenceOptions extends NetDeps {
+  /** The profile's limits; default the `web-evidence` profile. */
+  profile?: ProfileSpec;
   /** When set, only these hosts (exact or `*.example.com`) may be fetched (`verify.web.allowHosts`). */
   allowHosts?: readonly string[];
   /** Hosts never fetched, on top of the built-in denylist (`verify.web.denyHosts`). */
@@ -221,14 +226,58 @@ export interface WebEvidenceOptions extends NetDeps {
   retries?: number;
 }
 
-const WEB_EVIDENCE = {
+/** What a profile may fetch. The shared rules are not here: a profile cannot loosen them. */
+export interface ProfileSpec {
+  name: string;
+  /** Body cap; never above the hard cap of every profile. */
+  maxBytes: number;
+  maxRedirects: number;
+  perHostIntervalMs: number;
+  accept: string;
+  contentTypes: readonly string[];
+  /** The config keys that name this profile's allowlist and denylist, for refusal messages. */
+  allowKey: string;
+  denyKey: string;
+}
+
+const WEB_EVIDENCE: ProfileSpec = {
   name: 'web-evidence',
   maxBytes: 10 * 1024 * 1024,
   maxRedirects: 3,
   perHostIntervalMs: 1000,
   accept: 'text/html, application/xhtml+xml, text/plain, application/pdf;q=0.9',
   contentTypes: ['text/html', 'application/xhtml+xml', 'text/plain', 'application/pdf'],
-} as const;
+  allowKey: 'verify.web.allowHosts',
+  denyKey: 'verify.web.denyHosts',
+};
+
+/**
+ * Datasheet hosts the `research` profile may fetch when `research.allowHosts`
+ * is not set: manufacturers and distributors that publish datasheet PDFs.
+ * Subdomains only (`*.ti.com` matches `www.ti.com`, never `ti.com` or
+ * `notti.com`), the matching rule of `hostMatches`.
+ */
+export const DEFAULT_DATASHEET_HOSTS: readonly string[] = [
+  '*.ti.com', '*.st.com', '*.analog.com', '*.microchip.com', '*.nxp.com', '*.infineon.com', '*.onsemi.com',
+  '*.renesas.com', '*.espressif.com', '*.nordicsemi.com', '*.silabs.com', '*.diodes.com', '*.vishay.com',
+  '*.rohm.com', '*.murata.com', '*.tdk.com', '*.kemet.com', '*.yageo.com', '*.samsungsem.com', '*.littelfuse.com',
+  '*.bourns.com', '*.molex.com', '*.te.com', '*.wurth-elektronik.com', '*.we-online.com', '*.lcsc.com',
+  '*.szlcsc.com', '*.digikey.com', '*.mouser.com',
+];
+
+/** The `research` profile (add-part-research-tools D11): datasheet PDFs only, up to `maxPdfMB`. */
+export function researchProfile(maxPdfMB = 10): ProfileSpec {
+  return {
+    name: 'research',
+    maxBytes: Math.round(Math.min(Math.max(maxPdfMB, 0.001), 32) * 1024 * 1024),
+    maxRedirects: 3,
+    perHostIntervalMs: 1000,
+    accept: 'application/pdf',
+    contentTypes: ['application/pdf', 'application/octet-stream'],
+    allowKey: 'research.allowHosts',
+    denyKey: 'research.denyHosts',
+  };
+}
 
 /** Thrown inside an attempt so withRetry sees the status and the headers (for Retry-After). */
 class RetryableStatus extends Error {
@@ -285,8 +334,10 @@ export class WebEvidenceRun {
   private readonly hostQueue = new Map<string, Promise<void>>();
   private readonly lastStart = new Map<string, number>();
   private readonly robotsCache = new Map<string, Promise<RobotsRules>>();
+  private readonly profile: ProfileSpec;
 
   constructor(opts: WebEvidenceOptions = {}) {
+    this.profile = opts.profile ?? WEB_EVIDENCE;
     this.transport = opts.transport ?? ((url, init) => fetch(url, init));
     this.resolve = opts.resolve ?? defaultResolve;
     this.now = opts.now ?? Date.now;
@@ -339,9 +390,9 @@ export class WebEvidenceRun {
     }
     const why = denied(url);
     if (why) return { ok: false, detail: `denied: ${why}` };
-    if (this.denyHosts.some((p) => hostMatches(p, url.hostname))) return { ok: false, detail: `denied by verify.web.denyHosts: ${url.hostname}` };
+    if (this.denyHosts.some((p) => hostMatches(p, url.hostname))) return { ok: false, detail: `denied by ${this.profile.denyKey}: ${url.hostname}` };
     if (this.allowHosts && !this.allowHosts.some((p) => hostMatches(p, url.hostname))) {
-      return { ok: false, detail: `${url.hostname} is not in verify.web.allowHosts` };
+      return { ok: false, detail: `${url.hostname} is not in ${this.profile.allowKey}` };
     }
     return { ok: true, url };
   }
@@ -364,11 +415,11 @@ export class WebEvidenceRun {
         if (!(await this.robotsAllow(current))) {
           throw new Refusal('robots-disallowed', `${current.hostname}'s robots.txt disallows ${current.pathname} for ${ROBOTS_TOKEN}`);
         }
-        const res = await this.request(current, WEB_EVIDENCE.maxBytes);
+        const res = await this.request(current, this.profile.maxBytes);
         if (res.status >= 300 && res.status < 400 && res.headers.get('location') !== null) {
           await res.body?.cancel().catch(() => undefined);
-          if (hop >= WEB_EVIDENCE.maxRedirects) {
-            throw new Refusal('url-refused', `more than ${WEB_EVIDENCE.maxRedirects} redirects`, res.status);
+          if (hop >= this.profile.maxRedirects) {
+            throw new Refusal('url-refused', `more than ${this.profile.maxRedirects} redirects`, res.status);
           }
           const next = this.checkUrl(new URL(res.headers.get('location')!, current).href);
           if (!next.ok) throw new Refusal('url-refused', `redirect refused: ${next.detail}`, res.status);
@@ -378,11 +429,11 @@ export class WebEvidenceRun {
         }
         const ok = res.status >= 200 && res.status < 300;
         const contentType = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-        if (ok && !(WEB_EVIDENCE.contentTypes as readonly string[]).includes(contentType)) {
+        if (ok && !(this.profile.contentTypes).includes(contentType)) {
           await res.body?.cancel().catch(() => undefined);
-          throw new Refusal('unreadable', `content type ${contentType || '(none)'} is not HTML, plain text or PDF`, res.status);
+          throw new Refusal('unreadable', `content type ${contentType || '(none)'} is not one the ${this.profile.name} profile reads (${this.profile.contentTypes.join(', ')})`, res.status);
         }
-        const body = await this.readCapped(res, WEB_EVIDENCE.maxBytes);
+        const body = await this.readCapped(res, this.profile.maxBytes);
         const headers: Record<string, string> = {};
         res.headers.forEach((v, k) => {
           headers[k.toLowerCase()] = v;
@@ -439,7 +490,7 @@ export class WebEvidenceRun {
     try {
       const last = this.lastStart.get(host);
       if (last !== undefined) {
-        const wait = last + WEB_EVIDENCE.perHostIntervalMs - this.now();
+        const wait = last + this.profile.perHostIntervalMs - this.now();
         if (wait > 0) await this.sleep(wait);
       }
       this.lastStart.set(host, this.now());
@@ -465,7 +516,7 @@ export class WebEvidenceRun {
           method: 'GET',
           redirect: 'manual',
           credentials: 'omit',
-          headers: { 'user-agent': USER_AGENT, accept: WEB_EVIDENCE.accept },
+          headers: { 'user-agent': USER_AGENT, accept: this.profile.accept },
           signal,
         });
         const declared = Number(res.headers.get('content-length'));
@@ -538,10 +589,10 @@ export class WebEvidenceRun {
       for (let hop = 0; ; hop++) {
         await this.assertPublic(current);
         // The declared-length cap is the page cap: a robots.txt past 500 KiB is truncated, not refused.
-        const res = await this.request(current, WEB_EVIDENCE.maxBytes);
+        const res = await this.request(current, this.profile.maxBytes);
         if (res.status >= 300 && res.status < 400 && res.headers.get('location') !== null) {
           await res.body?.cancel().catch(() => undefined);
-          if (hop >= WEB_EVIDENCE.maxRedirects) return RobotsRules.allowAll(); // RFC 9309: too many redirects is "unavailable"
+          if (hop >= this.profile.maxRedirects) return RobotsRules.allowAll(); // RFC 9309: too many redirects is "unavailable"
           const next = this.checkUrl(new URL(res.headers.get('location')!, current).href);
           if (!next.ok) return RobotsRules.disallowAll();
           current = next.url;

@@ -25,8 +25,12 @@ import { PreflightError } from './preflight.js';
  * `.copperhead/evidence/` is the local store of fetched pages and supplier
  * responses (add-part-verification D9): their terms forbid or do not license
  * redistribution, so it never reaches git.
+ *
+ * `.copperhead/datasheets/` is the local datasheet cache (add-part-research-tools
+ * D6): vendor terms often restrict redistributing a datasheet, so only the
+ * index (`docs/datasheets.json`) is committed.
  */
-export const GIT_ADD_EXCLUDES = ['.history/', '.copperhead/runs/', '.copperhead/evidence/', '.env'];
+export const GIT_ADD_EXCLUDES = ['.history/', '.copperhead/runs/', '.copperhead/evidence/', '.copperhead/datasheets/', '.env'];
 
 /**
  * Ensure the repo's root .gitignore lists each entry, appending only the

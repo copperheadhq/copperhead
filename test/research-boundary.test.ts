@@ -82,7 +82,8 @@ const BANNED = (f: string) => {
     r === 'src/research/net.ts' ||
     r.startsWith('src/research/sources/') ||
     r === 'src/research/web/finder.ts' ||
-    r === 'src/research/web/checker.ts'
+    r === 'src/research/web/checker.ts' ||
+    r === 'src/research/datasheets.ts'
   );
 };
 
@@ -104,6 +105,10 @@ describe('one egress module', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('the datasheet fetcher does reach net.ts (the ban on it is not vacuous)', () => {
+    expect([...reachable([path.join(SRC, 'research', 'datasheets.ts')]).keys()].some((f) => rel(f).split(path.sep).join('/') === 'src/research/net.ts')).toBe(true);
+  });
+
   it('the checker does reach net.ts (the ban on it is not vacuous)', () => {
     expect([...reachable([path.join(SRC, 'research', 'web', 'checker.ts')]).keys()].some(BANNED)).toBe(true);
   });
@@ -123,7 +128,11 @@ describe('network code is unreachable from the offline paths', () => {
 
   it('the offline modules (evidence store, extractor, labels, proofs) reach no network code', () => {
     // these are what `parts verify --offline` and `check` will import to replay web evidence
-    const roots = ['research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts'].map((f) => path.join(SRC, f));
+    const roots = [
+      'research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts',
+      // add-part-research-tools: what `check` imports to prove datasheet citations
+      'research/citations.ts', 'research/datasheet-index.ts', 'research/pdf.ts',
+    ].map((f) => path.join(SRC, f));
     const hits = [...reachable(roots).keys()].filter(BANNED).map(rel);
     expect(hits).toEqual([]);
   });
