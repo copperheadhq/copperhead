@@ -301,7 +301,7 @@ copperhead skill run <name> [--scope power|all] [--model …]
 
 copperhead check          (alias: copperhead verify)
     Run ERC + DRC + doc-drift check; exit non-zero on violations.
-    No LLM calls. Usable as CI step / pre-commit hook.
+    No LLM calls. Usable as CI step / pre-commit hook (shipped GitHub Action wrapper: AC-2.7).
 
 copperhead sync [--dry-run]
     Verify the entire design state for inconsistencies — doc tables vs
@@ -517,7 +517,7 @@ Acceptance: type "add a second RGB LED on an RTC-capable pin" → watch schemati
 
 ## 8. Phase 3 — Integrations (post-hackathon roadmap; document, don't build)
 
-- **CI**: GitHub Action running `copperhead check` (ERC + DRC + drift) with a badge — hardware repos get a green check like software
+- **CI**: GitHub Action running `copperhead check` with status badge — hardware repos get a green check like software
 - **Simulation checkers**: ngspice (analog sanity), openEMS (EMC) as additional verify tools — architecture is checker-agnostic
 - **KiCad plugin**: chat panel inside KiCad via the IPC API — the full-Cursor endgame
 - **Part data**: live availability/pricing (Octopart/JLC), so "sourceable" becomes a checked constraint

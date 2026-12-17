@@ -11,6 +11,8 @@ documentation:
 'area:ci':
   - changed-files:
       - any-glob-to-any-file:
+          - 'action.yml'
+          - 'scripts/github-action-check.*'
           - '.github/workflows/**'
           - '.github/labeler.yml'
 
