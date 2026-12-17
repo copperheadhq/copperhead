@@ -91,3 +91,14 @@ Edits to `.kicad_sch`/`.kicad_pcb` SHALL be anchored text replacements on the s-
 #### Scenario: Add part with library discipline (AC-3.3)
 - **WHEN** `do "add a second RGB LED"` completes
 - **THEN** a new symbol exists with a unique refdes, a valid footprint from the existing library set, and a net connected to a real GPIO, and BOM.md gains a row flagged `UNVERIFIED` with a one-line rationale, with ERC exiting 0
+
+### Requirement: Tool result lines tell the truth
+The run output SHALL show why `finish` could not finish, and SHALL NOT mark a tool call as successful when it did nothing.
+
+#### Scenario: finish lists its reasons
+- **WHEN** `finish` is answered with `cannot finish yet`
+- **THEN** every reason is printed under the tool line, and the text sent to the model is unchanged
+
+#### Scenario: validate_change before a proposal
+- **WHEN** `validate_change` is called before `propose_change`
+- **THEN** the call is recorded as refused and its line carries no success mark
