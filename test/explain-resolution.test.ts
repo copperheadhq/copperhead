@@ -91,6 +91,16 @@ describe('explainQuery resolution order', () => {
     expect(res.error).toBe('no pin 7 on R1 (pins: 1, 2)');
   });
 
+  it.each(['R10001', 'I2C1', 'LED_RST101', 'Solarpower1'])('resolves pin queries for the actual schematic reference %s', async (ref) => {
+    reader.symbols = [sym(ref)];
+    reader.pins = [pin(ref, '1', 'DATA', 'SIGNAL')];
+
+    const byNumber = await explainQuery(repo, `${ref}.1`);
+    expect(byNumber).toMatchObject({ ok: true, hit: { kind: 'pin', ref, number: '1', net: 'SIGNAL' } });
+    const byName = await explainQuery(repo, `${ref.toLowerCase()}.data`);
+    expect(byName).toMatchObject({ ok: true, hit: { kind: 'pin', ref, number: '1', net: 'SIGNAL' } });
+  });
+
   it('never says "nothing named" for a pin name repeated on one part', async () => {
     reader.symbols = [sym('J1')];
     reader.pins = [pin('J1', 'S1', 'SHIELD', 'GND'), pin('J1', 'S2', 'SHIELD', 'GND'), pin('J1', 'A4', 'VBUS', 'VBUS')];

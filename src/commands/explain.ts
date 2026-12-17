@@ -76,7 +76,9 @@ export interface ExplainFailure {
 
 export type ExplainResult = ExplainSuccess | ExplainFailure;
 
-const PIN_QUERY = /^([A-Za-z]{1,6}\d{1,4}[A-Za-z]?)\.(.+)$/;
+// Keep the familiar missing-part diagnostic for conventional REF.PIN typos.
+// The schematic, not this pattern, determines which real references are valid.
+const CONVENTIONAL_PIN_QUERY = /^[A-Za-z]{1,6}\d{1,4}[A-Za-z]?\..+$/;
 
 function eq(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
@@ -241,12 +243,12 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
   // REF.PIN is tried first, but a miss falls through to the refdes, net, and
   // pin-name steps so dotted net names like VDD1.8 still resolve.
   let pinError: string | null = null;
-  const pinMatch = PIN_QUERY.exec(q);
-  if (pinMatch) {
-    const ref = pinMatch[1]!;
-    const pinTok = pinMatch[2]!;
+  const separator = q.indexOf('.');
+  if (separator > 0 && separator < q.length - 1) {
+    const ref = q.slice(0, separator);
+    const pinTok = q.slice(separator + 1);
     if (!symOf(ref)) {
-      pinError = `no part ${ref}`;
+      if (CONVENTIONAL_PIN_QUERY.test(q)) pinError = `no part ${ref}`;
     } else {
       const onRef = pins.filter((p) => eq(p.ref, ref));
       const byNumber = onRef.find((p) => eq(p.pinNumber, pinTok));
