@@ -553,6 +553,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-17.4** `--json explain GND` is parseable with `ok: true` and `hit.kind === "net"`.
 - **AC-17.5** An unknown query exits 1 and suggests nearby names when they exist.
 - **AC-17.6** A dotted net such as `VDD1.8` resolves as a net when no part `VDD1` exists, and a pin name repeated on one part fails with "use REF.PIN" instead of "nothing named".
+- **AC-17.7** A name that starts with a single dash (`explain -5V`, `explain -VBAT`) is looked up as the name, with or without a `--` before it, and `--json`, `--plain` and `--repo` still work on either side of it; `-h`, `-V` and a word that starts with `--` are still read as options.
 
 ### AC-20 · PCB layout records and change views (change: add-pcb-ir)
 

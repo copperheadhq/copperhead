@@ -24,7 +24,14 @@ import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
 import { loadEnvFile } from './util/env.js';
-import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProviderFactory } from './util/cli-args.js';
+import {
+  budgetExtraTurns,
+  budgetPromptText,
+  explainArgv,
+  parseMaxTurns,
+  repoOf,
+  reviewProviderFactory,
+} from './util/cli-args.js';
 
 // Read .env from the working directory before any command resolves a model or a
 // provider. Loaded here rather than per-command so `check` behaves identically,
@@ -203,7 +210,8 @@ program
 program
   .command('explain')
   .description('look up a refdes, net, or pin in the schematic and docs; no LLM, no network')
-  .argument('<query>', 'refdes (U1), net (GND), or pin (U1.GPIO14 / R2.1)')
+  // a name may start with a dash (the net -5V): explainArgv handles that before commander reads the words
+  .argument('<query>', 'refdes (U1), net (GND, -5V), or pin (U1.GPIO14 / R2.1)')
   .action(async (query: string) => {
     const repo = repoOf(program.opts());
     const json = Boolean(program.opts().json);
@@ -732,7 +740,7 @@ exportCmd
     }
   });
 
-program.parseAsync().catch((err: Error) => {
+program.parseAsync(explainArgv(process.argv, program.options)).catch((err: Error) => {
   console.error(err.message);
   process.exit(1);
 });

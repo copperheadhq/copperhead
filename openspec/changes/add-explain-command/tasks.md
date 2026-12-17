@@ -11,6 +11,7 @@
 - [x] 2.1 Add `copperhead explain <query>` (LLM-free, network-free, no kicad-cli probe)
 - [x] 2.2 Add `/explain` to the REPL inspect commands, passing through args
 - [x] 2.3 `--json` emits the structured result; unknown queries exit 1 with suggestions
+- [x] 2.4 A name that starts with a dash (`-5V`) is the query, not an unknown option; `-h`, `-V`, `--` and `--long` options keep their meaning
 
 ## 3. Tests and docs
 
