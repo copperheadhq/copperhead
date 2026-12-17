@@ -544,6 +544,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-2.4** `--json` emits machine-readable results (parseable, stable keys).
 - **AC-2.5** Runs in < 60 s on the fixture.
 - **AC-2.7 (configured board absent)** When the configured PCB path is missing, `check` names the path and exits 1. The JSON result has `ok: false`, `drc: null`, and the path in `boardMissing`. With no board configured, DRC is skipped, `boardMissing` is null, and the other checks determine the exit code.
+- **AC-2.8** If the schematic has pins and `PINOUT.md` has a table with `Refdes`, `Pin`, and `Net` columns but no rows with both a reference and a pin number, drift verification reports one `PINOUT.md` mismatch. A partial table with valid assignments can pass.
 
 ### AC-17 · `copperhead explain`
 
