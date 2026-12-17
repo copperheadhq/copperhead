@@ -224,8 +224,13 @@ class UnionFind {
   }
 }
 
-function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol; mirror: 'x' | 'y' | null }[] {
-  const out: { node: SexpNode[]; sym: SchematicSymbol; mirror: 'x' | 'y' | null }[] = [];
+function symbolsOf(sheet: ParsedSheet): {
+  node: SexpNode[];
+  sym: SchematicSymbol;
+  embeddedLibName: string;
+  mirror: 'x' | 'y' | null;
+}[] {
+  const out: ReturnType<typeof symbolsOf> = [];
   for (const s of children(sheet.root, 'symbol')) {
     const libId = atomAt(child(s, 'lib_id'), 1);
     if (!libId) continue; // lib_symbols entries have no lib_id child
@@ -233,6 +238,7 @@ function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol
     const mirrorAtom = atomAt(child(s, 'mirror'), 1);
     out.push({
       node: s,
+      embeddedLibName: atomAt(child(s, 'lib_name'), 1) || libId,
       mirror: mirrorAtom === 'x' || mirrorAtom === 'y' ? mirrorAtom : null,
       sym: {
         ref: property(s, 'Reference') ?? '?',
@@ -253,33 +259,27 @@ function symbolsOf(sheet: ParsedSheet): { node: SexpNode[]; sym: SchematicSymbol
   return out;
 }
 
-function collectPowerSymbols(sheets: ParsedSheet[]): Set<string> {
+function powerSymbolsOf(root: SexpNode[]): Set<string> {
   const set = new Set<string>();
-  for (const sheet of sheets) {
-    const libs = child(sheet.root, 'lib_symbols');
-    if (!libs) continue;
-    for (const sym of children(libs, 'symbol')) {
-      const name = atomAt(sym, 1);
-      const p = child(sym, 'power');
-      if (name && p !== undefined && atomAt(p, 1) !== 'no') {
-        set.add(name);
-      }
-    }
+  for (const sym of children(child(root, 'lib_symbols') ?? [], 'symbol')) {
+    const name = atomAt(sym, 1);
+    const p = child(sym, 'power');
+    if (name && p !== undefined && atomAt(p, 1) !== 'no') set.add(name);
   }
   return set;
 }
 
-const isPowerSymbol = (libId: string, powerSyms: Set<string>): boolean =>
-  libId.startsWith('power:') || powerSyms.has(libId);
+const isPowerSymbol = (libId: string, embeddedLibName: string, powerSyms: Set<string>): boolean =>
+  libId.startsWith('power:') || powerSyms.has(embeddedLibName);
 
 /** One row per real component (power symbols excluded), across all sheets. */
 export async function listSymbols(rootSch: string): Promise<SchematicSymbol[]> {
   const sheets = await loadSheets(rootSch);
-  const powerSyms = collectPowerSymbols(sheets);
   const out: SchematicSymbol[] = [];
   for (const sheet of sheets) {
-    for (const { sym } of symbolsOf(sheet)) {
-      if (!isPowerSymbol(sym.libId, powerSyms)) out.push(sym);
+    const powerSyms = powerSymbolsOf(sheet.root);
+    for (const { sym, embeddedLibName } of symbolsOf(sheet)) {
+      if (!isPowerSymbol(sym.libId, embeddedLibName, powerSyms)) out.push(sym);
     }
   }
   return out.sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
@@ -288,7 +288,6 @@ export async function listSymbols(rootSch: string): Promise<SchematicSymbol[]> {
 /** All net names visible via labels and power symbols, across all sheets. */
 export async function listNets(rootSch: string): Promise<string[]> {
   const sheets = await loadSheets(rootSch);
-  const powerSyms = collectPowerSymbols(sheets);
   const names = new Set<string>();
   for (const sheet of sheets) {
     for (const kind of ['label', 'global_label', 'hierarchical_label']) {
@@ -297,8 +296,9 @@ export async function listNets(rootSch: string): Promise<string[]> {
         if (name) names.add(name);
       }
     }
-    for (const { sym } of symbolsOf(sheet)) {
-      if (isPowerSymbol(sym.libId, powerSyms)) names.add(sym.value);
+    const powerSyms = powerSymbolsOf(sheet.root);
+    for (const { sym, embeddedLibName } of symbolsOf(sheet)) {
+      if (isPowerSymbol(sym.libId, embeddedLibName, powerSyms)) names.add(sym.value);
     }
   }
   return [...names].sort();
@@ -368,6 +368,8 @@ export interface RectItem {
 export interface PlacedSymbolGeom {
   ref: string;
   libId: string;
+  /** Key into this sheet's embedded symbol definitions. */
+  embeddedLibName?: string;
   value: string;
   at: { x: number; y: number; rot: number };
   mirror: 'x' | 'y' | null;
@@ -528,8 +530,8 @@ function textItemsOf(sym: SexpNode[], symRot = 0): TextItem[] {
  */
 export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[]> {
   const sheets = await loadSheets(rootSch);
-  const powerSyms = collectPowerSymbols(sheets);
   return sheets.map((sheet) => {
+    const powerSyms = powerSymbolsOf(sheet.root);
     const paperNode = child(sheet.root, 'paper');
     const paperName = atomAt(paperNode, 1) ?? null;
     const portrait = paperNode?.includes('portrait') ?? false;
@@ -599,13 +601,14 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
         portrait,
       },
       titleBlock: tb ? { title: tbField('title'), date: tbField('date'), rev: tbField('rev') } : null,
-      symbols: symbolsOf(sheet).map(({ sym, mirror, node }) => ({
+      symbols: symbolsOf(sheet).map(({ sym, embeddedLibName, mirror, node }) => ({
         ref: sym.ref,
         libId: sym.libId,
+        ...(embeddedLibName !== sym.libId ? { embeddedLibName } : {}),
         value: sym.value,
         at: sym.at,
         mirror,
-        isPower: isPowerSymbol(sym.libId, powerSyms),
+        isPower: isPowerSymbol(sym.libId, embeddedLibName, powerSyms),
         unit: sym.unit,
         props: textItemsOf(node, sym.at.rot),
       })),
@@ -627,9 +630,9 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
  */
 export async function pinNets(rootSch: string): Promise<PinNet[]> {
   const sheets = await loadSheets(rootSch);
-  const powerSyms = collectPowerSymbols(sheets);
   const out: PinNet[] = [];
   for (const sheet of sheets) {
+    const powerSyms = powerSymbolsOf(sheet.root);
     const pinDefs = libPinDefs(sheet.root);
     const uf = new UnionFind();
     const netNameAt = new Map<string, string>();
@@ -655,16 +658,16 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
     }
 
     const symPins: { sym: SchematicSymbol; pin: PinDef; k: string }[] = [];
-    for (const { sym, mirror } of symbolsOf(sheet)) {
+    for (const { sym, embeddedLibName, mirror } of symbolsOf(sheet)) {
       // a placed unit of a multi-unit symbol shows only its own unit's pins;
       // resolving the whole package at each instance would invent phantom
       // connection points at every other unit's coordinates
-      const defs = pinsOfUnit(pinDefs.get(sym.libId) ?? [], sym.unit);
+      const defs = pinsOfUnit(pinDefs.get(embeddedLibName) ?? [], sym.unit);
       for (const pin of defs) {
         const abs = pinAbsolute(sym.at, mirror, pin);
         const k = key(abs.x, abs.y);
         uf.find(k);
-        if (isPowerSymbol(sym.libId, powerSyms)) {
+        if (isPowerSymbol(sym.libId, embeddedLibName, powerSyms)) {
           netNameAt.set(k, sym.value);
         } else {
           symPins.push({ sym, pin, k });

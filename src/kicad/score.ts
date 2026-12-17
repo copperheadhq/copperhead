@@ -161,7 +161,7 @@ export function measureWiringStyle(sheets: SheetGeometry[]): WiringStyle {
     for (const w of sh.wires) union(key(w.x1, w.y1), key(w.x2, w.y2));
     const placed = sh.symbols.map((s) => ({
       s,
-      pins: pinsOfUnit(sh.libPins.get(s.libId) ?? [], s.unit).map((p) => pinAbsolute(s.at, s.mirror, p)),
+      pins: pinsOfUnit(sh.libPins.get(s.embeddedLibName ?? s.libId) ?? [], s.unit).map((p) => pinAbsolute(s.at, s.mirror, p)),
     }));
     for (const { pins } of placed) for (const p of pins) add(key(p.x, p.y));
     for (const l of sh.labels) add(key(l.x, l.y));
