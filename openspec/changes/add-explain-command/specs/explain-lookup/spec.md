@@ -28,6 +28,10 @@
 ### Requirement: Schematic is the source of truth
 A part hit SHALL include value, footprint, library id, sheet, and every pin with its net from the schematic. A net hit SHALL list attached pins. Doc rows from BOM.md and PINOUT.md, and other markdown mentions under `docs/`, MAY decorate the hit and SHALL NOT override schematic fields.
 
+#### Scenario: Connected pins on an unnamed net
+- **WHEN** the schematic connects two pins without a net name and either pin is shown in a pin or part hit
+- **THEN** the human output describes the pin as connected and unnamed, and the structured pin record has `net: null` and `unnamedConnection: true`
+
 #### Scenario: Part hit carries schematic pins
 - **WHEN** `U1` is explained after `copperhead init` on the open-key fixture
 - **THEN** the hit includes the ESP32-S3-MINI value and a GPIO14 pin on KEY_DAH

@@ -18,6 +18,7 @@ export interface ExplainPinRow {
   number: string;
   name: string;
   net: string | null;
+  unnamedConnection?: true;
 }
 
 export interface ExplainMention {
@@ -48,13 +49,10 @@ export interface ExplainNetHit {
   mentions: ExplainMention[];
 }
 
-export interface ExplainPinHit {
+export interface ExplainPinHit extends ExplainPinRow {
   kind: 'pin';
   query: string;
   ref: string;
-  number: string;
-  name: string;
-  net: string | null;
   part: { value: string; footprint: string; libId: string; sheet: string } | null;
   /** Other pin numbers on the same part that share this pin's name and net. */
   sharedWith?: string[];
@@ -142,7 +140,12 @@ function suggestionsFor(query: string, refs: string[], nets: string[]): string[]
 function pinsOf(ref: string, pins: PinNet[]): ExplainPinRow[] {
   return pins
     .filter((p) => eq(p.ref, ref))
-    .map((p) => ({ number: p.pinNumber, name: p.pinName, net: p.net }))
+    .map((p): ExplainPinRow => ({
+      number: p.pinNumber,
+      name: p.pinName,
+      net: p.net,
+      ...(p.unnamedConnection ? { unnamedConnection: true } : {}),
+    }))
     .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
 }
 
@@ -231,6 +234,7 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
         number: pin.pinNumber,
         name: pin.pinName,
         net: pin.net,
+        ...(pin.unnamedConnection ? { unnamedConnection: true } : {}),
         part: sym ? { value: sym.value, footprint: sym.footprint, libId: sym.libId, sheet: sym.sheet } : null,
         ...(sharedWith.length ? { sharedWith } : {}),
         mentions: await docs.mentionsOf(pin.net ?? mentionKey ?? `${pin.ref}.${pin.pinNumber}`),
@@ -299,9 +303,13 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
   return fail(pinError ?? `nothing named ${q} in the schematic`);
 }
 
+function unnamedPinStatus(pin: ExplainPinRow): string {
+  return pin.unnamedConnection ? '(connected, unnamed)' : '(unconnected)';
+}
+
 function pinLine(p: ExplainPinRow): string {
   const name = p.name && p.name !== '~' ? p.name : '—';
-  return `  ${p.number.padEnd(4)} ${name.padEnd(12)} ${p.net ?? dim('(unconnected)')}`;
+  return `  ${p.number.padEnd(4)} ${name.padEnd(12)} ${p.net ?? dim(unnamedPinStatus(p))}`;
 }
 
 /** Human-readable explanation. Color-safe: helpers no-op when color is off. */
@@ -349,7 +357,7 @@ export function formatExplain(result: ExplainResult): string {
   } else {
     const name = hit.name && hit.name !== '~' ? hit.name : '—';
     lines.push(`  ${copper(`${hit.ref}.${hit.number}`)}  ${name}`);
-    lines.push(dim(`  net  ${hit.net ?? '(unconnected)'}`));
+    lines.push(dim(`  net  ${hit.net ?? unnamedPinStatus(hit)}`));
     if (hit.sharedWith?.length) {
       lines.push(dim(`  also ${hit.ref} pin(s) ${hit.sharedWith.join(', ')} (same name, same net)`));
     }
