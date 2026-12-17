@@ -45,12 +45,17 @@ Source credentials SHALL be read only from env vars; tokens SHALL be held in mem
 
 ### Requirement: Secrets are redacted in logs and refused in evidence
 
-A secret SHALL be anything matching `sk-[A-Za-z0-9_-]+` or a token pattern, the value of any env var whose name ends in `_KEY`, `_SECRET` or `_TOKEN`, and the literal value of every credential a configured source or provider names. Before writing any evidence object, index line, verification record or other committed file, the bytes SHALL be scanned and a hit SHALL abort the write. Transcripts and run summaries SHALL instead have each secret replaced by a marker, and the write SHALL continue.
+A secret SHALL be anything matching `sk-[A-Za-z0-9_-]+` or a token pattern, the value (8 characters or longer) of any env var whose name ends in `_KEY`, `_SECRET` or `_TOKEN`, and the literal value of every credential a configured source or provider names. Before writing any evidence object, index line, verification record or other committed file, the bytes SHALL be scanned for configured values, token patterns and the strict `sk-` form (16 or more key characters including a digit), and a hit SHALL abort the write. Transcripts and run summaries SHALL instead have each secret replaced by a marker, and the write SHALL continue.
 
 #### Scenario: Secret in a response
 
 - **WHEN** a response body echoes the configured `LCSC_API_KEY` value
 - **THEN** the write is refused with an error naming the source, and nothing containing the value is on disk
+
+#### Scenario: A page with a Slovak language link is stored
+
+- **WHEN** a fetched page contains `hreflang="sk-SK"` and no configured credential or key-shaped token
+- **THEN** the page is stored as evidence and nothing is refused
 
 #### Scenario: A credential without a secret-looking name
 

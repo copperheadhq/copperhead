@@ -1,6 +1,6 @@
 # add-part-verification: Tasks
 
-Status (2026-12-09): planned, not started. Amended 2026-12-17 with the keyless web check (design D18 to D26, group 8), requested during review. Depends on add-structured-part-specs groups 5–8 and 10 (components, registry rules, comparator, MPN keys, manufacturer table, canonical hash).
+Status (2026-12-09): planned, not started. Amended 2026-12-17 with the keyless web check (design D18 to D26, group 8), requested during review. Step 1 of the web check (egress module with the shared rules and the `web-evidence` profile, evidence store, shared secret rules, reachability test) is implemented in its own PR; its findings refined D13, D14, D21 and D25 the same day. Depends on add-structured-part-specs groups 5–8 and 10 (components, registry rules, comparator, MPN keys, manufacturer table, canonical hash).
 
 ## 1. Spikes and prerequisites
 
@@ -12,7 +12,7 @@ Status (2026-12-09): planned, not started. Amended 2026-12-17 with the keyless w
 
 - [ ] 2.1 `src/research/net.ts` with named profiles (shared rules: HTTPS, private-address refusal, timeouts, streamed cap, retry; the research profile is add-part-research-tools task 1.2) and the `verification` profile: fixed host allowlist per source, `redirect: "manual"` refusal, private-address refusal after lookup, `AbortSignal.timeout`, streamed 5 MiB cap, JSON content-type check, per-source concurrency 1 and token bucket, retry through `util/retry.ts` with `Retry-After`, injected clock and RNG; tests against a local `http.createServer` (not-found, 429 with `Retry-After`, 5xx, timeout, oversized body, redirect, wrong content type)
 - [ ] 2.2 Reachability test: walk the import graph; fail if `net.ts` or `src/research/sources/` is reachable from `src/kicad/`, `src/memory/`, `check`, `export` or the other `parts` commands (they may import `record.ts` and `maps/`); existing no-fetch guards stay green
-- [ ] 2.3 `redact.ts`, the one rule set shared with add-part-research-tools: `sk-` and token patterns, values of `*_KEY`/`*_SECRET`/`*_TOKEN` env vars, literal values of every configured credential (including `*_ID` names); transcripts and summaries redact and continue, evidence, index, record and committed files fail closed; tests with a secret echoed in a body, a URL and a header, and `DIGIKEY_CLIENT_ID` in a transcript
+- [ ] 2.3 `redact.ts`, the one rule set shared with add-part-research-tools: `sk-` and token patterns (the strict `sk-` form for fail-closed writes, test: a page with `hreflang="sk-SK"` is stored), values of `*_KEY`/`*_SECRET`/`*_TOKEN` env vars (8 characters or longer, raw and JSON-escaped), literal values of every configured credential (including `*_ID` names); transcripts and summaries redact and continue, evidence, index, record and committed files fail closed; tests with a secret echoed in a body, a URL and a header, and `DIGIKEY_CLIENT_ID` in a transcript
 
 ## 3. Evidence and record (D5, D9, D10)
 
