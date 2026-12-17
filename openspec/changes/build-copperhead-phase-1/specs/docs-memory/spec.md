@@ -21,6 +21,11 @@
 - **WHEN** `init` runs on a repo with no `.kicad_sch`
 - **THEN** it exits non-zero with a clear message and no stack trace
 
+#### Scenario: Selected schematic cannot load (AC-1.8)
+- **WHEN** KiCad cannot load the schematic selected by `init`
+- **THEN** `init` exits non-zero and names the file before writing docs, config, or hooks, including on a forced re-run
+- **AND** a loadable schematic can be initialized before its ERC findings are resolved
+
 ### Requirement: `init` is idempotent and protects hand edits
 Re-running `init` SHALL exit 0 and change no hand-edited file; with modified docs and no `--force`, it SHALL refuse and list what it would overwrite.
 
