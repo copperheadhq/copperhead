@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
@@ -37,6 +38,88 @@ describe('sexp parser', () => {
     const r2 = new Map(pins.filter((p) => p.ref === 'R2').map((p) => [p.pinNumber, p.net]));
     expect(r2.get('1')).toBe('KEY_DAH');
     expect(r2.get('2')).toBe('GND');
+  });
+
+  it.each(['hide', '(hide yes)'])('names hidden power-input nets with %s', async (hidden) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+    try {
+      const source = (await readFile(sch, 'utf8')).replace(/\r\n/g, '\n')
+        .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO0"/, `(pin power_in $1 ${hidden}\n$2(name "GND"`)
+        .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO3"/, `(pin passive $1 ${hidden}\n$2(name "3V3"`)
+        .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO14"/, `(pin power_in $1 ${hidden}\n$2(name "VCC"`)
+        .replace(/^  \(no_connect \(at 127 (?:96\.52|99\.06)\) [^\n]+\n/gm, '');
+      await writeFile(sch, source);
+
+      const pins = new Map((await pinNets(sch)).map((pin) => [`${pin.ref}.${pin.pinNumber}`, pin.net]));
+      expect(pins.get('U1.3')).toBe('GND');
+      expect(pins.get('U1.4')).toBeNull();
+      expect(pins.get('U1.5')).toBe('KEY_DAH');
+      expect(pins.get('R2.1')).toBe('KEY_DAH');
+
+      const withoutLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\n/gms, '');
+      expect(withoutLabels).not.toContain('"KEY_DAH"');
+      await writeFile(sch, `${withoutLabels.slice(0, withoutLabels.lastIndexOf(')'))}
+        (wire (pts (xy 127 101.6) (xy 96.52 101.6)))
+        (wire (pts (xy 96.52 101.6) (xy 96.52 106.68)))
+      )`);
+      const wired = new Map((await pinNets(sch)).map((pin) => [`${pin.ref}.${pin.pinNumber}`, pin.net]));
+      expect(wired.get('U1.5')).toBe('VCC');
+      expect(wired.get('R2.1')).toBe('VCC');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each(['label', 'hierarchical_label'])('joins %s anchors without overriding a hidden power name', async (kind) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+    try {
+      const source = (await readFile(sch, 'utf8')).replace(/\r\n/g, '\n')
+        .replace(/\(pin passive (line[^\n]*)\n(\s+)\(name "GPIO14"/, '(pin power_in $1 hide\n$2(name "VCC"');
+      const label = /^(  \()global_label(?= "KEY_DAH")/gm;
+      expect(source.match(label)).toHaveLength(2);
+
+      await writeFile(sch, source.replace(label, `$1${kind}`));
+      const equivalentPins = async () => (await pinNets(sch))
+        .filter((pin) => (pin.ref === 'U1' && pin.pinNumber === '5') || (pin.ref === 'R2' && pin.pinNumber === '1'))
+        .map((pin) => pin.net);
+      expect(await equivalentPins()).toEqual(['VCC', 'VCC']);
+
+      // One global anchor names the net and still joins the other sheet-local anchor.
+      await writeFile(sch, source.replace(new RegExp(label.source, 'm'), `$1${kind}`));
+      expect(await equivalentPins()).toEqual(['KEY_DAH', 'KEY_DAH']);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps competing hidden power names unresolved until a global label names the group', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'conflicting-power.kicad_sch');
+    const content = `(kicad_sch
+      (lib_symbols
+        (symbol "Test:HiddenPower"
+          (pin power_in line (at 0 0 0) (hide yes) (name "GND") (number "1"))
+          (pin power_in line (at 0 -2.54 0) (hide yes) (name "VCC") (number "2"))
+          (pin power_in line (at 0 -5.08 0) (hide yes) (name "GND") (number "3"))))
+      (symbol (lib_id "Test:HiddenPower") (at 50.8 50.8 0) (property "Reference" "U1"))
+      (wire (pts (xy 50.8 50.8) (xy 50.8 53.34)))
+      (wire (pts (xy 50.8 53.34) (xy 50.8 55.88)))
+    `;
+    const nets = async () => (await pinNets(sch)).map((pin) => pin.net);
+    try {
+      await writeFile(sch, content + ')');
+      expect(await nets()).toEqual([null, null, null]);
+
+      await writeFile(sch, content + '(label "EXPLICIT" (at 50.8 53.34 0)))');
+      expect(await nets()).toEqual([null, null, null]);
+
+      await writeFile(sch, content + '(global_label "EXPLICIT" (at 50.8 53.34 0)))');
+      expect(await nets()).toEqual(['EXPLICIT', 'EXPLICIT', 'EXPLICIT']);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('supports custom power symbol libraries dynamically', async () => {
