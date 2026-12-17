@@ -272,6 +272,9 @@ function collectPowerSymbols(sheets: ParsedSheet[]): Set<string> {
 const isPowerSymbol = (libId: string, powerSyms: Set<string>): boolean =>
   libId.startsWith('power:') || powerSyms.has(libId);
 
+/** A power flag marks an existing net as driven for ERC, without naming it. */
+const isPowerFlag = (libId: string): boolean => libId === 'PWR_FLAG' || libId.endsWith(':PWR_FLAG');
+
 /** One row per real component (power symbols excluded), across all sheets. */
 export async function listSymbols(rootSch: string): Promise<SchematicSymbol[]> {
   const sheets = await loadSheets(rootSch);
@@ -298,7 +301,7 @@ export async function listNets(rootSch: string): Promise<string[]> {
       }
     }
     for (const { sym } of symbolsOf(sheet)) {
-      if (isPowerSymbol(sym.libId, powerSyms)) names.add(sym.value);
+      if (isPowerSymbol(sym.libId, powerSyms) && !isPowerFlag(sym.libId)) names.add(sym.value);
     }
   }
   return [...names].sort();
@@ -656,6 +659,8 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
 
     const symPins: { sym: SchematicSymbol; pin: PinDef; k: string }[] = [];
     for (const { sym, mirror } of symbolsOf(sheet)) {
+      const power = isPowerSymbol(sym.libId, powerSyms);
+      if (power && isPowerFlag(sym.libId)) continue;
       // a placed unit of a multi-unit symbol shows only its own unit's pins;
       // resolving the whole package at each instance would invent phantom
       // connection points at every other unit's coordinates
@@ -664,7 +669,7 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         const abs = pinAbsolute(sym.at, mirror, pin);
         const k = key(abs.x, abs.y);
         uf.find(k);
-        if (isPowerSymbol(sym.libId, powerSyms)) {
+        if (power) {
           netNameAt.set(k, sym.value);
         } else {
           symPins.push({ sym, pin, k });
