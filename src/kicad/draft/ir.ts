@@ -63,6 +63,8 @@ export interface ValidatedIntent {
   docGroups: string[] | null;
   /** What validation noticed but did not refuse: reported in the draft's notes. */
   warnings: string[];
+  /** Parts a version 2 manifest marks `"dnp": true`: drawn as not fitted, so the sheet agrees with the manifest `check` holds it to. */
+  notFitted: ReadonlySet<string>;
 }
 
 /** `## Heading` names from a markdown file, in order. */
@@ -242,6 +244,7 @@ export async function validateIntent(
     add(`${MANIFEST_FILENAME} is not a valid parts manifest (${invalidManifestDetail(loaded.findings)}); fix it and run draft_bom before drafting the schematic`);
   }
   const manifestParts = loaded.state === 'ok' ? new Map(resolveParts(loaded.manifest).map((p) => [p.ref, p])) : null;
+  const notFitted = new Set(loaded.state === 'ok' ? loaded.manifest.parts.filter((p) => p.dnp).map((p) => p.ref) : []);
   for (const p of intent.parts) {
     const refOf = (p as unknown as { ref?: unknown })?.ref;
     if (manifestParts && typeof refOf === 'string' && refOf) {
@@ -508,7 +511,7 @@ export async function validateIntent(
   }
 
   if (findings.length) return { ok: false, findings, validated: null };
-  return { ok: true, findings: [], validated: { intent, symbols, docGroups, warnings } };
+  return { ok: true, findings: [], validated: { intent, symbols, docGroups, warnings, notFitted } };
 }
 
 export function formatIrFindings(findings: IrFinding[]): string {

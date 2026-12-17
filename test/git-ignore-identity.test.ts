@@ -56,6 +56,24 @@ describe('stage commits leave the run logs and .env out (bug 3)', () => {
     }
   });
 
+  it('commitAll leaves the local evidence store out (add-part-verification D9)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const obj = path.join(repo, '.copperhead', 'evidence', 'objects', 'sha256', 'ab');
+      await mkdir(obj, { recursive: true });
+      await writeFile(path.join(obj, 'ab'.padEnd(64, '0')), 'a supplier response', 'utf8');
+      await writeFile(path.join(repo, '.copperhead', 'evidence', 'index.jsonl'), '{}\n', 'utf8');
+      await writeFile(path.join(repo, 'notes.md'), 'a design change\n', 'utf8');
+      await commitAll(repo, 'create: stage 5');
+      const tracked = (await execa('git', ['ls-files'], { cwd: repo })).stdout.split('\n');
+      expect(tracked).toContain('notes.md');
+      expect(tracked.filter((f) => f.startsWith('.copperhead/evidence/'))).toEqual([]);
+      expect((await readFile(path.join(repo, '.gitignore'), 'utf8')).split('\n')).toContain('.copperhead/evidence/');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps .env and the run logs out even when .gitignore cannot be written', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     const ignore = path.join(repo, '.gitignore');

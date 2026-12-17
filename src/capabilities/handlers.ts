@@ -11,6 +11,8 @@ import { draftSchematic, defaultIntentPath, formatSchematicDraftReport } from '.
 import { FootprintResolver } from '../kicad/footprints.js';
 import { checkPartsManifest, partsStageGap, partsManifestPath } from '../kicad/parts/stage.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
+import { formatManifest } from '../kicad/parts/format.js';
+import { checkPartData, gapCounts } from '../kicad/parts/data.js';
 import { formatManifestFindings } from '../kicad/parts/validate.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { moveFootprint, parseNetlist } from '../kicad/populate.js';
@@ -143,6 +145,9 @@ function holdUnrouted(report: CheckReport, baseline: number): CheckReport {
     ],
   };
 }
+
+/** Gaps `draft_bom` spells out beside their counts: enough to show what each kind asks for. */
+const GAPS_SHOWN = 12;
 
 export interface HandlerOutcome {
   ok: boolean;
@@ -706,10 +711,12 @@ export const HANDLERS: HandlerDef[] = [
       name: 'draft_bom',
       description:
         'Validate the parts manifest (docs/' + MANIFEST_FILENAME + ') against the KiCad libraries installed on THIS machine and, when clean, render docs/BOM.md from it deterministically. Pass manifest_json to write the manifest first, or omit it to check the file as it is. BOM.md is never hand-written while a manifest exists: it is this render, and a hand edit is drift. ' +
-        'Manifest: {"version": 1, "parts": [entry, …], "substitutions"?: [{"ref", "wanted", "chosen", "reason"}]}. Entry: {"ref": "U1", "value": "STM32F103C8T6", "group": "<a SUBSYSTEMS.md heading>", "libId": "MCU_ST_STM32F1:STM32F103C8Tx", "footprint": "Package_QFP:LQFP-48_7x7mm_P0.5mm", "mpn": "STM32F103C8T6", "rationale": "why this part", "verified": false}. ' +
-        'A passive (R, C, L, D, LED, F, FB, Y, SW, TP refdes) gives "package" ("0603", "SOD-123", "3mm") instead of libId and footprint and the engine fills both from the stock library; explicit ids still win. A BOM line with no place on the board (a battery with leads, a cable) sets "offBoard": true and needs no libId or footprint. A board feature with nothing to buy (a mounting hole, a fiducial, a pad test point) sets "noPart": true and needs no mpn: never put a description in "mpn". ' +
-        'Rules checked, each reported with its refdes and fix: one entry per refdes (no "C5-C8"); "value" is the component value (prose goes in "rationale"); every entry names a SUBSYSTEMS.md heading; every active part has libId, footprint and mpn (mpn waived by "noPart"); the libId resolves to an installed symbol (nearest installed lib_ids on a miss); the footprint resolves exactly as the board will (closest installed ids on a miss); the symbol pins are pads of the footprint; a substitution names an entry that carries the chosen part. ' +
-        'The MPN is rendered "(UNVERIFIED)" until "verified": true — do not write the flag yourself. A footprint whose library is not installed anywhere is reported for the user to install and does not block you. Headings with no part yet are noted, so a large manifest can be written one subsystem at a time and checked between edits.',
+        'Manifest: {"version": 2, "requirements"?, "components": {"<id>": part, …}, "parts": [entry, …], "substitutions"?: [{"ref", "wanted", "chosen", "reason"}]}. State each part once, under its MPN as id, and name it from every refdes that uses it. ' +
+        'Part: {"category": "resistor", "manufacturer": "Yageo", "mpn": "RC0603FR-0710KL", "specs": {"type": "general", "tolerance": "±1%", "power": "0.1W", "composition": "thick"}, "suppliers"?: [{"supplier": "lcsc", "partNumber": "C98220"}], "alternates"?: [{"manufacturer", "mpn"}] or "singleSource"?: "why none", "verified"?: false}. ' +
+        'Entry: {"ref": "R1", "component": "RC0603FR-0710KL", "value": "10k", "group": "<a SUBSYSTEMS.md heading>", "package": "0603", "rationale": "pull-up"}; an active part gives "libId" and "footprint" (installed ids) instead of "package". Also on an entry: "dnp": true (drawn, not fitted), "offBoard": true (bought, not on the board), "noPart": true (a mounting hole, a fiducial: no component). ' +
+        'A spec is a string with its unit, and with "@" its test condition ("45mΩ @ 4.5V"). The rating in "value" and a connector\'s geometry in its footprint name are read from there. "requirements" ({"tempRange", "qualifications", "rohs"}) only from SPEC.md. ' +
+        'Never invent data or write "TBD": leave an unknown field out. Missing data is counted in the notes, with the fields each category needs, and does not block; wrong data does. ' +
+        'Every finding names the refdes and the fix. Headings with no part yet are noted, so a large manifest can be written one subsystem at a time.',
       parameters: {
         type: 'object',
         properties: {
@@ -731,7 +738,8 @@ export const HANDLERS: HandlerDef[] = [
         }
         const abs = resolveInRepo(ctx.repoRoot, manifestRel);
         await mkdir(path.dirname(abs), { recursive: true });
-        await writeFile(abs, args.manifest_json.endsWith('\n') ? args.manifest_json : `${args.manifest_json}\n`, 'utf8');
+        const text = formatManifest(args.manifest_json);
+        await writeFile(abs, text.endsWith('\n') ? text : `${text}\n`, 'utf8');
         // opens the drift obligation whether or not validation passes below:
         // a manifest left invalid must not reach finish with a clear ledger
         markTouched(ctx, manifestRel);
@@ -753,6 +761,8 @@ export const HANDLERS: HandlerDef[] = [
       ];
       const notes = formatManifestFindings({ findings: [], omitted: 0, stops: v.stops, warnings: v.warnings });
       if (notes) lines.push(notes);
+      const { gaps } = checkPartData(check.manifest);
+      if (gaps.length) lines.push(`note: gaps: ${gapCounts(gaps)}. Missing data does not block; fill in what you know, leave out what you do not:`, ...gaps.slice(0, GAPS_SHOWN).map((g) => `  - ${g.detail}`), ...(gaps.length > GAPS_SHOWN ? [`  …and ${gaps.length - GAPS_SHOWN} more`] : []));
       if (v.stops.length) lines.push('The stop above is for the user: the run halts before the schematic stage until that library is installed. Finish the stage with the manifest as it is unless another installed part fits.');
       lines.push('Run check_drift, then finish.');
       return lines.join('\n');

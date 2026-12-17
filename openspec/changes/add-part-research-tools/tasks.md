@@ -1,18 +1,20 @@
 # add-part-research-tools: Tasks
 
+Status (2026-12-14): amended by add-part-verification (PR #585): groups 1, 2 and 5 now build on its egress module, redaction rules and supplier sources. Not started; refresh against the version 2 parts manifest before implementing.
+
 ## 1. Foundations (egress + config)
 
 - [ ] 1.1 Add `research` block to config schema (`enabled`, `provider`, `searchProvider`, `allowHosts`, `stalenessDays`, `maxPdfMB`) with absent-means-disabled defaults; document every key in `.copperhead/README.md` generation
-- [ ] 1.2 Implement `src/research/net.ts` egress module: allowlist enforcement, redirect host re-validation, timeout, response size cap, per-request transcript network-log entries
-- [ ] 1.3 Generalize transcript/summary redaction: existing `sk-` pattern plus values of all `*_KEY`/`*_SECRET`/`*_TOKEN` env vars and configured provider key formats
-- [ ] 1.4 Add static guard test: no module outside `src/research/` references network APIs; the `check` command path imports nothing from `src/research/`
-- [ ] 1.5 Unit tests for egress: non-allowlisted host refused (direct and via redirect), size cap enforced, every request logged
+- [ ] 1.2 Add the `research` profile to add-part-verification's `src/research/net.ts` (do not build a second module): `research.allowHosts` enforcement (exact host, or `*.` matching subdomains at a label boundary), redirect host re-validation on every hop, `application/pdf` up to `maxPdfMB` and JSON for search, per-request transcript network-log entries
+- [ ] 1.3 Redaction is delivered by add-part-verification task 2.3 (one rule set: transcripts redact, committed files fail closed); add this change's key names (`BRAVE_API_KEY`, search provider keys) and apply fail-closed to the datasheet index and sourcing snapshots
+- [ ] 1.4 Extend add-part-verification's import-graph test (task 2.2): no module but `net.ts` references network APIs; `net.ts` and `src/research/sources/` stay unreachable from `src/kicad/`, `src/memory/` and the `check` path with the research tool modules added
+- [ ] 1.5 Unit tests for the `research` profile: non-allowlisted host refused (direct and via redirect), `*.example.com` refuses `example.com` and `badexample.com`, size cap enforced, every request logged; the `verification` profile's tests stay green
 
 ## 2. Providers
 
-- [ ] 2.1 Define `SearchProvider` and `PartDataProvider` interfaces with normalized result types (part: MPN, manufacturer, lifecycle, stock by distributor, price breaks, datasheet URL)
+- [ ] 2.1 Define `SearchProvider` and `PartDataProvider` interfaces with normalized result types (part: MPN, manufacturer, lifecycle for the agent's choice only, stock by distributor, price breaks, datasheet URL)
 - [ ] 2.2 Implement Brave `SearchProvider` (metadata-only results: title, URL, snippet), key via `BRAVE_API_KEY`
-- [ ] 2.3 Implement Nexar `PartDataProvider`, keys via `NEXAR_CLIENT_ID`/`NEXAR_CLIENT_SECRET`, with backoff through the egress module
+- [ ] 2.3 Implement `PartDataProvider` over add-part-verification's `sources/` (DigiKey keyword search by default; LCSC and JLCPCB when keyed), reusing their credentials; no Nexar provider (opt-in only if ever added: 24-hour local store, never committed)
 - [ ] 2.4 Provider unit tests against recorded fixtures (no live network in CI)
 
 ## 3. Datasheet cache
@@ -32,10 +34,10 @@
 
 ## 5. Constraints, drift, and check
 
-- [ ] 5.1 Sourceability snapshot schema in `constraints.json` (`sourcing.<refdes>` with MPN, lifecycle, stockTotal, price1k, retrieved, source, affects)
+- [ ] 5.1 Sourceability snapshot schema in `constraints.json` (`sourcing.<refdes>` with MPN, stockTotal, price1k, retrieved, source, affects; no lifecycle); values written only at the source's commit level (add-part-verification D10): a `digikey` snapshot carries no stock or price
 - [ ] 5.2 Citation drift check: cited cache file exists, hash matches index, cited section occurs in extracted text; broken citations fail drift naming doc, citation, and cause
-- [ ] 5.3 Offline sourceability validation in `check`: snapshot presence per MPN row, lifecycle not EOL, nonzero stock at retrieval, staleness vs `stalenessDays`; warnings by default, `--strict-sourcing` promotes to failures; EOL flagged per truth-precedence, never silently resolved
-- [ ] 5.4 `VERIFIED(datasheet)` upgrade logic in BOM handling: upgrade only when every selection-driving parameter cites a passing citation; otherwise `UNVERIFIED` stands
+- [ ] 5.3 Offline sourceability validation in `check`: snapshot presence per MPN row, nonzero stock at retrieval where the snapshot states it ("not checkable" otherwise), staleness vs `stalenessDays`; warnings by default, `--strict-sourcing` promotes to failures; no lifecycle check here (the verification record owns it)
+- 5.4 Removed by the add-part-verification amendment (no checkbox: not work to do). Was: `VERIFIED(datasheet)` upgrade logic. Now: add-part-verification's statuses are the only part status; new parts stay `UNVERIFIED`; datasheet citations as a verification evidence kind are a later change
 - [ ] 5.5 Regression: AC-2.1 no-network assertion still passes with research configured (check makes zero network calls)
 
 ## 6. Scenario tests (map 1:1 to delta specs)
@@ -43,13 +45,13 @@
 - [ ] 6.1 part-research: tools absent without keys / present when configured
 - [ ] 6.2 part-research: egress rejection, redirect re-validation, request logging
 - [ ] 6.3 part-research: snapshot dual-write same-turn; fetch cache/index/text; oversized refusal; changed-hash revisit obligation
-- [ ] 6.4 part-research: valid citation passes, broken citation fails; check offline; stale warns, strict fails
+- [ ] 6.4 part-research: valid citation passes, broken citation fails; check offline; stale warns, strict fails; DigiKey-only snapshot reports stock as not checkable
 - [ ] 6.5 part-research: injection attempt in cached text is inert and reported
-- [ ] 6.6 safety-rails: provider key redaction; evidence upgrade to `VERIFIED(datasheet)`; no-evidence stays `UNVERIFIED`; static no-network-outside-egress guard
+- [ ] 6.6 safety-rails: provider key redaction (including a `*_ID` credential); static no-network-outside-egress guard
 
 ## 7. Docs and archive prep
 
-- [ ] 7.1 Update `.env.example` with `BRAVE_API_KEY`, `NEXAR_CLIENT_ID`, `NEXAR_CLIENT_SECRET`
+- [ ] 7.1 Update `.env.example` with `BRAVE_API_KEY` (supplier keys are added by add-part-verification)
 - [ ] 7.2 Draft SPEC.md edits for archive time: §7 scoped network boundary replaces "no network tools", §4.2 tool table gains research tools, §8 marks part-data item pulled forward
-- [ ] 7.3 README: document research setup, offline behavior (graceful degradation), and the `VERIFIED(datasheet)` flag meaning
+- [ ] 7.3 README: document research setup and offline behavior (graceful degradation); point to `parts verify` for part status
 - [ ] 7.4 Coordinate with build-copperhead-phase-1: this change's safety-rails deltas modify requirements introduced there; archive phase-1 first (or sync its specs) so the MODIFIED blocks land against existing main specs

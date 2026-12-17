@@ -46,6 +46,8 @@ export interface EmitSymbol {
   /** KiCad unit number for one placed unit of a multi-unit symbol. Several
    * entries may share a `ref`, one per unit; omitted means unit 1. */
   unit?: number;
+  /** The manifest says this part is not fitted. */
+  dnp?: boolean;
 }
 
 /** Flag outline of a global label: KiCad's shape vocabulary, chosen from the
@@ -258,7 +260,7 @@ export function emitSchematic(model: PlacementModel): string {
     L.push('\t\t(exclude_from_sim no)');
     L.push('\t\t(in_bom yes)');
     L.push('\t\t(on_board yes)');
-    L.push('\t\t(dnp no)');
+    L.push(`\t\t(dnp ${s.dnp ? 'yes' : 'no'})`);
     L.push(`\t\t(uuid ${q(sid)})`);
     // KiCad adds the symbol's rotation to a property's angle when it draws
     // the text, so a part turned 90 or 270 stores 90 to keep its reference

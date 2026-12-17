@@ -150,6 +150,15 @@ touching files leaves that work in a git stash entry named
 \`copperhead failed run <run-id>\` (the run dir's name); a docs-only \`create\`
 stage retries from it, and \`git stash apply\` recovers it by hand.
 
+## evidence/
+
+The local evidence store of \`parts verify\`: every supplier response and
+fetched page, byte for byte, named by its SHA-256 (\`objects/sha256/\`), with
+one line per response in \`index.jsonl\`. Never committed: supplier terms and
+site ownership forbid redistributing it. The committed record
+(\`docs/parts.verification.json\`) cites these objects by hash, and
+\`parts verify --offline\` re-proves it from them. Gitignored.
+
 ## cache/
 
 Library lookups (symbol pin tables, footprint pad sets) keyed by the library

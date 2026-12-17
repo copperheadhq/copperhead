@@ -18,6 +18,7 @@ import { checkPinsAgainstPads } from './pads.js';
 import { isPassivePrefix, knownPackages, passiveDefault } from './passives.js';
 import { refPrefix, type ManifestFinding, type PartsManifest } from './manifest.js';
 import { resolveParts, type ResolvedPart as BaseResolvedPart } from './resolve.js';
+import { checkPartData } from './data.js';
 
 export { resolveParts } from './resolve.js';
 
@@ -128,10 +129,10 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
         ? `${e.ref}: no "footprint"; give "package" or an explicit installed footprint id`
         : `${e.ref}: no "footprint"; give the exact installed footprint id (Lib:Name), or set "offBoard": true for a part with no place on the board`);
     }
-    if (e.noPart && e.mpn) {
+    if (e.noPart && e.mpn && manifest.version < 2) {
       add(e.ref, `${e.ref}: "noPart" is true but "mpn" is ${JSON.stringify(e.mpn)}; a board feature has no part number — drop "mpn", or drop "noPart" if this is a part you buy`);
     } else if (!passive && !e.mpn && !e.noPart) {
-      add(e.ref, `${e.ref}: no "mpn"; every active part needs a manufacturer part number (it is rendered UNVERIFIED until "verified": true). A board feature with nothing to buy (a mounting hole, a fiducial, a pad test point) sets "noPart": true instead`);
+      add(e.ref, `${e.ref}: no "mpn"${manifest.version >= 2 ? (e.component === undefined ? '; name its component in "component", with the "mpn" there' : ` on component "${e.component}"`) : ''}; every active part needs a manufacturer part number (it is rendered UNVERIFIED until "verified": true). A board feature with nothing to buy (a mounting hole, a fiducial, a pad test point) sets "noPart": true instead`);
     }
 
     // symbol: exists, drawable
@@ -187,6 +188,11 @@ export async function validatePartsManifest(manifest: PartsManifest, opts: Valid
       add(s.ref, `substitution for ${s.ref}: "chosen" is ${JSON.stringify(s.chosen)} but the entry carries value ${JSON.stringify(p.value)}${p.mpn ? `, mpn ${JSON.stringify(p.mpn)}` : ''}; they must agree`);
     }
   }
+
+  // version 2 part data that is wrong (an unknown category, a spec with no
+  // unit, an LCSC number that is not one) is refused here as anywhere else;
+  // data that is merely missing is the export's gate, not the stage's
+  if (manifest.version >= 2) for (const f of checkPartData(manifest).errors) add(f.ref, f.detail);
 
   // coverage the other way: a heading with no part is reported, not refused
   // (an "Overview" heading is legitimately empty; a large manifest written per

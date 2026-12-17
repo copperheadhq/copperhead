@@ -482,3 +482,20 @@ describe('optional outer pipes (GitHub-flavored markdown)', () => {
     expect(parsePinoutRows(md).map((r) => r.ref)).toEqual(['U1']);
   });
 });
+
+// add-structured-part-specs: `\|` is a literal pipe inside a cell (GFM), as
+// the manifest renderer writes one; splitting on it shifted every later cell.
+describe('escaped pipes stay inside their cell', () => {
+  it('reads `\\|` as a pipe in the cell, keeping the columns after it in place', async () => {
+    const { parseMarkdownTables } = await import('../src/memory/bom-table.js');
+    const rows = parseMarkdownTables('| Refdes | Rationale | MPN |\n|---|---|---|\n| R1 | a \\| b | RC0603 |\n| R2 | plain | X |');
+    expect(rows.find((r) => r.cells[0] === 'R1')!.cells).toEqual(['R1', 'a | b', 'RC0603']);
+    expect(rows.find((r) => r.cells[0] === 'R2')!.cells).toEqual(['R2', 'plain', 'X']);
+  });
+
+  it('keeps an unescaped pipe a separator, and a row with no outer pipes readable', async () => {
+    const { parseMarkdownTables } = await import('../src/memory/bom-table.js');
+    const rows = parseMarkdownTables('Refdes | Value\n---|---\nR1 | 10k\n');
+    expect(rows.at(-1)!.cells).toEqual(['R1', '10k']);
+  });
+});
