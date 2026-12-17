@@ -71,6 +71,8 @@ export async function commitIdentityProblem(repo: string): Promise<string | null
 export interface GitSnapshot {
   head: string;
   stash: string | null;
+  /** Paths already staged, modified, or untracked when the run began. */
+  dirtyPaths: string[];
   /**
    * Tree object holding the untracked-but-not-ignored files that `git stash
    * create` cannot capture. Without it a rollback's `git clean -fd` deletes
@@ -223,6 +225,20 @@ export async function isDirty(repo: string): Promise<boolean> {
   return status.length > 0;
 }
 
+function gitPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/** Paths from porcelain v1 with NUL delimiters and renames split into two rows. */
+async function dirtyPaths(repo: string): Promise<string[]> {
+  const { stdout } = await execa(
+    'git',
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'],
+    { cwd: repo, stripFinalNewline: false },
+  );
+  return [...new Set(stdout.split('\0').filter(Boolean).map((row) => gitPath(row.slice(3))))];
+}
+
 /**
  * The run-blocking git gates, in order: repo -> commits -> dirty (AC-3.8).
  * Throws a PreflightError whose message explains why the run is refused and
@@ -274,13 +290,14 @@ export async function gitPreflight(repo: string, opts: { allowDirty?: boolean } 
  */
 export async function snapshot(repo: string): Promise<GitSnapshot> {
   const head = await git(repo, ['rev-parse', 'HEAD']);
+  const originalDirtyPaths = await dirtyPaths(repo);
   let stash: string | null = null;
   let untracked: string | null = null;
   if (await isDirty(repo)) {
     stash = (await git(repo, ['stash', 'create'])) || null;
     untracked = await snapshotUntracked(repo);
   }
-  return { head, stash, untracked };
+  return { head, stash, untracked, dirtyPaths: originalDirtyPaths };
 }
 
 /**
@@ -494,12 +511,90 @@ async function unignoredSecrets(repo: string): Promise<string[]> {
   return out.split('\n').filter(Boolean);
 }
 
-export async function commitAll(repo: string, message: string): Promise<string> {
-  await ensureIgnored(repo, GIT_ADD_EXCLUDES);
+export interface CommitOptions {
+  /**
+   * When provided, commit only these paths using a temporary index, leaving
+   * the user's real index untouched. Used by do/repl to isolate run outputs
+   * from pre-existing dirty work.
+   */
+  paths?: string[];
+  /** Paths that were already dirty before the run; overlapping edits refuse. */
+  protectPaths?: string[];
+}
+
+function pathsOverlap(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+function repoRelativePath(repo: string, p: string): string {
+  const absolute = path.resolve(repo, p);
+  const relative = path.relative(path.resolve(repo), absolute);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error(`refusing to commit a path outside the repository: ${p}`);
+  }
+  return gitPath(relative);
+}
+
+async function existsInIndex(repo: string, indexFile: string, p: string): Promise<boolean> {
+  const result = await execa('git', ['ls-files', '--error-unmatch', '--', `:(literal)${p}`], {
+    cwd: repo,
+    env: { GIT_INDEX_FILE: indexFile },
+    reject: false,
+  });
+  return result.exitCode === 0;
+}
+
+export async function commitAll(repo: string, message: string, options: CommitOptions = {}): Promise<string> {
+  const scoped = options.paths !== undefined;
+  const paths = scoped ? [...new Set(options.paths!.map((p) => repoRelativePath(repo, p)))] : [];
+  if (scoped) {
+    const protectedPaths = new Set((options.protectPaths ?? []).map((p) => repoRelativePath(repo, p)));
+    const overlaps = paths.filter((p) => [...protectedPaths].some((dirty) => pathsOverlap(p, dirty)));
+    if (overlaps.length) {
+      throw new Error(
+        `refusing to commit paths that were already dirty before this run: ${overlaps.join(', ')}; ` +
+          'this would include pre-existing user changes in the run commit',
+      );
+    }
+  }
+
+  const protectGitignore =
+    scoped && (options.protectPaths ?? []).some((p) => repoRelativePath(repo, p) === '.gitignore');
+  // A scoped successful run may have started with a user-edited .gitignore.
+  // Do not append housekeeping lines to that file behind the user's back; the
+  // temporary index will not stage run logs or other unselected paths anyway.
+  if (!protectGitignore) await ensureIgnored(repo, GIT_ADD_EXCLUDES);
   // the ignore lines are best-effort, so the commit itself keeps a new .env or
   // run log out: they are unstaged after `add -A` (an exclude pathspec would
   // also skip a copy the user deliberately tracks)
   const keepOut = await unignoredSecrets(repo);
+  if (scoped) {
+    const blocked = keepOut.map(gitPath);
+    const selected = paths.filter(
+      (p) => !blocked.some((b) => p === b || p.startsWith(`${b}/`) || b.startsWith(`${p}/`)),
+    );
+    const indexFile = await scratchIndexPath(repo);
+    try {
+      await gitWithIndex(repo, indexFile, ['read-tree', 'HEAD']);
+      // A touched file may have been created and then deleted during the run.
+      // Skip it if it is neither on disk nor in HEAD, since Git treats that
+      // pathspec as an error even though there is nothing left to commit.
+      const stageable: string[] = [];
+      for (const p of selected) {
+        if (existsSync(path.join(repo, ...p.split('/'))) || (await existsInIndex(repo, indexFile, p))) {
+          stageable.push(`:(literal)${p}`);
+        }
+      }
+      if (stageable.length) {
+        await gitWithIndex(repo, indexFile, ['add', '-A', '--', ...stageable]);
+      }
+      await gitWithIndex(repo, indexFile, ['commit', '-m', message]);
+      return git(repo, ['rev-parse', 'HEAD']);
+    } finally {
+      await rm(indexFile, { force: true }).catch(() => {});
+    }
+  }
+
   await git(repo, ['add', '-A']);
   if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
   await git(repo, ['commit', '-m', message]);

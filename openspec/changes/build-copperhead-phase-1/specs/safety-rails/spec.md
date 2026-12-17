@@ -10,7 +10,7 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **THEN** the call is rejected with an error and no file outside the repo is read or written
 
 ### Requirement: Git-state preconditions and rollback
-`do` and `repl` SHALL refuse to start on a dirty git tree unless `--allow-dirty` is passed, whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked-but-not-ignored files that `git stash create` cannot capture; on unrecoverable failure the working tree SHALL be restored to the pre-run snapshot, tracked and untracked alike.
+`do` and `repl` SHALL refuse to start on a dirty git tree unless `--allow-dirty` is passed, whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked-but-not-ignored files that `git stash create` cannot capture; on unrecoverable failure the working tree SHALL be restored to the pre-run snapshot, tracked and untracked alike. On success, the run SHALL commit only its own changes, leaving pre-existing user changes and the user's index outside the commit. If the run modifies a path that was already dirty at startup, it SHALL refuse the commit and use failed-run recovery rather than silently bundling the user's changes.
 
 #### Scenario: Dirty tree refusal (AC-3.8)
 - **WHEN** the repo has uncommitted changes and `do` or `repl` runs without `--allow-dirty`
@@ -27,6 +27,14 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 #### Scenario: Snapshot restore
 - **WHEN** a run fails unrecoverably
 - **THEN** `git status` is clean and all files are byte-identical to the pre-run state
+
+#### Scenario: Successful run leaves unrelated user work out of its commit
+- **WHEN** `do --allow-dirty` starts with pre-existing staged, unstaged, and untracked changes and the run edits different paths
+- **THEN** the run commit contains only the run's paths and required run bookkeeping, and the user's files and staged/unstaged split remain unchanged
+
+#### Scenario: Run overlaps a pre-existing dirty path
+- **WHEN** `do --allow-dirty` edits a path that was already dirty at startup
+- **THEN** it refuses to commit, restores the original user worktree, and preserves the combined run work through the failed-run recovery mechanism
 
 ### Requirement: Secret hygiene
 API keys SHALL exist only in environment variables; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit; transcripts SHALL redact anything matching `sk-[A-Za-z0-9_-]+` at write time.
