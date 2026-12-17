@@ -378,6 +378,11 @@ describe('copperhead datasheets fetch (D12)', () => {
     expect(existsSync(path.join(repo, '.copperhead', 'datasheets'))).toBe(false);
   });
 
+  it('names an unknown id even when there is no index yet', async () => {
+    expect(await refetchDatasheets(repo, 'docs/', ['nope'], fakeNet({}).deps)).toEqual([{ id: 'nope', result: 'failed', detail: 'no such id in the index' }]);
+    expect(await refetchDatasheets(repo, 'docs/', [], fakeNet({}).deps)).toEqual([]);
+  });
+
   it('names an unknown id', async () => {
     await seedDatasheet();
     expect(await refetchDatasheets(repo, 'docs/', ['nope'], fakeNet({}).deps)).toContainEqual({ id: 'nope', result: 'failed', detail: 'no such id in the index' });

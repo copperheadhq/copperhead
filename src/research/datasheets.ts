@@ -163,7 +163,8 @@ export async function refetchDatasheets(
   opts: DatasheetRunOptions = {},
 ): Promise<RefetchLine[]> {
   const index = await readIndex(repoRoot, docsDir);
-  if (!index) return [];
+  // no index: nothing to refill, but a named id is still unknown, not silently fine
+  if (!index) return ids.map((id) => ({ id, result: 'failed' as const, detail: 'no such id in the index' }));
   const wanted = ids.length ? index.datasheets.filter((e) => ids.includes(e.id)) : index.datasheets;
   const out: RefetchLine[] = ids.filter((id) => !index.datasheets.some((e) => e.id === id)).map((id) => ({ id, result: 'failed', detail: 'no such id in the index' }));
   const run = openResearchRun(opts);
