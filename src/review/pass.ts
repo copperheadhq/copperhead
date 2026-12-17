@@ -3,12 +3,12 @@
  * read-only queries, proposes, sees each proposal's verification outcome, and submits. The pass
  * never writes the design and never decides a claim; every call and its result are recorded.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TurnTimeoutError, withWatchdog } from '../agent/recovery.js';
 import type { Msg, Provider, ToolCall, ToolSchema, Turn } from '../agent/types.js';
 import { isRateLimit, withRetry } from '../util/retry.js';
+import { createCopperheadTempDir } from '../util/tmp.js';
 import type { ToolsClient } from './tools-client.js';
 
 const MAX_RESULT_CHARS = 16_000;
@@ -179,7 +179,7 @@ export async function runPass(o: PassOptions): Promise<PassRecord> {
     summary: null,
   };
   const proposals = new Map<string, Record<string, unknown>>();
-  const scratch = await mkdtemp(path.join(os.tmpdir(), `copperhead-review-${o.domain}-`));
+  const scratch = await createCopperheadTempDir(`review-${o.domain}-`);
   const messages: Msg[] = [
     { role: 'system', content: o.system },
     { role: 'user', content: o.task },
