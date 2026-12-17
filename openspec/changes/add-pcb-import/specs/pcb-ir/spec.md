@@ -9,7 +9,9 @@ kernel. Identifiers SHALL be derived as RFC 3 Section 4.2 specifies: UUIDv5 of
 the project namespace and the entity's kind and path. A part's path SHALL be
 its schematic symbol path where the board records one, and otherwise its KiCad
 identifier; routing's path SHALL be its KiCad identifier, or else its content,
-never its position in the file. Each ring of the board outline SHALL run
+never its position in the file. A pad's layers SHALL be listed in one order
+whatever order the file lists them in: copper layers first, as the file
+lists them, then the others by name. Each ring of the board outline SHALL run
 counter-clockwise as seen from the front, starting at its least point by x and
 then y. Every placement SHALL be owned by the import adapter. The layout
 input's parent SHALL name the imported file by the hash of its bytes. Whatever
@@ -37,6 +39,8 @@ listed in the board's `lossy` field.
 - **THEN** each trace keeps its identifier
 - **AND WHEN** the edges of its outline are drawn in another order or direction
 - **THEN** the outline is the same
+- **AND WHEN** the layers of a pad are listed in another order, as another KiCad version writes them
+- **THEN** the footprint's key is the same
 
 #### Scenario: Copper on no net is reported
 - **WHEN** a board has a trace on no net
