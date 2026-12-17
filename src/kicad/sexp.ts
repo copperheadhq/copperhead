@@ -401,6 +401,54 @@ const num = (n: SexpNode[] | undefined, idx: number, fallback = 0): number => {
   return v === undefined ? fallback : parseFloat(v);
 };
 
+function wireSegmentsOf(root: SexpNode[]): WireSeg[] {
+  const segments: WireSeg[] = [];
+  for (const wire of children(root, 'wire')) {
+    const points = children(child(wire, 'pts') ?? [], 'xy');
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1];
+      const to = points[i];
+      segments.push({ x1: num(from, 1), y1: num(from, 2), x2: num(to, 1), y2: num(to, 2) });
+    }
+  }
+  return segments;
+}
+
+/** Find an unambiguous wire group at a label anchor on the same grid as key(). */
+function uniqueWireGroupAt(wires: WireSeg[], uf: UnionFind): (x: number, y: number) => string | undefined {
+  type IndexedWire = WireSeg & { start: string };
+  const horizontal = new Map<number, IndexedWire[]>();
+  const vertical = new Map<number, IndexedWire[]>();
+  const diagonal: IndexedWire[] = [];
+  const grid = (coordinate: number): number => Math.round(coordinate * 10000);
+  const index = (map: Map<number, IndexedWire[]>, axis: number, wire: IndexedWire) => {
+    const row = map.get(axis);
+    if (row) row.push(wire);
+    else map.set(axis, [wire]);
+  };
+  for (const wire of wires) {
+    const { x1, y1, x2, y2 } = wire;
+    const entry = { x1: grid(x1), y1: grid(y1), x2: grid(x2), y2: grid(y2), start: key(x1, y1) };
+    if (entry.y1 === entry.y2) index(horizontal, entry.y1, entry);
+    else if (entry.x1 === entry.x2) index(vertical, entry.x1, entry);
+    else diagonal.push(entry);
+  }
+
+  return (x, y) => {
+    const px = grid(x);
+    const py = grid(y);
+    let group: string | undefined;
+    for (const { x1, y1, x2, y2, start } of [...(horizontal.get(py) ?? []), ...(vertical.get(px) ?? []), ...diagonal]) {
+      if (px < Math.min(x1, x2) || px > Math.max(x1, x2) || py < Math.min(y1, y2) || py > Math.max(y1, y2)) continue;
+      if ((px - x1) * (y2 - y1) !== (py - y1) * (x2 - x1)) continue;
+      const match = uf.find(start);
+      if (group !== undefined && match !== group) return undefined;
+      group = match;
+    }
+    return group;
+  };
+}
+
 function effectsOf(node: SexpNode[]): { height: number; hidden: boolean } {
   const effects = child(node, 'effects');
   const font = effects ? child(effects, 'font') : undefined;
@@ -537,13 +585,7 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
     const explicitH = num(paperNode, 3, NaN);
     const tb = child(sheet.root, 'title_block');
     const tbField = (name: string): string => (tb ? (atomAt(child(tb, name), 1) ?? '') : '');
-    const wires: WireSeg[] = [];
-    for (const w of children(sheet.root, 'wire')) {
-      const pts = children(child(w, 'pts') ?? [], 'xy');
-      for (let i = 1; i < pts.length; i++) {
-        wires.push({ x1: num(pts[i - 1], 1), y1: num(pts[i - 1], 2), x2: num(pts[i], 1), y2: num(pts[i], 2) });
-      }
-    }
+    const wires = wireSegmentsOf(sheet.root);
     const labels: LabelItem[] = [];
     for (const kind of ['label', 'global_label', 'hierarchical_label'] as const) {
       for (const l of children(sheet.root, kind)) {
@@ -634,22 +676,21 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
     const uf = new UnionFind();
     const netNameAt = new Map<string, string>();
 
-    for (const w of children(sheet.root, 'wire')) {
-      const pts = children(child(w, 'pts') ?? [], 'xy').map((xy) => ({
-        x: parseFloat(atomAt(xy, 1) ?? '0'),
-        y: parseFloat(atomAt(xy, 2) ?? '0'),
-      }));
-      for (let i = 1; i < pts.length; i++) {
-        uf.union(key(pts[0]!.x, pts[0]!.y), key(pts[i]!.x, pts[i]!.y));
-      }
-    }
+    const wires = wireSegmentsOf(sheet.root);
+    for (const { x1, y1, x2, y2 } of wires) uf.union(key(x1, y1), key(x2, y2));
+    const touchingWire = uniqueWireGroupAt(wires, uf);
     for (const kind of ['label', 'global_label', 'hierarchical_label']) {
       for (const l of children(sheet.root, kind)) {
         const name = atomAt(l, 1);
         const at = child(l, 'at');
         if (!name || !at) continue;
-        const k = key(parseFloat(atomAt(at, 1) ?? '0'), parseFloat(atomAt(at, 2) ?? '0'));
+        const x = num(at, 1);
+        const y = num(at, 2);
+        const k = key(x, y);
         uf.find(k);
+        // A label may attach to one group. It must never join separate wires.
+        const group = touchingWire(x, y);
+        if (group !== undefined) uf.union(k, group);
         netNameAt.set(k, name);
       }
     }

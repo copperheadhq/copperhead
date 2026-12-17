@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
@@ -37,6 +38,46 @@ describe('sexp parser', () => {
     const r2 = new Map(pins.filter((p) => p.ref === 'R2').map((p) => [p.pinNumber, p.net]));
     expect(r2.get('1')).toBe('KEY_DAH');
     expect(r2.get('2')).toBe('GND');
+  });
+
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('attaches a label to an unambiguous wire interior (%s)', async (_lineEnding, newline) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = (await readFile(sch, 'utf8')).replace(/\r?\n/g, newline);
+      const withoutEndLabels = source.replace(/^  \(global_label "KEY_DAH".*?^  \)\r?\n/gms, '');
+      expect(withoutEndLabels).not.toContain('"KEY_DAH"');
+      const wire = (x1: number, y1: number, x2: number, y2: number) =>
+        `(wire (pts (xy ${x1} ${y1}) (xy ${x2} ${y2})))`;
+      const lines = [wire(127, 101.6, 96.52, 101.6), wire(96.52, 101.6, 96.52, 106.68)];
+      const diagonal = [
+        wire(127, 101.6, 116.84, 106.68),
+        wire(116.84, 106.68, 106.68, 96.52),
+        wire(106.68, 96.52, 96.52, 106.68),
+      ];
+      const fixture = (wires: string[], labelY = 101.6) => `${withoutEndLabels.slice(0, withoutEndLabels.lastIndexOf(')'))}
+        ${wires.join('\n')}
+        (global_label "KEY_DAH" (shape input) (at 111.76 ${labelY} 180))
+      )`.replace(/\r?\n/g, newline);
+      const labeledPins = async () => (await pinNets(sch))
+        .filter((p) => p.net === 'KEY_DAH').map((p) => `${p.ref}.${p.pinNumber}`).sort();
+
+      await writeFile(sch, fixture(lines));
+      expect(await labeledPins()).toEqual(['R2.1', 'U1.5']);
+
+      await writeFile(sch, fixture(diagonal));
+      expect(await labeledPins()).toEqual(['R2.1', 'U1.5']);
+
+      // The anchor lies inside the bounding box but away from the wire itself.
+      await writeFile(sch, fixture(diagonal, 100.33));
+      expect(await labeledPins()).toEqual([]);
+
+      // KiCad 9 and 10 disagree at an unjoined crossing. Avoid inferring a connection here.
+      await writeFile(sch, fixture([...lines, wire(111.76, 97, 111.76, 104)]));
+      expect(await labeledPins()).toEqual([]);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('supports custom power symbol libraries dynamically', async () => {
