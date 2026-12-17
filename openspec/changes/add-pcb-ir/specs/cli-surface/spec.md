@@ -12,7 +12,8 @@ a `.kicad_pcb`, it SHALL exit 1 and say the board must first be imported into a
 layout input.
 
 The CLI SHALL also provide `copperhead pcb textconv <board>`, which prints the
-board text of a `.kicad_pcb` for use as git's diff driver.
+board text of a `.kicad_pcb` for use as git's diff driver. It SHALL refuse a
+board that is cut off or holds unresolved merge conflict markers.
 
 Both commands SHALL be deterministic, LLM-free, network-free, and read-only,
 and SHALL NOT require `kicad-cli`.
@@ -30,3 +31,8 @@ and SHALL NOT require `kicad-cli`.
   footprint moves
 - **THEN** `git diff` shows that footprint's line removed and re-added with its
   new position and angle
+
+#### Scenario: A damaged board is refused
+- **WHEN** `copperhead pcb textconv` reads a `.kicad_pcb` that is cut off (its
+  parentheses do not balance) or holds unresolved merge conflict markers
+- **THEN** it exits 1, prints no board text, and names the file and the cause

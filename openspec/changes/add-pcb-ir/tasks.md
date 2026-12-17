@@ -55,6 +55,8 @@ and RFC 3 version 1.6, Section 17.1
       14.4 was revised first, in copperhead-rfcs#15.
 - [x] 4.5 `SPEC.md`: the module in the repo layout, both commands in the CLI
       surface, and AC-20.
+- [x] 4.6 `pcb textconv` refuses a board that is cut off or holds unresolved
+      merge conflict markers, instead of printing what parsed.
 
 ## 5. Next
 
