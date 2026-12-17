@@ -230,6 +230,93 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
       expect(summary).toContain('ROLLBACK FAILED');
       expect(lines.join('\n')).toContain('rollback failed');
+      expect(res.rollbackError).toMatch(/not a git repository/);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a failed rollback on the refuse path still writes run-end and summary.md (#107)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const lines: string[] = [];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async () => {
+          await rm(path.join(repo, '.git'), { recursive: true, force: true });
+          return finishTurn('refuse', 'violates budget');
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 2 }));
+      expect(res.outcome).toBe('refused');
+      expect(res.rollbackError).toMatch(/not a git repository/);
+
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'restore-failed')).toBe(true);
+      expect(events.some((e) => e.type === 'run-end')).toBe(true);
+
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      expect(summary).toContain('REFUSED: violates budget');
+      expect(summary).toContain('ROLLBACK FAILED');
+      expect(lines.join('\n')).toContain('rollback failed');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // a dry run needs git for its diff, so instead of deleting .git this prunes the
+  // snapshot's unreferenced `git stash create` object, the mechanism #107 found.
+  // only a dirty tracked file makes snapshot() create one.
+  async function dirtyDryRun(repo: string, beforeFinish: () => Promise<unknown>) {
+    const pro = path.join(repo, 'hardware', 'open-key.kicad_pro');
+    const text = await readFile(pro, 'utf8');
+    // same line endings as the checkout, so the restored file can match byte for byte
+    const dirty = text + (text.includes('\r\n') ? '\r\n' : '\n');
+    await writeFile(pro, dirty, 'utf8');
+    const lines: string[] = [];
+    const provider: Provider = {
+      name: 'scripted',
+      chat: async () => {
+        await beforeFinish();
+        return finishTurn('done', 'all good');
+      },
+    };
+    const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 2, allowDirty: true, dryRun: true }));
+    return { res, lines, pro, dirty };
+  }
+
+  it('a failed rollback on the dry-run path still writes run-end and summary.md (#107)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const { res, lines } = await dirtyDryRun(repo, () => execa('git', ['gc', '--prune=now'], { cwd: repo }));
+      expect(res.outcome).toBe('success');
+      expect(res.rollbackError).toMatch(/stash-like/);
+
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'restore-failed')).toBe(true);
+      expect(events.some((e) => e.type === 'run-end')).toBe(true);
+
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      expect(summary).toContain('dry run: ROLLBACK FAILED');
+      expect(lines.join('\n')).toContain('rollback failed');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a dry run whose rollback works reports the changes reverted and restores the tree (AC-3.9)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const { res, lines, pro, dirty } = await dirtyDryRun(repo, async () => undefined);
+      expect(res.outcome).toBe('success');
+      expect(res.rollbackError).toBeUndefined();
+
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'restore-failed')).toBe(false);
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      expect(summary).toContain('dry run: changes reverted');
+      expect(lines.join('\n')).not.toContain('rollback failed');
+      expect(await readFile(pro, 'utf8')).toBe(dirty);
     } finally {
       await cleanup();
     }
