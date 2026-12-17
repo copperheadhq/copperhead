@@ -1,9 +1,69 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
+import { checkLegibility } from '../src/kicad/legibility.js';
+import { measureWiringStyle } from '../src/kicad/score.js';
+import { listSymbols, listNets, pinNets, pinsOfUnit, parseSexp, readSheetGeometry } from '../src/kicad/sexp.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
 const SCH = path.join(FIXTURE, 'hardware', 'open-key.kicad_sch');
+
+describe('placed alternate body styles', () => {
+  it('selects shared pins and matching styles only from the placed unit', () => {
+    const pin = (number: string, unit: number, bodyStyle?: number) =>
+      ({ number, name: '~', x: 0, y: 0, unit, bodyStyle });
+    const definitions = [
+      pin('1', 0, 0),
+      pin('2', 0, 2),
+      pin('3', 1),
+      pin('4', 1, 1),
+      pin('5', 1, 2),
+      pin('6', 2, 0),
+      pin('7', 2, 1),
+      pin('8', 2, 2),
+    ];
+    const numbers = (unit: number, style?: number) =>
+      pinsOfUnit(definitions, unit, style).map((pin) => pin.number);
+
+    expect(numbers(1)).toEqual(['1', '3', '4']);
+    expect(numbers(1, 2)).toEqual(['1', '2', '3', '5']);
+    expect(numbers(2, 2)).toEqual(['1', '2', '6', '8']);
+  });
+
+  it.each(['convert', 'body_style'])('uses the selected pin and body geometry with %s', async (selector) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+    try {
+      const source = await readFile(sch, 'utf8');
+      const standard = / {6}\(symbol "R_1_1"[\s\S]*?\n {6}\)/.exec(source)![0];
+      const alternate = standard
+        .replace('"R_1_1"', '"R_1_2"\n        (rectangle (start -1.016 -2.54) (end 5.08 2.54))')
+        .replace('(at 0 3.81 270)', '(at 0 6.35 270)');
+      const placed = source.replace(standard, `${standard}\n${alternate}`)
+        .replace('(lib_id "Device:R")', `(lib_id "Device:R") (${selector} 2)`)
+        .replace(/^  \(no_connect \(at 127 96\.52\)[^\n]+\n/m, '');
+      await writeFile(sch, `${placed.slice(0, placed.lastIndexOf(')'))}
+        (global_label "ALT_RAIL" (at 88.9 88.9 90) (effects (font (size 1.27 1.27))))
+        (text "X" (at 92.71 95.25 0) (effects (font (size 1.27 1.27))))
+        (wire (pts (xy 88.9 88.9) (xy 120.65 88.9)))
+        (wire (pts (xy 120.65 88.9) (xy 120.65 96.52)))
+        (wire (pts (xy 120.65 96.52) (xy 127 96.52)))
+      )`);
+      const nets = new Map((await pinNets(sch)).map((pin) => [`${pin.ref}.${pin.pinNumber}`, pin.net]));
+      expect(nets.get('R1.1')).toBe('ALT_RAIL');
+      expect(nets.get('U1.3')).toBe('ALT_RAIL');
+      expect(nets.get('R2.1')).toBe('KEY_DAH');
+      const wiring = measureWiringStyle(await readSheetGeometry(sch));
+      expect(wiring).toMatchObject({ twoPinAttached: 1, twoPinIslands: 1, icPinsWired: 1 });
+      expect((await checkLegibility(sch)).findings).toContainEqual(expect.objectContaining({
+        kind: 'text-collision',
+        refs: ['text "X"', 'R1'],
+      }));
+    } finally {
+      await cleanup();
+    }
+  });
+});
 
 describe('sexp parser', () => {
   it('parses quoted strings with escapes', () => {

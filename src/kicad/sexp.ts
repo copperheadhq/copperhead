@@ -104,6 +104,8 @@ export interface PinDef {
   /** Unit the pin belongs to (from the `_<unit>_<style>` child it sits in);
    * 0 for a pin in the common unit, drawn on every placed unit. */
   unit: number;
+  /** Body style of the library pin. Omission and 0 mean it is shared. */
+  bodyStyle?: number;
 }
 
 interface ParsedSheet {
@@ -135,10 +137,8 @@ async function loadSheets(rootSch: string): Promise<ParsedSheet[]> {
   return out;
 }
 
-/** Pin definitions per lib symbol name, in symbol coordinates. Each pin
- * carries the unit of the `_<unit>_<style>` child it was defined in (0 for
- * the common unit); de Morgan alternates (style ≥ 2) are skipped so a pin is
- * recorded once. */
+/** Pin definitions per lib symbol name, in symbol coordinates. Pins retain
+ * the unit and style of their `_<unit>_<style>` child. */
 function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
   const map = new Map<string, PinDef[]>();
   const libs = child(root, 'lib_symbols');
@@ -147,13 +147,13 @@ function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
     const name = atomAt(sym, 1);
     if (!name) continue;
     const pins: PinDef[] = [];
-    const walk = (n: SexpNode, unit: number): void => {
+    const walk = (n: SexpNode, unit: number, bodyStyle: number): void => {
       if (!isList(n)) return;
-      if (tag(n) === 'symbol') {
+      if (n !== sym && tag(n) === 'symbol') {
         const m = /_(\d+)_(\d+)$/.exec(atomAt(n, 1) ?? '');
         if (m) {
-          if (Number(m[2]) >= 2) return; // de Morgan alternate body style
           unit = Number(m[1]);
+          bodyStyle = Number(m[2]);
         }
       }
       if (tag(n) === 'pin') {
@@ -167,23 +167,27 @@ function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
             x: parseFloat(atomAt(at, 1) ?? '0'),
             y: parseFloat(atomAt(at, 2) ?? '0'),
             unit,
+            ...(bodyStyle ? { bodyStyle } : {}),
           });
         }
       }
-      for (const c of n) walk(c, unit);
+      for (const c of n) walk(c, unit, bodyStyle);
     };
-    walk(sym, 0);
+    walk(sym, 0, 0);
     map.set(name, pins);
   }
   return map;
 }
 
-/** The pins a PLACED instance actually shows: its own unit's plus the common
- * unit's. A single-unit symbol keeps every pin (they are all unit ≤ 1). */
-export function pinsOfUnit(defs: PinDef[], unit: number): PinDef[] {
+function placedBodyStyle(node: SexpNode[]): number {
+  return Number.parseInt(atomAt(child(node, 'body_style') ?? child(node, 'convert'), 1) ?? '1', 10) || 1;
+}
+
+/** Select pins for the placed unit and body style, including shared pins. */
+export function pinsOfUnit(defs: PinDef[], unit: number, bodyStyle = 1): PinDef[] {
   const multi = defs.some((p) => p.unit >= 2);
-  if (!multi) return defs;
-  return defs.filter((p) => p.unit === 0 || p.unit === unit);
+  return defs.filter((p) =>
+    (!p.bodyStyle || p.bodyStyle === bodyStyle) && (!multi || p.unit === 0 || p.unit === unit));
 }
 
 /** Symbol-space → schematic-space transform (schematic Y grows downward). */
@@ -374,6 +378,8 @@ export interface PlacedSymbolGeom {
   isPower: boolean;
   /** `(unit N)` of the placed instance; 1 for single-unit symbols. */
   unit: number;
+  /** Placed body style, with 1 as the standard style. */
+  bodyStyle?: number;
   /** Reference and Value property text (absolute schematic coordinates). */
   props: TextItem[];
 }
@@ -393,6 +399,8 @@ export interface SheetGeometry {
   rectangles: RectItem[];
   /** Union bounds of each lib symbol's body graphics, symbol space; null when the entry draws nothing. */
   libBounds: Map<string, Bounds | null>;
+  /** Body bounds for the alternate styles actually placed on this sheet. */
+  alternateLibBounds?: Map<number, Map<string, Bounds | null>>;
   libPins: Map<string, PinDef[]>;
 }
 
@@ -418,7 +426,7 @@ function effectsOf(node: SexpNode[]): { height: number; hidden: boolean } {
   return { height: size ? num(size, 1, 1.27) : 1.27, hidden };
 }
 
-function libBodyBounds(root: SexpNode[]): Map<string, Bounds | null> {
+function libBodyBounds(root: SexpNode[], bodyStyle = 1): Map<string, Bounds | null> {
   const map = new Map<string, Bounds | null>();
   const libs = child(root, 'lib_symbols');
   if (!libs) return map;
@@ -442,10 +450,11 @@ function libBodyBounds(root: SexpNode[]): Map<string, Bounds | null> {
     const walk = (n: SexpNode, unit: number | null): void => {
       if (!isList(n)) return;
       const t = tag(n);
-      if (t === 'symbol') {
+      if (n !== sym && t === 'symbol') {
         const m = /_(\d+)_(\d+)$/.exec(atomAt(n, 1) ?? '');
         if (m) {
-          if (Number(m[2]) >= 2) return; // de Morgan alternate body style
+          const style = Number(m[2]);
+          if (style !== 0 && style !== bodyStyle) return;
           unit = Number(m[1]);
         }
       }
@@ -589,6 +598,23 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
         strokeType: atomAt(child(stroke ?? [], 'type'), 1) ?? 'default',
       };
     });
+    const symbols = symbolsOf(sheet).map(({ sym, mirror, node }) => ({
+      ref: sym.ref,
+      libId: sym.libId,
+      value: sym.value,
+      at: sym.at,
+      mirror,
+      isPower: isPowerSymbol(sym.libId, powerSyms),
+      unit: sym.unit,
+      bodyStyle: placedBodyStyle(node),
+      props: textItemsOf(node, sym.at.rot),
+    }));
+    const alternateLibBounds = new Map<number, Map<string, Bounds | null>>();
+    for (const { bodyStyle } of symbols) {
+      if (bodyStyle !== 1 && !alternateLibBounds.has(bodyStyle)) {
+        alternateLibBounds.set(bodyStyle, libBodyBounds(sheet.root, bodyStyle));
+      }
+    }
     return {
       filePath: sheet.filePath,
       sheetName: sheet.sheetName,
@@ -599,21 +625,13 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
         portrait,
       },
       titleBlock: tb ? { title: tbField('title'), date: tbField('date'), rev: tbField('rev') } : null,
-      symbols: symbolsOf(sheet).map(({ sym, mirror, node }) => ({
-        ref: sym.ref,
-        libId: sym.libId,
-        value: sym.value,
-        at: sym.at,
-        mirror,
-        isPower: isPowerSymbol(sym.libId, powerSyms),
-        unit: sym.unit,
-        props: textItemsOf(node, sym.at.rot),
-      })),
+      symbols,
       wires,
       labels,
       texts,
       rectangles,
       libBounds: libBodyBounds(sheet.root),
+      alternateLibBounds,
       libPins: libPinDefs(sheet.root),
     };
   });
@@ -655,11 +673,11 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
     }
 
     const symPins: { sym: SchematicSymbol; pin: PinDef; k: string }[] = [];
-    for (const { sym, mirror } of symbolsOf(sheet)) {
+    for (const { sym, mirror, node } of symbolsOf(sheet)) {
       // a placed unit of a multi-unit symbol shows only its own unit's pins;
       // resolving the whole package at each instance would invent phantom
       // connection points at every other unit's coordinates
-      const defs = pinsOfUnit(pinDefs.get(sym.libId) ?? [], sym.unit);
+      const defs = pinsOfUnit(pinDefs.get(sym.libId) ?? [], sym.unit, placedBodyStyle(node));
       for (const pin of defs) {
         const abs = pinAbsolute(sym.at, mirror, pin);
         const k = key(abs.x, abs.y);
