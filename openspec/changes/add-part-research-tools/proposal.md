@@ -1,35 +1,45 @@
 # add-part-research-tools: Proposal
 
+> **Status (2026-12-17):** rewritten to cover what is left after add-part-verification (PR #585). That change builds the egress module (`src/research/net.ts`), the shared secret rules, the supplier sources, the evidence store, the web finder and checker, and owns every part status and lifecycle verdict. This change keeps only what happens *while the agent chooses parts*: searching the catalog, searching the web, fetching and citing datasheets, and turning those citations into checkable evidence. Earlier drafts (Brave-only search, DigiKey by default, Nexar, a committed PDF cache, a `VERIFIED(datasheet)` flag) are superseded; the design records why. Not started.
+
 ## Why
 
-The agent currently designs from trained knowledge alone: it cannot look up a datasheet, confirm a part exists, or check availability, so every new part is guesswork flagged `UNVERIFIED` and constraint sources cite datasheets nobody fetched. Grounding part selection and constraint discovery in real, current data removes the biggest credibility gap in `create`/`do` output, and pulls forward the "sourceable becomes a checked constraint" item from the Phase 3 roadmap (SPEC.md §8).
+`parts verify` (add-part-verification) checks a part *after* it is chosen. Nothing yet helps the agent choose well in the first place. In `create` stage 3 and in `do`, the agent still picks parts from trained knowledge: it cannot see whether a part is stocked at JLCPCB (the assembler the pipeline targets: stage 6 and `export bom` emit the JLCPCB file, and #535 is the cost of a wrong LCSC number), whether it is a basic or extended part, or what its datasheet actually says. Every claim it writes in a constraint's `source` names a datasheet nobody fetched, and nothing checks that the cited text exists (#232).
+
+Research done for this rewrite (2026-12-17) also changed the plan's assumptions:
+
+- Every LLM provider copperhead supports except `cursor` and local models now has its own web search, with domain filters and citations. copperhead turns all of it off today. A separate search key is no longer the only way to search, and PR #585 already uses the provider's search for its web check.
+- Committing vendor datasheet PDFs is not safe by default: manufacturer terms often forbid redistribution (for example TI's notice and ST's site terms), and no commercial EDA tool surveyed commits raw datasheets to user repos.
+- A keyless JLCPCB/LCSC catalog exists (the jlcparts snapshot, and the community jlcsearch API), so part search need not wait for a DigiKey key, and gives LCSC numbers, which DigiKey does not.
 
 ## What Changes
 
-- **New tool family: research tools**, available to the agent loop in `do` and `create` alongside file/KiCad/memory tools:
-  - `web_search`: search for reference designs, app notes, and errata
-  - `search_parts`: structured part search (MPN, parametrics, availability, pricing) via a supplier API
-  - `fetch_datasheet`: download a datasheet PDF and cache it in the repo under `.copperhead/datasheets/`, recorded with URL, retrieval date, and content hash so runs stay reproducible and auditable
-- **BREAKING (spec-level): the "no network tools in Phase 1" safety rail (SPEC.md §7) is replaced** by a scoped network boundary: research tools are the only network surface, restricted to an allowlisted set of hosts, and every request is logged to the run transcript. `check` remains contractually LLM-free and network-free (AC-2.1 unchanged).
-- **Sourceable becomes a checked constraint**: part search results (availability, lifecycle status) land in `.copperhead/constraints.json` as cached snapshots with `source` and `retrieved` fields; `check` validates against the cached snapshot without touching the network and reports staleness.
-- **UNVERIFIED gains an upgrade path**: a part whose key parameters are confirmed against a cached datasheet is flagged `VERIFIED(datasheet)` with a pointer to the cached file and the confirming section; parts without fetched evidence stay `UNVERIFIED`. The agent still never invents MPNs.
-- **Fetched facts are cited, not pasted**: any constraint discovered from a fetched document must cite the cached artifact (path + section) in its `source` field, making the registry verifiable by a human without a network connection.
+- **`search_parts`** (agent tool, `create` stage 3 and `do`): searches the JLCPCB/LCSC catalog by MPN, keyword or parameters and returns candidates with MPN, manufacturer, package, LCSC number, basic/extended, stock, price breaks and datasheet URL. Sources: the keyless catalog (behind add-part-verification's jlcparts spike, opt-in until its terms are known), then the keyed `lcsc`, `jlcpcb` and `digikey` sources add-part-verification builds. Results guide the choice; they are never a verdict.
+- **`web_search`** (agent tool): returns metadata only (title, URL, snippet). Backed by the configured provider's own search in an isolated one-shot session (the same plumbing as add-part-verification's finder), or by Brave Search through the `research` egress profile when the provider has none. Absent when neither is available.
+- **`fetch_datasheet`** (agent tool): downloads a datasheet PDF through the `research` profile into a **local, gitignored** cache with its extracted text; a **committed** index (`docs/datasheets.json`) records URL, hashes, title, MPN and retrieval date. Committing the PDFs themselves is an explicit opt-in.
+- **Checkable citations for any constraint** (#232): a constraint or doc claim citing a datasheet names the index entry, page and a verbatim quote; `check` proves the quote is on that page of the cached text, offline. On a fresh clone without the cache, a citation is reported "not checkable", never passed or failed.
+- **Datasheet citations become verification evidence**: `parts verify` reads the citations the agent recorded for a component's specs (`docs/parts.citations.json`) as lookups with `source: "datasheet"`, using the `text-quote` locator and the advisory tier add-part-verification defines for web evidence: a datasheet mismatch can stop an order; a datasheet match never passes one. The datasheet pinout check (PR #589) uses the same citation shape.
+- **Sourcing snapshots** (stock and price only, at each source's commit level) and their offline `check`, as amended by add-part-verification, keyed by component id for the version 2 manifest.
+- **Stage 3 prompt**: when `search_parts` is present, prefer in-stock JLCPCB parts (basic before extended) for JLCPCB assembly and record the LCSC number in the manifest's `suppliers`. With research off, stage 3 is unchanged.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `part-research`: the research tool family (web search, part search, datasheet fetch/cache), the datasheet cache format, how fetched facts enter `constraints.json` with verifiable sources, and the sourceable-constraint snapshot rules.
+- `part-research`: the three research tools, their gating and budgets, the search session, the datasheet cache and index, citations and their offline check, sourcing snapshots.
 
 ### Modified Capabilities
 
-- `safety-rails`: the path-sandboxing requirement's "no network tools exist in Phase 1" clause is replaced with the scoped network boundary (allowlisted hosts, research tools only, per-request transcript logging, network-free `check` untouched); the "No invented part numbers" requirement gains the datasheet-evidence upgrade path from `UNVERIFIED` to `VERIFIED(datasheet)`.
+- `safety-rails`: the scoped network boundary names the `research` profile and the isolated search session; secret hygiene uses the shared rule set (unchanged from the add-part-verification amendment).
+- `part-verification`: datasheet citations as an advisory evidence kind.
+- `create-pipeline`: the stage-3 prompt uses `search_parts` when present.
 
 ## Impact
 
-- **Code**: new `src/research/` (search client, supplier API client, datasheet fetcher/cache); `src/agent/tools.ts` gains the three tool schemas; transcript writer logs network requests; drift/`check` learns to read cached sourceability snapshots.
-- **Config**: `.copperhead/config.json` gains a `research` block (enable flag, host allowlist, supplier API selection); supplier API keys join the env-var-only rule and the `sk-` redaction pattern family.
-- **Repo layout**: `.copperhead/datasheets/` (committed cache) and its index; `.copperhead/runs/` transcripts gain a network-request log section.
-- **Docs**: SPEC.md §7 safety rail rewritten, §8 roadmap item marked pulled-forward; BOM.md flag vocabulary extended with `VERIFIED(datasheet)`.
-- **Dependencies**: one supplier API integration (design.md selects the provider); no new runtime beyond `fetch`.
-- **Unchanged contracts**: `check`/`verify` stay LLM-free and network-free (AC-2.1); spec-gating of edit tools is unaffected; research tools are read-only and never mutate repo files outside the datasheet cache.
+- **Code**: `src/research/` gains `tools.ts` (the three tools), `catalog.ts` (keyless catalog client), `search-session.ts` (provider search, reusing the finder's session setup), `datasheets.ts` (fetch, extract, index, cache), `citations.ts` (offline citation check, shared with the pinout check); a `research` profile in `net.ts`; `src/agent/tools.ts` registers the tools; `src/commands/check.ts` gains the citation and sourcing checks (offline modules only); `src/commands/create.ts` stage-3 prompt line.
+- **Config**: `.copperhead/config.json` gains a `research` block (`enabled`, `catalog`, `search`, `allowHosts`, `commitDatasheets`, `maxPdfMB`, budgets, `stalenessDays`).
+- **Repo layout**: `docs/datasheets.json` and `docs/parts.citations.json` (committed); `.copperhead/datasheets/` (gitignored unless `commitDatasheets`).
+- **Depends on**: add-part-verification (egress module, profiles, secrets, sources, evidence store, finder session, record format, jlcparts spike) and add-structured-part-specs (version 2 manifest, component ids). Implementation starts after both are merged.
+- **Not in scope**: part status and lifecycle (add-part-verification); importing symbols and footprints by LCSC number (PR #626, issue #238); price-optimised BOMs; ordering.
+- **Unchanged contracts**: `check`, `export` and the other `parts` commands stay LLM-free and network-free (AC-2.1); edit tools stay spec-gated; research tools are read-only except the datasheet cache and index.
+- **Specs**: SPEC.md §4.2 tool table, §7 safety rails, §8 roadmap item, new AC-26.x, all at archive time.
