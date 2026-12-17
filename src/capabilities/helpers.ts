@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isKicadFile } from '../util/paths.js';
+import { affectsDrc, isKicadFile } from '../util/paths.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import type { RunContext } from '../agent/context.js';
 
@@ -32,7 +32,7 @@ export function markTouched(ctx: RunContext, rel: string): void {
   if (isKicadFile(rel)) {
     ctx.ledger.onKicadEdit(rel);
     if (rel.endsWith('.kicad_sch')) ctx.lastErc = null;
-    if (rel.endsWith('.kicad_pcb')) ctx.lastDrc = null;
+    if (affectsDrc(rel)) ctx.lastDrc = null;
   } else if (rel.endsWith('.md') || path.basename(rel) === MANIFEST_FILENAME) {
     // the parts manifest is a doc: BOM.md is rendered from it, so writing it
     // by any tool re-opens the drift gate until check_drift sees them agree
