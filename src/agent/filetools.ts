@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, lstat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
@@ -192,7 +192,11 @@ export async function toolSearch(
       if (SKIP_DIRS.has(entry)) continue;
       const abs = path.join(dir, entry);
       const rel = path.relative(repoRoot, abs);
-      const st = await stat(abs);
+      // lstat, not stat, and a symbolic link is skipped, as ripgrep does without --follow. Following
+      // one could read outside the repo (AC-4.2), loop until ELOOP, or stop the whole search on a
+      // link whose target is gone.
+      const st = await lstat(abs).catch(() => null);
+      if (st === null || st.isSymbolicLink()) continue;
       if (st.isDirectory()) {
         await walk(abs);
       } else if (st.size < 5_000_000 && (!globRe || globRe.test(rel))) {
