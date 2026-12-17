@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1090" viewBox="0 0 1440 1090" font-family="Inter, 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+    <style>
+      .t{font-size:13px;fill:#0f172a}
+      .s{font-size:11.5px;fill:#334155}
+      .h{font-size:15px;font-weight:700;fill:#0f172a}
+      .lane{font-size:17px;font-weight:700}
+      .mono{font-family:'JetBrains Mono',Menlo,Consolas,monospace;font-size:12px;fill:#0f172a}
+      .new{fill:#ecfdf5;stroke:#15803d;stroke-width:1.6}
+      .p585{fill:#eff6ff;stroke:#1d4ed8;stroke-width:1.6}
+      .old{fill:#f8fafc;stroke:#64748b;stroke-width:1.4}
+      .gate{fill:#fff7ed;stroke:#c2410c;stroke-width:1.6}
+      .ln{stroke:#475569;stroke-width:1.5;fill:none}
+      .lg{stroke:#15803d;stroke-width:1.6;fill:none;stroke-dasharray:6 4}
+    </style>
+  </defs>
+  <rect width="1440" height="1090" fill="#ffffff"/>
+
+  <!-- Title and legend -->
+  <text x="30" y="38" font-size="22" font-weight="700" fill="#0f172a">Part data in copperhead: choosing parts (this PR) and verifying them (#585)</text>
+  <text x="30" y="60" class="s">Code decides every verdict. An LLM may search and propose, but only checked bytes count, and check / export never touch the network.</text>
+  <rect x="1010" y="22" width="16" height="12" class="p585"/><text x="1032" y="33" class="s">#585 add-part-verification</text>
+  <rect x="1010" y="40" width="16" height="12" class="new"/><text x="1032" y="51" class="s">this PR: add-part-research-tools</text>
+  <rect x="1225" y="22" width="16" height="12" class="old"/><text x="1247" y="33" class="s">existing / #641 manifest</text>
+  <rect x="1225" y="40" width="16" height="12" class="gate"/><text x="1247" y="51" class="s">offline gates</text>
+
+  <!-- Lane 1: choosing parts -->
+  <rect x="20" y="80" width="680" height="512" rx="12" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="38" y="106" class="lane" fill="#166534">1. While the agent chooses parts (this PR)</text>
+
+  <rect x="230" y="122" width="260" height="46" rx="8" class="old"/>
+  <text x="360" y="142" text-anchor="middle" class="h">Agent loop</text>
+  <text x="360" y="159" text-anchor="middle" class="s">create stage 3, or do</text>
+
+  <path d="M300,168 L135,206" class="ln" marker-end="url(#a)"/>
+  <path d="M360,168 L360,206" class="ln" marker-end="url(#a)"/>
+  <path d="M420,168 L585,206" class="ln" marker-end="url(#a)"/>
+
+  <rect x="36" y="208" width="200" height="132" rx="8" class="new"/>
+  <text x="136" y="230" text-anchor="middle" class="mono" font-weight="700">search_parts</text>
+  <text x="48" y="252" class="s">1. JLCPCB/LCSC catalog,</text>
+  <text x="48" y="267" class="s">   keyless (opt-in, unofficial)</text>
+  <text x="48" y="286" class="s">2. keyed jlcpcb, lcsc, digikey</text>
+  <text x="48" y="301" class="s">   (reuses #585 sources)</text>
+  <text x="48" y="322" class="s">→ LCSC #, basic/extended,</text>
+  <text x="48" y="336" class="s">   stock, price, datasheet URL</text>
+
+  <rect x="260" y="208" width="200" height="132" rx="8" class="new"/>
+  <text x="360" y="230" text-anchor="middle" class="mono" font-weight="700">web_search</text>
+  <text x="272" y="252" class="s">isolated one-shot session:</text>
+  <text x="272" y="267" class="s">provider's own search, no</text>
+  <text x="272" y="282" class="s">copperhead tools, empty dir</text>
+  <text x="272" y="301" class="s">fallback: Brave (research profile)</text>
+  <text x="272" y="322" class="s">→ title, URL, snippet only</text>
+  <text x="272" y="336" class="s">   (a pointer, never a fact)</text>
+
+  <rect x="484" y="208" width="200" height="132" rx="8" class="new"/>
+  <text x="584" y="230" text-anchor="middle" class="mono" font-weight="700">fetch_datasheet</text>
+  <text x="496" y="252" class="s">PDF via research profile</text>
+  <text x="496" y="267" class="s">→ per-page extracted text</text>
+  <text x="496" y="286" class="s">agent reads it with read_file</text>
+  <text x="496" y="305" class="s">PDF + text: local cache</text>
+  <text x="496" y="320" class="s">index: committed</text>
+  <text x="496" y="336" class="s">needs no key</text>
+
+  
+  <rect x="36" y="384" width="152" height="74" rx="8" class="old"/>
+  <text x="112" y="404" text-anchor="middle" class="mono">parts.intent.json</text>
+  <text x="112" y="422" text-anchor="middle" class="s">manifest v2 (#641)</text>
+  <text x="112" y="440" text-anchor="middle" class="s">LCSC # in suppliers</text>
+
+  <rect x="364" y="384" width="152" height="74" rx="8" class="new"/>
+  <text x="440" y="404" text-anchor="middle" class="mono">parts.citations.json</text>
+  <text x="440" y="422" text-anchor="middle" class="s">component, field,</text>
+  <text x="440" y="440" text-anchor="middle" class="s">datasheet, page, quote</text>
+
+  <rect x="528" y="384" width="156" height="74" rx="8" class="new"/>
+  <text x="606" y="404" text-anchor="middle" class="mono">datasheets.json</text>
+  <text x="606" y="422" text-anchor="middle" class="s">URL, PDF + text hash,</text>
+  <text x="606" y="440" text-anchor="middle" class="s">pages, extractor</text>
+
+  <rect x="200" y="384" width="152" height="74" rx="8" class="new"/>
+  <text x="276" y="404" text-anchor="middle" class="mono">constraints.json</text>
+  <text x="276" y="422" text-anchor="middle" class="s">sourcing.&lt;component&gt;:</text>
+  <text x="276" y="440" text-anchor="middle" class="s">stock, price, no lifecycle</text>
+
+  <path d="M112,340 L112,382" class="ln" marker-end="url(#a)"/>
+  <path d="M180,340 L250,382" class="ln" marker-end="url(#a)"/>
+  <path d="M606,340 L606,382" class="ln" marker-end="url(#a)"/>
+  <path d="M540,340 L470,382" class="ln" marker-end="url(#a)"/>
+
+  <text x="38" y="480" class="t" font-weight="700">Above: what the agent writes through gated tools.</text>
+  <text x="38" y="495" class="s">All committed; datasheet PDFs and their text stay local by default.</text>
+  <text x="38" y="510" class="s">Constraint sources can cite {datasheet, page, quote} (issue #232).</text>
+  <text x="38" y="525" class="s">Research off (the default): tool list and prompts unchanged.</text>
+  <text x="38" y="540" class="s">Each tool appears only when its backend works.</text>
+  <text x="38" y="555" class="s">Budgets per run: 30 searches, 10 datasheets.</text>
+  <text x="38" y="570" class="s">Not here: symbol/footprint import by LCSC # (PR #626).</text>
+
+  <!-- Lane 2: verifying parts -->
+  <rect x="720" y="80" width="700" height="512" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="738" y="106" class="lane" fill="#1e3a8a">2. After parts are chosen: parts verify (#585)</text>
+
+  <rect x="930" y="122" width="280" height="46" rx="8" class="p585"/>
+  <text x="1070" y="142" text-anchor="middle" class="h">copperhead parts verify</text>
+  <text x="1070" y="159" text-anchor="middle" class="s">reads the manifest; no LLM in any verdict</text>
+
+  <path d="M990,168 L835,206" class="ln" marker-end="url(#a)"/>
+  <path d="M1070,168 L1070,206" class="ln" marker-end="url(#a)"/>
+  <path d="M1150,168 L1305,206" class="ln" marker-end="url(#a)"/>
+
+  <rect x="736" y="208" width="200" height="118" rx="8" class="p585"/>
+  <text x="836" y="230" text-anchor="middle" class="h">Supplier APIs</text>
+  <text x="748" y="252" class="s">lcsc, jlcpcb, digikey</text>
+  <text x="748" y="267" class="s">(+ lcsc-web, opt-in)</text>
+  <text x="748" y="286" class="s">fixed mapping tables</text>
+  <text x="748" y="301" class="s">→ authoritative facts</text>
+  <text x="748" y="316" class="s">   (can VERIFY or CONFLICT)</text>
+
+  <rect x="960" y="208" width="220" height="118" rx="8" class="p585"/>
+  <text x="1070" y="230" text-anchor="middle" class="h">Web check (--web)</text>
+  <text x="972" y="252" class="s">finder: provider search proposes</text>
+  <text x="972" y="267" class="s">   URL + quote, blind to values</text>
+  <text x="972" y="286" class="s">checker: code fetches the page,</text>
+  <text x="972" y="301" class="s">   proves quote, reads the value</text>
+  <text x="972" y="316" class="s">→ advisory facts</text>
+
+  <rect x="1204" y="208" width="200" height="118" rx="8" class="new" stroke-dasharray="6 4"/>
+  <text x="1304" y="230" text-anchor="middle" class="h">Datasheet source</text>
+  <text x="1216" y="252" class="s">added by this PR</text>
+  <text x="1216" y="271" class="s">reads parts.citations.json,</text>
+  <text x="1216" y="286" class="s">proves quote on the cached</text>
+  <text x="1216" y="301" class="s">page, reads the value</text>
+  <text x="1216" y="316" class="s">→ advisory facts</text>
+
+  <path d="M836,326 L960,384" class="ln" marker-end="url(#a)"/>
+  <path d="M1070,326 L1070,384" class="ln" marker-end="url(#a)"/>
+  <path d="M1304,326 L1180,384" class="ln" marker-end="url(#a)"/>
+
+  <rect x="880" y="386" width="380" height="108" rx="8" class="p585"/>
+  <text x="1070" y="406" text-anchor="middle" class="mono" font-weight="700">docs/parts.verification.json (committed)</text>
+  <text x="896" y="428" class="s">status per component, from supplier facts only:</text>
+  <text x="896" y="444" class="t" font-weight="700">VERIFIED · CONFLICT · UNCONFIRMED</text>
+  <text x="896" y="464" class="s">advisory: WEB-MISMATCH / datasheet mismatch can stop</text>
+  <text x="896" y="479" class="s">an order; a web or datasheet match never passes one</text>
+
+  <rect x="736" y="400" width="128" height="80" rx="8" class="p585"/>
+  <text x="800" y="420" text-anchor="middle" class="s" font-weight="700">Evidence store</text>
+  <text x="800" y="437" text-anchor="middle" class="s">raw responses,</text>
+  <text x="800" y="452" text-anchor="middle" class="s">content-addressed</text>
+  <text x="800" y="469" text-anchor="middle" class="s">local, gitignored</text>
+  <path d="M864,440 L878,440" class="ln" marker-end="url(#a)"/>
+
+  <text x="738" y="530" class="s">Verdict = f(facts, component, policy, asOf):</text>
+  <text x="738" y="545" class="s">reproducible offline from the record and the store.</text>
+  <text x="738" y="560" class="s">Raw supplier data stays local (supplier terms);</text>
+  <text x="738" y="575" class="s">committed: verdicts and allowed values only.</text>
+
+  <!-- Cross-lane: citations feed the datasheet source -->
+  <path d="M490,458 L490,612 L1414,612 L1414,267 L1407,267" class="lg" marker-end="url(#ag)"/>
+  <rect x="566" y="603" width="330" height="18" fill="#ffffff"/>
+  <text x="574" y="616" font-size="12" font-weight="600" fill="#15803d">citations become datasheet evidence in parts verify</text>
+
+  <g transform="translate(0,30)">
+  <!-- Lane 3: offline gates -->
+  <rect x="20" y="610" width="1400" height="150" rx="12" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="38" y="636" class="lane" fill="#9a3412">3. Offline gates: no LLM, no network (AC-2.1)</text>
+
+  <rect x="36" y="650" width="820" height="98" rx="8" class="gate"/>
+  <text x="52" y="672" class="h">copperhead check (pre-commit, CI)</text>
+  <text x="52" y="694" class="s">#585: current CONFLICT → error · stale record → warning · hand-edited verdict → error · WEB-MISMATCH → warning</text>
+  <text x="52" y="713" class="s">this PR: citation quote not on its page, dangling id, or cache hash ≠ index → error · no local cache → "not checkable" (counted, never an error)</text>
+  <text x="52" y="732" class="s">this PR: sourcing snapshot missing, stale or zero stock → warning (error with --strict-sourcing)</text>
+
+  <rect x="876" y="650" width="528" height="98" rx="8" class="gate"/>
+  <text x="892" y="672" class="h">copperhead export bom</text>
+  <text x="892" y="694" class="s">refuses a component with a current CONFLICT, whatever the flags (#585)</text>
+  <text x="892" y="713" class="s">refuses an unaccepted web or datasheet mismatch until a person accepts it</text>
+  <text x="892" y="732" class="s">UNCONFIRMED or a match alone changes nothing (verification is opt-in)</text>
+
+  
+  
+  
+  
+
+  <!-- Lane 4: foundation -->
+  <rect x="20" y="780" width="1400" height="170" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="38" y="806" class="lane" fill="#0f172a">4. Shared foundation (built by #585, extended by this PR)</text>
+
+  <rect x="36" y="820" width="900" height="118" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>
+  <text x="52" y="842" class="mono" font-weight="700">src/research/net.ts: the only module that calls fetch</text>
+  <text x="52" y="860" class="s">every profile: HTTPS only, public addresses only, timeouts, streamed size cap, retry on 408/429/5xx, network log</text>
+  <rect x="52" y="872" width="270" height="58" rx="6" class="p585"/>
+  <text x="62" y="890" class="s" font-weight="700">verification profile (#585)</text>
+  <text x="62" y="906" class="s">supplier hosts fixed in code,</text>
+  <text x="62" y="921" class="s">no redirects, JSON ≤ 5 MiB</text>
+  <rect x="334" y="872" width="270" height="58" rx="6" class="p585"/>
+  <text x="344" y="890" class="s" font-weight="700">web-evidence profile (#585)</text>
+  <text x="344" y="906" class="s">GET only, robots.txt obeyed,</text>
+  <text x="344" y="921" class="s">≤ 3 redirects re-checked, ≤ 10 MiB</text>
+  <rect x="616" y="872" width="306" height="58" rx="6" class="new"/>
+  <text x="626" y="890" class="s" font-weight="700">research profile (this PR)</text>
+  <text x="626" y="906" class="s">catalog/search hosts fixed; datasheet hosts</text>
+  <text x="626" y="921" class="s">from allowHosts; PDF ≤ 10 MB; run budgets</text>
+
+  <rect x="952" y="820" width="452" height="56" rx="8" class="p585"/>
+  <text x="966" y="842" class="mono" font-weight="700">redact.ts: one secret rule set</text>
+  <text x="966" y="862" class="s">transcripts redact and continue · committed files fail closed</text>
+
+  <rect x="952" y="884" width="452" height="54" rx="8" class="p585"/>
+  <text x="966" y="905" class="s" font-weight="700">Import-graph test</text>
+  <text x="966" y="923" class="s">net.ts, sources/ and research tools unreachable from check / export</text>
+
+  <!-- Footer: committed vs local -->
+  <text x="30" y="982" class="t" font-weight="700">Committed to git:</text>
+  <text x="160" y="982" class="s">parts.intent.json · parts.verification.json · parts.citations.json · datasheets.json · constraints.json (sourcing snapshots at each source's commit level)</text>
+  <text x="30" y="1006" class="t" font-weight="700">Local only:</text>
+  <text x="160" y="1006" class="s">evidence store (raw supplier and web responses) · datasheet PDFs and extracted text (unless research.commitDatasheets) · run transcripts</text>
+  <text x="30" y="1036" class="s" fill="#64748b">Diagram for the add-part-research-tools rewrite, 2026-12-17. The design.md text wins where this diagram and the design differ.</text>
+</g>
+  <path d="M510,458 L510,678" class="ln" marker-end="url(#a)"/>
+  <path d="M1240,494 L1240,626 L780,626 L780,678" class="ln" marker-end="url(#a)"/>
+  <path d="M1180,494 L1180,678" class="ln" marker-end="url(#a)"/>
+</svg>
