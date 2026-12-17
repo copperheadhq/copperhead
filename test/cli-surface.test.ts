@@ -2,9 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
+import { Option } from 'commander';
 import {
   budgetExtraTurns,
   budgetPromptText,
+  explainArgv,
   parseMaxTurns,
   repoOf,
 } from '../src/util/cli-args.js';
@@ -41,6 +43,73 @@ describe('--repo resolution', () => {
 
   it('defaults to the working directory', () => {
     expect(repoOf({})).toBe(path.resolve(process.cwd()));
+  });
+});
+
+describe('explain: a name that starts with a dash', () => {
+  // commander reads `explain -5V` as an unknown option, and `explain -VBAT` as -V (the version flag) plus
+  // letters, so explainArgv sets such a name after `--`, behind the options, before commander sees the words
+  // the options of the real program: --repo takes a value, -V is the version flag
+  const options = [
+    new Option('--repo <path>'),
+    new Option('--json'),
+    new Option('--plain'),
+    new Option('-V, --version'),
+  ];
+  const rewrite = (...words: string[]): string[] => explainArgv(['node', 'cli.ts', ...words], options).slice(2);
+
+  it('sets a name that starts with a dash after --, behind the options', () => {
+    expect(rewrite('explain', '-5V')).toEqual(['explain', '--', '-5V']);
+    expect(rewrite('explain', '-VBAT')).toEqual(['explain', '--', '-VBAT']);
+    expect(rewrite('explain', '-12V', '--json')).toEqual(['explain', '--json', '--', '-12V']);
+    expect(rewrite('--json', '--repo', 'r', 'explain', '-5V')).toEqual([
+      '--json',
+      '--repo',
+      'r',
+      'explain',
+      '--',
+      '-5V',
+    ]);
+    expect(rewrite('explain', '-5V', '--repo', 'r')).toEqual(['explain', '--repo', 'r', '--', '-5V']);
+  });
+
+  it('keeps the value of an option with the option, even when it starts with a dash', () => {
+    expect(rewrite('explain', '--repo', '-odd', '-5V')).toEqual(['explain', '--repo', '-odd', '--', '-5V']);
+  });
+
+  it('leaves what the program reads as an option alone', () => {
+    for (const words of [
+      ['explain', '-h'],
+      ['explain', '-V'],
+      ['explain', '--help'],
+      ['explain', '--version'],
+      ['explain', '--jsno'], // a mistyped long option stays commander's "unknown option"
+      ['explain', '--repo=r', 'U1'],
+      ['explain', 'U1', '--json'],
+    ]) {
+      expect(rewrite(...words), words.join(' ')).toEqual(words);
+    }
+  });
+
+  it('leaves a call with its own -- alone, and every other command', () => {
+    for (const words of [
+      ['explain', '--', '-5V'],
+      ['explain', '-5V', '--', 'U1'],
+      ['--', 'explain', '-5V'],
+      ['--repo', 'explain', 'check', '-5V'],
+      ['check', '-5V'],
+      ['-V'],
+      ['--json'],
+      [],
+    ]) {
+      expect(rewrite(...words), words.join(' ')).toEqual(words);
+    }
+  });
+
+  it('keeps the operands in the order they were typed', () => {
+    expect(rewrite('explain', '-5V', 'U1')).toEqual(['explain', '--', '-5V', 'U1']);
+    expect(rewrite('explain', 'U1', '-5V')).toEqual(['explain', '--', 'U1', '-5V']);
+    expect(rewrite('explain', '-5V', '-12V', '--json')).toEqual(['explain', '--json', '--', '-5V', '-12V']);
   });
 });
 
