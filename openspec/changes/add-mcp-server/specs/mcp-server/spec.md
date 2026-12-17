@@ -83,6 +83,10 @@ The server SHALL declare an unstable protocol version with a `0.` major, SHALL a
 - **WHEN** `copperhead_doctor` runs where `kicad-cli` is not on PATH
 - **THEN** the result is a report containing a failed `kicad-cli` check, not a tool error
 
+#### Scenario: A configured PCB path is missing
+- **WHEN** the project config names a PCB that is absent from disk
+- **THEN** `copperhead_doctor` and `doctor --json` return a non-blocking `project` warning with the configured path and a recovery hint
+
 #### Scenario: The report never carries a credential value
 - **WHEN** the environment holds an API key and `copperhead_doctor` reports on it
 - **THEN** the key value does not appear anywhere in the result
