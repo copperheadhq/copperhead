@@ -13,7 +13,7 @@ The CLI surface lists `copperhead explain <refdes|net|pin>` as a stretch command
   - Matching rows from `BOM.md` / `PINOUT.md` and other doc mentions are included when those files exist.
   - Unknown queries exit 1 and suggest nearby refdes and net names.
   - `--json` emits `{ ok, hit }` or `{ ok: false, error, suggestions }`.
-- **REPL: `/explain <query>`** runs the same lookup. Inspect-only: no LLM, no writes.
+- **REPL: `/explain <query>`** runs the same lookup. A bare `explain` with one lookup token does too. Inspect-only: no LLM, no writes.
 - No agent-loop, provider, or KiCad-write changes. The sexp reader stays read-only.
 
 ## Capabilities

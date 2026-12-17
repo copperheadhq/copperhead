@@ -25,6 +25,13 @@
 - **WHEN** the query is `SHIELD` and only J1 has pins with that name, on pins S1 and S2
 - **THEN** `ok` is false and the error names J1 pins S1 and S2 and asks for `REF.PIN`
 
+### Requirement: Read-only REPL lookup
+The REPL SHALL route bare `explain <query>` with one query token to the same read-only lookup as `/explain <query>`. Requests with multiple words after bare `explain` SHALL remain agent requests.
+
+#### Scenario: Copied pin query
+- **WHEN** a user enters `explain U1.GPIO14` at the REPL prompt on the open-key fixture
+- **THEN** the REPL reports the pin on KEY_DAH without an agent turn
+
 ### Requirement: Schematic is the source of truth
 A part hit SHALL include value, footprint, library id, sheet, and every pin with its net from the schematic. A net hit SHALL list attached pins. Doc rows from BOM.md and PINOUT.md, and other markdown mentions under `docs/`, MAY decorate the hit and SHALL NOT override schematic fields.
 

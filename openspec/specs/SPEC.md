@@ -347,7 +347,8 @@ copperhead explain <refdes|net|pin>
     net when no such part exists. Also pulls matching rows from BOM.md / PINOUT.md
     and mentions in docs/. No LLM, no network. `--json` emits the same
     structured hit. Unknown queries exit 1 with nearby-name suggestions.
-    The REPL exposes the same lookup as `/explain`.
+    The REPL exposes the same lookup as `/explain`, or as bare `explain`
+    followed by one lookup token. Use `/explain` for multi-word names.
 
 copperhead route [--write]               # route the board's unrouted connections with the configured autorouter (AC-24.28); no LLM, no network
 

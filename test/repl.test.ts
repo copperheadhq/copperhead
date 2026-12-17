@@ -29,6 +29,8 @@ import { fiducialBootFrames, prefersAnimation } from '../src/agent/animate.js';
 import { plainRenderer } from '../src/agent/render.js';
 import { setColorEnabled } from '../src/agent/theme.js';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { tempFixtureRepo } from './helpers.js';
+import { runInit } from '../src/memory/scaffold.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -81,6 +83,12 @@ describe('parseSlash', () => {
     expect(parseSlash('clear')).toEqual({ cmd: '/clear', args: '' });
     expect(parseSlash('help')).toEqual({ cmd: '/help', args: '' });
     expect(parseSlash('EXIT')).toEqual({ cmd: '/quit', args: '' });
+  });
+
+  it('recognizes a bare one-token explain lookup and leaves a prose request alone', () => {
+    expect(parseSlash('Explain U1.GPIO14')).toEqual({ cmd: '/explain', args: 'U1.GPIO14' });
+    expect(parseSlash('explain\t+3V3')).toEqual({ cmd: '/explain', args: '+3V3' });
+    expect(parseSlash('explain how the pull-up works')).toBeNull();
   });
 
   it('tab-completes slash commands', () => {
@@ -697,6 +705,31 @@ describe('runRepl', () => {
     expect(lines.join('\n')).toContain('model switched to codex');
     expect(opts.model).toBe('codex');
     expect(opts.modelSource).toBe('picker');
+  });
+
+  it('runs a copied explain lookup without dispatching an agent turn', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const { input, output, lines, opts } = baseOpts({ repoRoot: repo });
+      let terminal = '';
+      output.on('data', (chunk) => {
+        terminal += String(chunk);
+      });
+      const done = runRepl(opts);
+      try {
+        await vi.waitFor(() => expect(terminal).toContain('❯ '));
+        input.write('Explain U1.GPIO14\n');
+        await vi.waitFor(() => expect(lines.join('\n')).toContain('KEY_DAH'));
+      } finally {
+        input.write('/quit\n');
+      }
+
+      expect(await done).toEqual({ ok: true, turns: 0 });
+      expect(opts.runRequest).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
   });
 
   it('owns the alternate screen and restores it on quit', async () => {
