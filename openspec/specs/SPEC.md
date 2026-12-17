@@ -288,7 +288,7 @@ copperhead score schematic [--json]
     weights, contributions, and the composite. Advisory only — the exit code
     is 0 regardless of the composite. No LLM, no network.
 
-copperhead do "<change request>" [--model codex|gpt-5|claude] [--max-turns N]
+copperhead do "<change request>" [--model codex|gpt-5|claude] [--max-turns N] [--allow-dirty]
     The core loop. See §4.
 
 copperhead skill list
@@ -402,7 +402,7 @@ It's a loop, and it looks a lot like pair-programming, except the codebase is a 
 5. **Repair.** If violations: fix and re-run, up to `maxRepairCycles` (default 5). A repair cycle is a fix that did not work: after an edit, a failing check whose electrical findings (everything but silkscreen text; unrouted connections are a count beside the findings, never among them) did not go down, or, once only silkscreen findings are left, whose total and whose unrouted count both did not go down. The first failure after a clean check, a re-run with no edit in between, and a check that makes progress cost nothing. The budget changes nothing else: `finish` still requires ERC after a schematic edit and DRC after a board edit to pass, and a `finish` that passes ends the run on those checks, so a tool call after it in the same reply is answered, not run. If still failing: revert to the pre-run snapshot and report failure with the violation list.
 6. **Propagate.** Agent runs `check_drift`; any doc that references a changed value/part/pin must be updated in the same run.
 7. **Rationale.** Every non-trivial decision gets a one-line "why" written into the relevant doc.
-8. **Commit.** `git commit` with a structured message (`copperhead: <request>\n\n<summary of edits + verification result>`). Requires clean working tree at start (§7 safety).
+8. **Commit.** `git commit` with a structured message (`copperhead: <request>\n\n<summary of edits + verification result>`). When `do` or `repl` starts dirty, leave the verified edits for review and skip both commit and archive (AC-3.8).
 
 ### 4.2 Tool schemas
 
@@ -580,7 +580,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-3.5 (repair loop)** Given an edit that first produces an ERC violation, the transcript shows: violation parsed → targeted fix → re-run → pass, within `maxRepairCycles`.
 - **AC-3.6 (rollback)** If violations persist after `maxRepairCycles`, working tree equals the pre-run state (`git status` clean, files byte-identical), exit non-zero, transcript path printed.
 - **AC-3.7 (surgical edits)** For every run above: the `.kicad_sch` diff touches only the s-expressions relevant to the change — file not regenerated (assert: < 5% of lines changed for AC-3.1).
-- **AC-3.8 (dirty tree)** With uncommitted changes and no `--allow-dirty`: refuses to start. Holds for `repl` as well as `do`, since `repl` is the default command. With `--allow-dirty`, a rollback restores both the tracked modifications and the untracked files that were present before the run.
+- **AC-3.8 (dirty tree)** With uncommitted changes and no `--allow-dirty`: refuses to start. Holds for `repl` as well as `do`, since `repl` is the default command. With `--allow-dirty`, a rollback restores staged, unstaged and untracked work. On a dirty start, success leaves the edits in the working tree, keeps HEAD and the index unchanged, reports `commit: null` and skips OpenSpec archive. A clean start still commits automatically.
 - **AC-3.9 (dry run)** `--dry-run` prints the proposed diff and writes nothing.
 - **AC-3.10 (provider parity)** AC-3.1 passes with `--model codex`, `--model gpt-5`, `--model claude`, `--model claude-code`, `--model cursor`, and `--model compat:<id>` when each provider is configured.
 - **AC-3.11 (saved login)** With `--model claude-code`, a logged-in Claude Code (`CLAUDE_CODE_OAUTH_TOKEN` set) and **no** `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`, a `do` run completes through the normal verify/commit path; copperhead reads no credential store; and no key material appears in the transcript, summary, or tree (AC-4.1 holds). A missing optional dependency or an unauthenticated install fails through the rollback path with an actionable error, not a raw stack trace.

@@ -904,21 +904,22 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         ctx.ledger.clear('changelog');
       } catch (err) {
         const message = (err as Error).message;
-        log(`warning: changelog append failed (${message}); committing the verified design without a changelog entry`);
+        log(`warning: changelog append failed (${message}); continuing without a changelog entry`);
         await transcript.event('changelog-append-failed', { error: message });
       }
 
-      const commitMsg = `copperhead: ${opts.request}\n\n${summary}\n\nVerification: ${verification}`;
-      // A git failure here (e.g. `git add -A` exiting 128 on an embedded repo)
-      // must land in summary.md as an outcome, not escape as a stack trace
-      // (AC-8.6): roll back per the snapshot contract and report commit-failed.
-      let commit: string;
-      try {
-        commit = await commitAll(repoRoot, commitMsg);
-      } catch (err) {
-        return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');
+      // A user's edits can share a file with ours. Leave both for review.
+      // create owns its pre-stage changes (e.g. board populate) and must commit them.
+      let commit: string | null = null;
+      if (!snap.dirty || opts.meta?.command === 'create') {
+        const commitMsg = `copperhead: ${opts.request}\n\n${summary}\n\nVerification: ${verification}`;
+        try {
+          commit = await commitAll(repoRoot, commitMsg);
+        } catch (err) {
+          return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');
+        }
       }
-      if (ctx.changeId && existsSync(path.join(repoRoot, 'openspec', 'config.yaml'))) {
+      if (commit && ctx.changeId && existsSync(path.join(repoRoot, 'openspec', 'config.yaml'))) {
         // The verified commit already exists; discarding it because archive
         // housekeeping failed would be the worse trade, so this is a warning.
         try {
@@ -933,7 +934,10 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           await transcript.event('openspec-archive-failed', { changeId: ctx.changeId, error: message });
         }
       }
-      await transcript.event('run-committed', { commit, files });
+      const disposition = commit
+        ? `committed ${commit.slice(0, 10)}`
+        : 'changes left uncommitted for review because the working tree started dirty';
+      await transcript.event(commit ? 'run-committed' : 'commit-skipped', { commit, files });
       const runStats = stats('done');
       await transcript.event('run-end', runStats);
       await transcript.writeSummary({
@@ -950,11 +954,12 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         tokensOut,
         outcome: 'success',
         openObligations: null,
+        detail: commit ? undefined : disposition,
         env: meta,
         stats: runStats,
       });
-      log(`committed ${commit.slice(0, 10)} (${files.length} file(s))`);
-      r.finish(outcomeLine(runStats, `committed ${commit.slice(0, 10)}`));
+      if (commit) log(`${disposition} (${files.length} file(s))`);
+      r.finish(outcomeLine(runStats, disposition));
       return {
         outcome: 'success',
         exitPath: 'done',

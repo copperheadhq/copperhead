@@ -74,7 +74,7 @@ describe('finish consults the stage contract before approving (#310)', () => {
 
   it('approves when the contract is met', async () => {
     const c = ctx(async () => null);
-    expect(await finish.handler(c, { outcome: 'done', summary: 's' })).toBe('all gates satisfied; run will commit');
+    expect(await finish.handler(c, { outcome: 'done', summary: 's' })).toBe('all gates satisfied');
     expect(c.finishRequest).toEqual({ outcome: 'done', summary: 's' });
   });
 

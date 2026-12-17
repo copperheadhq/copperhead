@@ -561,11 +561,13 @@ describe('git guard (AC-3.8, AC-3.6)', () => {
     // Regression: `git stash create` only ever captures tracked changes, so
     // restore()'s `git clean -fd` used to wipe every file the user had not
     // added yet, with nothing to recover them from. The dirty-tree preflight
-    // promises the opposite ("copperhead preserve them via git stash create").
+    // promises to preserve those files.
     const { repo, cleanup } = await tempFixtureRepo();
     try {
       const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
       const tracked = await readFile(sch, 'utf8');
+      await writeFile(sch, tracked.replace('KEY_DAH', 'KEY_STAGED'), 'utf8');
+      await execa('git', ['add', 'hardware/open-key.kicad_sch'], { cwd: repo });
       await writeFile(sch, tracked.replace('KEY_DAH', 'KEY_EDITED'), 'utf8');
       await writeFile(path.join(repo, 'hand-written-notes.md'), 'do not lose me\n', 'utf8');
       await mkdir(path.join(repo, 'docs'), { recursive: true });
@@ -580,6 +582,8 @@ describe('git guard (AC-3.8, AC-3.6)', () => {
       await restore(repo, snap);
 
       // The user's uncommitted edit and both untracked files come back...
+      const staged = await execa('git', ['show', ':hardware/open-key.kicad_sch'], { cwd: repo });
+      expect(staged.stdout).toContain('KEY_STAGED');
       expect(await readFile(sch, 'utf8')).toBe(tracked.replace('KEY_DAH', 'KEY_EDITED'));
       expect(await readFile(path.join(repo, 'hand-written-notes.md'), 'utf8')).toBe('do not lose me\n');
       expect(await readFile(path.join(repo, 'docs', 'new-doc.md'), 'utf8')).toBe('nested and untracked\n');
