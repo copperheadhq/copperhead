@@ -42,9 +42,14 @@ With a version 2 manifest, `export bom` SHALL refuse while any part-data error e
 - **WHEN** `create` reaches stage 6 with a manifest that has gaps or errors
 - **THEN** the stage does not fail; with gaps only, `outputs/jlcpcb-bom.csv` is written; with any error it is not, an earlier one is removed, and the errors are printed
 
+#### Scenario: create stage 6 with an unreadable manifest
+
+- **WHEN** `create` reaches stage 6 and `docs/parts.intent.json` exists but does not parse, beside a valid BOM.md
+- **THEN** the stage does not fail, no `outputs/jlcpcb-bom.csv` is written from BOM.md, an earlier one is removed, and the parse error is printed
+
 ### Requirement: Order lines are derived from entries
 
-With a version 2 manifest, `export bom` SHALL group resolved entries into order lines by MPN key (and, for JLCPCB, LCSC number) and SHALL derive each line's quantity from its fitted refdes; no quantity SHALL be read from the manifest. The MPN key of D15 SHALL apply to a version 2 manifest only: a version 1 manifest and a BOM.md without one SHALL group as before. The not-fitted marker SHALL be honoured only in a version 2 render; a hand-written DNP column SHALL NOT remove a part from an order. An entry with `"dnp": true` SHALL keep its full part data, SHALL appear in no supplier CSV, and SHALL be listed in `--json` as not fitted. `--json` SHALL carry `manifestSha256`, each line with its refdes, and each alternate's per-field comparison (match, mismatch or unknown).
+With a version 2 manifest, `export bom` SHALL group resolved entries into order lines by MPN key (and, for JLCPCB, LCSC number, footprint and the value as written, since a JLCPCB line has one Footprint and one Comment) and SHALL derive each line's quantity from its fitted refdes; no quantity SHALL be read from the manifest. The MPN key of D15 SHALL apply to a version 2 manifest only: a version 1 manifest and a BOM.md without one SHALL group as before. The not-fitted marker SHALL be honoured only in a version 2 render; a hand-written DNP column SHALL NOT remove a part from an order. An entry with `"dnp": true` SHALL keep its full part data, SHALL appear in no supplier CSV, and SHALL be listed in `--json` as not fitted. `--json` SHALL carry `manifestSha256`, each line with its refdes, and each alternate's per-field comparison (match, mismatch or unknown).
 
 #### Scenario: DNP part is not ordered
 
