@@ -352,7 +352,10 @@ export const STAGES: Stage[] = [
       return dirHasFiles(path.join(root, 'outputs'), ['.gbr', '.gtl', '.gbl', '.gbs', '.gbo', '.gbp', '.gbd', '.gto', '.gts', '.gml']);
     },
     prompt: () =>
-      'Stage 6: outputs package. Export into outputs/: gerbers+drill (JLC profile), DXF and STEP outline, SVG renders (export_svg), and an ordering BOM.csv generated from BOM.md (refdes, MPN, qty). Every export must succeed.',
+      // export_outputs produces the whole package (gerbers, drill, DXF, STEP,
+      // SVG renders); export_svg only previews into .copperhead/renders/. It is
+      // an edit tool, hidden until a proposal validates, hence the order.
+      'Stage 6: outputs package. Export into outputs/: gerbers+drill (JLC profile), DXF and STEP outline, SVG renders, and an ordering BOM.csv generated from BOM.md (refdes, MPN, qty). Propose and validate a change first, then call export_outputs: it writes the whole package (gerbers+drill, DXF, STEP, SVG renders) into outputs/. export_svg only writes previews to .copperhead/renders/ and is not part of the package. Every export must succeed.',
   },
   {
     name: 'firmware',
