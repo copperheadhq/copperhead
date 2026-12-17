@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import { execa } from 'execa';
 import { existsSync } from 'node:fs';
@@ -55,6 +56,11 @@ export interface DoctorDeps {
   env: NodeJS.ProcessEnv;
   /** Router discovery (add-autoroute-stage); injectable so tests never depend on Java or KiCad. */
   router: (config: CopperheadConfig) => Promise<RouterAvailability>;
+  /**
+   * Whether the optional `@openai/codex-sdk` peer is installed. Injectable so
+   * tests never depend on that package. The default is `codexSdkResolves`.
+   */
+  codexSdkAvailable: () => boolean;
 }
 
 function defaultDeps(): DoctorDeps {
@@ -76,7 +82,27 @@ function defaultDeps(): DoctorDeps {
     openspecVersion: async () => (await execa('openspec', ['--version'])).stdout.trim(),
     env: process.env,
     router: (config) => discoverRouter(config.router ?? {}),
+    codexSdkAvailable: codexSdkResolves,
   };
+}
+
+/** Same sentence `do` throws when the Codex adapter cannot be imported. */
+const CODEX_SDK_HINT =
+  'Codex provider requires the optional @openai/codex-sdk package; install it alongside Copperhead before using --model codex';
+
+/**
+ * True when the optional Codex peer is installed where Node would load it.
+ * The package is ESM-only, so `require.resolve` throws ERR_PACKAGE_PATH_NOT_EXPORTED
+ * once it has found the package. A peer that is not installed is MODULE_NOT_FOUND.
+ * `import()` in makeProvider uses that same lookup and then loads the import entry.
+ */
+export function codexSdkResolves(specifier = '@openai/codex-sdk'): boolean {
+  try {
+    createRequire(import.meta.url).resolve(specifier);
+    return true;
+  } catch (err) {
+    return (err as { code?: string }).code === 'ERR_PACKAGE_PATH_NOT_EXPORTED';
+  }
 }
 
 /**
@@ -227,13 +253,17 @@ async function openspecCheck(probe: () => Promise<string>): Promise<DoctorCheck>
  * Map a resolved model to the credential its provider needs, mirroring
  * makeProvider's prefix routing (agent/loop.ts). Presence-only: it checks that a
  * required API key is set, never that it authenticates (that would need network).
- * Saved-login providers (codex, claude-code) need no key and can't be verified
- * offline, so they report `info` (which does not block `ok`).
+ * Saved-login providers need no key. Login cannot be verified offline, so a
+ * usable adapter reports `info` (which does not block `ok`). Codex is an
+ * optional peer: when `@openai/codex-sdk` does not resolve, the check fails
+ * with the same install hint `do` uses, instead of reporting ready.
+ * `codexSdkAvailable` overrides that lookup (tests). Omit it to resolve the package.
  */
 export function checkCredential(
   model: string,
   env: NodeJS.ProcessEnv,
   compat?: CompatSettings | undefined,
+  codexSdkAvailable?: boolean,
 ): DoctorCheck {
   // OpenAI-compatible endpoint: the credential lives in a variable the user
   // names, and the endpoint is worth showing because it is the whole point of
@@ -303,7 +333,7 @@ export function checkCredential(
           hint: `export ${settings.apiKeyEnv}=... for that endpoint.`,
         };
   }
-  return checkKeyedCredential(model, env);
+  return checkKeyedCredential(model, env, codexSdkAvailable);
 }
 
 /**
@@ -372,7 +402,11 @@ export function checkPromptPrivacy(model: string, compat?: CompatSettings | unde
   };
 }
 
-function checkKeyedCredential(model: string, env: NodeJS.ProcessEnv): DoctorCheck {
+function checkKeyedCredential(
+  model: string,
+  env: NodeJS.ProcessEnv,
+  codexSdkAvailable?: boolean,
+): DoctorCheck {
   // A pasted API key can end up as the model value (--model sk-..., a stray
   // COPPERHEAD_MODEL); redact it before it reaches the report, same policy as
   // transcripts (AC-4.1). Routing below still uses the raw value.
@@ -391,6 +425,14 @@ function checkKeyedCredential(model: string, env: NodeJS.ProcessEnv): DoctorChec
           status: 'fail',
           detail: `${shown} -> ${prefix}: empty model override`,
           hint: `use "${prefix}" or "${prefix}:<model-id>".`,
+        };
+      }
+      if (prefix === 'codex' && (codexSdkAvailable ?? codexSdkResolves()) === false) {
+        return {
+          name: 'provider',
+          status: 'fail',
+          detail: `${shown} -> codex: optional @openai/codex-sdk is not installed`,
+          hint: CODEX_SDK_HINT,
         };
       }
       return {
@@ -424,10 +466,11 @@ function providerCheck(
   flag: string | undefined,
   config: Awaited<ReturnType<typeof loadConfig>>,
   env: NodeJS.ProcessEnv,
+  codexSdkAvailable: boolean,
 ): DoctorCheck {
   try {
     const { model } = resolveModel(flag, config, env);
-    return checkCredential(model, env, resolveCompatSettings(config, env));
+    return checkCredential(model, env, resolveCompatSettings(config, env), codexSdkAvailable);
   } catch (err) {
     // resolveModel throws for two distinct reasons: nothing selects a model at
     // all ("no model configured: ..."), or two-plus credentials are present
@@ -515,7 +558,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
     await kicadCheck(deps.kicadVersion),
     await gitCheck(deps.gitVersion, () => deps.gitIdentity(opts.repoRoot)),
     await openspecCheck(deps.openspecVersion),
-    providerCheck(opts.model, config, deps.env),
+    providerCheck(opts.model, config, deps.env, deps.codexSdkAvailable()),
   ];
   if (resolvedModel) {
     const privacy = checkPromptPrivacy(resolvedModel, compat);
