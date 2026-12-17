@@ -56,3 +56,40 @@ A secret SHALL be anything matching `sk-[A-Za-z0-9_-]+` or a token pattern, the 
 
 - **WHEN** a transcript line contains the value of `DIGIKEY_CLIENT_ID`
 - **THEN** the transcript is written with the value replaced by a marker
+
+### Requirement: The web-evidence profile
+
+The `web-evidence` profile SHALL allow only GET, send no cookies and no credential header, identify itself as `copperhead/<version>`, obey each host's `robots.txt` (a missing file allows, a 5xx disallows), follow at most 3 redirects with every hop checked again against HTTPS, the private-address rule, the denylist and the allowlist, accept only HTML, XHTML, plain text and PDF bodies up to 10 MiB, and limit each host to one request at a time and one a second. It SHALL be the only profile that fetches a URL it did not build. It SHALL NOT retry a 403 with another user agent.
+
+#### Scenario: A redirect to a private address
+
+- **WHEN** a proposed page redirects to `http://192.168.1.1/`
+- **THEN** the redirect is not followed and the candidate gives no fact
+
+#### Scenario: Credentials are never sent to a page
+
+- **WHEN** a web check runs with supplier and provider credentials set
+- **THEN** no request to a proposed page carries an `Authorization` header, a cookie or a credential value
+
+### Requirement: The finder session is isolated
+
+The finder SHALL run in a session with none of copperhead's tools and only the provider's own search: for `claude-code` the built-ins `WebSearch` and `WebFetch` and no other, in an empty temporary working directory; for `codex` `webSearchMode: "live"`, a read-only sandbox, no network access for commands and an empty temporary working directory. The agent loop's provider sessions SHALL keep their built-in tools disabled. The finder, the checker and the `web-evidence` profile SHALL be unreachable from the offline paths by the reachability test.
+
+#### Scenario: The finder cannot touch the repo
+
+- **WHEN** the finder runs with the `claude-code` provider
+- **THEN** the session allows only `WebSearch` and `WebFetch`, its working directory is an empty temporary directory, and no file in the repo is read or written by it
+
+#### Scenario: The agent loop still has no web tools
+
+- **WHEN** `do` runs with the `claude-code` provider after a web check
+- **THEN** the loop's session still has every built-in tool disabled
+
+### Requirement: Third-party text is made safe before use
+
+A quote SHALL be normalized (NFKC, whitespace collapsed, control characters, ANSI escapes and bidirectional overrides removed) before it is compared, printed or written, and committed quotes SHALL pass the fail-closed secret scan. Only the part's identity (MPN, manufacturer, supplier numbers) SHALL be sent to the finder, and each web run SHALL name the provider that searches before it starts.
+
+#### Scenario: A quote with terminal escapes
+
+- **WHEN** a page's matching sentence contains an ANSI escape sequence
+- **THEN** the printed and committed quote contains no escape character

@@ -40,7 +40,7 @@ Nexar was the first choice in an earlier draft, for its cross-distributor covera
 
 ### D4. `web_search` is metadata-only, provider-pluggable
 
-`web_search(query) → [{title, url, snippet}]` through a `SearchProvider` interface (default: Brave Search API; env `BRAVE_API_KEY`). The agent uses results to decide what to fetch as a datasheet, or to cite a reference design URL in docs; it cannot pull arbitrary page bodies. This caps both the safety surface (no prompt injection from arbitrary fetched HTML into the loop) and the token cost. If a reference design's details matter to a decision, the agent records the URL and its claim in the doc flagged for human review, not as a machine-verified fact.
+`web_search(query) → [{title, url, snippet}]` through a `SearchProvider` interface (default: Brave Search API; env `BRAVE_API_KEY`). The agent uses results to decide what to fetch as a datasheet, or to cite a reference design URL in docs; it cannot pull arbitrary page bodies. This caps both the safety surface (no prompt injection from arbitrary fetched HTML into the loop) and the token cost. If a reference design's details matter to a decision, the agent records the URL and its claim in the doc flagged for human review, not as a machine-verified fact. add-part-verification's keyless web check (its D18 to D26) reuses `SearchProvider` as the finder's fallback when the LLM provider has no search of its own; a result counts there only after its checker fetches the page and proves the quote, and even then only as advisory evidence.
 
 ### D5. Datasheet cache is committed, hashed, and indexed
 

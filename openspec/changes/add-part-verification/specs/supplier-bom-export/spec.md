@@ -33,3 +33,17 @@ A mismatch covered by a current acceptance SHALL NOT refuse the export, and `--j
 
 - **WHEN** C5's only mismatch is a digikey voltage covered by a current acceptance and `export bom --supplier jlcpcb` runs
 - **THEN** it writes the CSV and `--json` lists C5's accepted mismatch with its reason
+
+### Requirement: A web mismatch refuses the export and a web match does not verify
+
+`export bom` SHALL refuse while any part has a current record whose computed web result is `WEB-MISMATCH` not covered by an acceptance, whatever the flags, naming the part, field, URL and quote. A `WEB-MATCH` SHALL NOT count as verified. For each part left out as unverified, the output SHALL list its web URLs and quotes.
+
+#### Scenario: A web mismatch blocks the order
+
+- **WHEN** C5 has a current, unaccepted `WEB-MISMATCH` and `export bom --supplier jlcpcb --include-unverified` runs
+- **THEN** it exits non-zero naming C5, the URL and the quote, and writes no CSV
+
+#### Scenario: A web match is not enough
+
+- **WHEN** R1's component has `"verified": false` and its only record is `WEB-MATCH`, and `export bom --supplier jlcpcb` runs
+- **THEN** R1 is left out as unverified and the output lists R1's URLs and quotes for review
