@@ -166,6 +166,25 @@ describe('formatExplain', () => {
 });
 
 describe('copperhead explain (CLI)', () => {
+  it.each(['en_US.UTF-8', 'tr_TR.UTF-8'])('matches pin names under %s', async (locale) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const result = await execa(
+        process.execPath,
+        ['--import', 'tsx', 'src/cli.ts', '--repo', repo, '--json', 'explain', 'gpio14'],
+        { cwd: ROOT, env: { LC_ALL: locale, LANG: locale }, reject: false },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', ref: 'U1', name: 'GPIO14', net: 'KEY_DAH' },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('exits 0 with prose, and --json is machine-readable', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
