@@ -64,6 +64,10 @@ describe('renderManifest', () => {
     expect(bomFootprintId('(off-board)')).toBe('');
     expect(bomFootprintId('`(off-board)`')).toBe('');
   });
+
+  it.each(['-', '--', '—', 'N/A', 'n.a.', 'TBD', 'TBA', 'TBC', 'TODO', 'none', '?', '??', 'UNVERIFIED', '`TBD`'])('reads a footprint cell %j as no footprint', (cell) => {
+    expect(bomFootprintId(cell)).toBe('');
+  });
 });
 
 describe('manifestDrift', () => {
