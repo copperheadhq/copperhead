@@ -31,11 +31,10 @@ const TEXT_PROTOCOL_VERSION = 2;
  */
 export class CachingProvider implements Provider {
   readonly name: string;
-  private hits = 0;
 
   /** Turns served from the on-disk cache so far (5.2: per-stage cache-hit%). */
   get cacheHits(): number {
-    return this.hits;
+    return this.hitCounter.count;
   }
 
   constructor(
@@ -51,8 +50,15 @@ export class CachingProvider implements Provider {
      *  ids), so the endpoint must be part of the key too, or two different hosts
      *  serving "the same" model id would share cached turns. */
     private readonly baseURL?: string,
+    private readonly hitCounter: { count: number } = { count: 0 },
   ) {
     this.name = inner.name;
+  }
+
+  isolated(): Provider {
+    const inner = this.inner.isolated?.();
+    if (!inner || inner === this.inner) return this;
+    return new CachingProvider(inner, this.dir, this.log, this.modelId, this.baseURL, this.hitCounter);
   }
 
   private keyFor(messages: Msg[], tools: ToolSchema[]): string {
@@ -78,8 +84,8 @@ export class CachingProvider implements Provider {
     if (existsSync(file)) {
       try {
         const cached = JSON.parse(await readFile(file, 'utf8')) as Turn;
-        this.hits++;
-        this.log?.(`llm-cache: replayed a cached response (hit #${this.hits}, no tokens spent)`);
+        this.hitCounter.count++;
+        this.log?.(`llm-cache: replayed a cached response (hit #${this.hitCounter.count}, no tokens spent)`);
         // Report zero usage: replaying a cached turn costs nothing.
         return { ...cached, usage: { inputTokens: 0, outputTokens: 0 } };
       } catch {

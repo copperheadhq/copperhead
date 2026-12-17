@@ -62,6 +62,9 @@ export async function runSkillSubRun(opts: {
   provider: Provider;
 }): Promise<ToolResult> {
   const { ctx, skill, args, provider } = opts;
+  // Isolate stateful providers (e.g., Codex threads or session-resumed CLIs) so a nested
+  // sub-run starts with an empty session/cursor and cannot corrupt or close the parent's.
+  const subProvider = provider.isolated?.() ?? provider;
   const savedFinish = ctx.finishRequest;
   const savedReadOnly = ctx.readOnly;
   const only = new Set(skill.tools.filter((n) => n !== 'finish'));
@@ -79,7 +82,7 @@ export async function runSkillSubRun(opts: {
 
   try {
     for (let turn = 0; turn < (skill.maxTurns ?? 8); turn++) {
-      if (await skill.isComplete(ctx, args)) break;
+      if (await skill.isComplete(ctx, args, results)) break;
       const tools = registry.list(ctx).filter((e) => e.kind === 'tool' && only.has(e.name)).map((e) => e.schema);
       let res: Turn;
       let timeoutRetries = 0;
@@ -89,10 +92,10 @@ export async function runSkillSubRun(opts: {
           // deadline, and turnMaxMs caps a turn that keeps streaming.
           res = await withRetry(
             () =>
-              withWatchdog((activity) => provider.chat(messages, tools, { onStream: () => activity() }), {
+              withWatchdog((activity) => subProvider.chat(messages, tools, { onStream: () => activity() }), {
                 idleMs: ctx.config.turnTimeoutMs,
                 maxMs: ctx.config.turnMaxMs,
-                onTimeout: () => provider.close?.(),
+                onTimeout: () => subProvider.close?.(),
               }),
             { isRetryable: isRateLimit, baseMs: 250 },
           );
@@ -119,7 +122,7 @@ export async function runSkillSubRun(opts: {
         await ctx.transcript.event('fabricated-results', { skill: skill.name, notice: res.notice, discarded: res.discarded ?? null });
       }
       if (!res.toolCalls.length) {
-        if (await skill.isComplete(ctx, args)) break;
+        if (await skill.isComplete(ctx, args, results)) break;
         messages.push({ role: 'user', content: res.nudge ?? 'Continue using tools until the report is complete.' });
         continue;
       }
@@ -149,10 +152,17 @@ export async function runSkillSubRun(opts: {
   } finally {
     ctx.finishRequest = savedFinish;
     ctx.readOnly = savedReadOnly;
+    if (subProvider !== provider) {
+      try {
+        await subProvider.close?.();
+      } catch {
+        // best-effort: isolated sub-run provider cleanup must not discard the envelope
+      }
+    }
   }
 
   const detail = results.map(({ name, result }) => `${name}:\n${flatten(result)}`).join('\n\n') || 'no tool results';
-  const complete = await skill.isComplete(ctx, args);
+  const complete = await skill.isComplete(ctx, args, results);
   return seal({
     ok: complete,
     summary: complete ? 'design report' : 'design report incomplete',
