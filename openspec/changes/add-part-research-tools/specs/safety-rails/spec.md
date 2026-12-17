@@ -18,7 +18,7 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **THEN** no module other than `src/research/net.ts` references the network APIs, and neither `net.ts` nor any module under `src/research/sources/` is reachable through the import graph from the `check` command path
 
 ### Requirement: Secret hygiene
-API keys (LLM, part-data and search providers) SHALL exist only in env vars; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit. A secret is `sk-[A-Za-z0-9_-]+`, a token pattern, the value of any env var ending in `_KEY`, `_SECRET` or `_TOKEN`, or any configured credential's value. Transcripts and summaries SHALL redact secrets at write time; evidence and committed files SHALL refuse the write.
+API keys (LLM, part-data and search providers) SHALL exist only in env vars; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit. A secret is `sk-[A-Za-z0-9_-]+`, a token pattern, the value (8 characters or longer) of any env var ending in `_KEY`, `_SECRET` or `_TOKEN`, or any configured credential's value. Transcripts and summaries SHALL redact secrets at write time; evidence and committed files SHALL refuse the write, scanning with the strict `sk-` form of add-part-verification D14.
 
 #### Scenario: No keys anywhere (AC-4.1)
 - **WHEN** the full test suite has run
