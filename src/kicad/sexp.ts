@@ -186,20 +186,22 @@ export function pinsOfUnit(defs: PinDef[], unit: number): PinDef[] {
   return defs.filter((p) => p.unit === 0 || p.unit === unit);
 }
 
-/** Symbol-space → schematic-space transform (schematic Y grows downward). */
+/**
+ * Symbol-space → schematic-space transform (schematic Y grows downward).
+ * Matches KiCad's `SCH_SYMBOL::SetOrientation`: rotate in symbol space first,
+ * then apply any `(mirror x|y)` reflection across the schematic axis.
+ */
 export function pinAbsolute(
   symAt: { x: number; y: number; rot: number },
   mirror: 'x' | 'y' | null,
   pin: { x: number; y: number },
 ): { x: number; y: number } {
-  let px = pin.x;
-  let py = pin.y;
-  if (mirror === 'y') px = -px;
-  if (mirror === 'x') py = -py;
   const theta = (symAt.rot * Math.PI) / 180;
-  const rx = px * Math.cos(theta) - py * Math.sin(theta);
-  const ry = px * Math.sin(theta) + py * Math.cos(theta);
-  return { x: round(symAt.x + rx), y: round(symAt.y - ry) };
+  let dx = pin.x * Math.cos(theta) - pin.y * Math.sin(theta);
+  let dy = -(pin.x * Math.sin(theta) + pin.y * Math.cos(theta));
+  if (mirror === 'y') dx = -dx;
+  if (mirror === 'x') dy = -dy;
+  return { x: round(symAt.x + dx), y: round(symAt.y + dy) };
 }
 
 const round = (n: number): number => Math.round(n * 10000) / 10000;
