@@ -105,7 +105,7 @@ copperhead do "<change request>" [options]
 | --- | --- |
 | `--model <model>` | `codex`, `cursor`, `gpt-5`, `claude`, `claude-code`, or a provider-specific model id. Saved-login providers: `codex` (Codex CLI), `cursor` (Cursor Agent CLI), `claude-code` (Claude Code). |
 | `--max-turns <n>` | Turn budget for this run. Overrides `maxTurns` from config. |
-| `--allow-dirty` | Permit a dirty working tree. The snapshot keeps tracked changes as a `git stash create` object and untracked files as a tree object, so a rollback restores both. |
+| `--allow-dirty` | Permit a dirty working tree. A successful run commits only its own changes and leaves unrelated user changes and the index untouched. If the run edits a path that was already dirty, it refuses the commit and preserves the run's work for recovery. Rollback snapshots tracked and untracked user changes. |
 | `--dry-run` | Propose the diff and write nothing. |
 | `--interactive` | Pause for approval once the proposal validates. |
 

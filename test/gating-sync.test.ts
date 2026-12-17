@@ -67,6 +67,9 @@ describe('spec gating: structural edit lock (invariant 1)', () => {
         what_changes: '- nothing real',
         tasks: '- [ ] test',
       });
+      expect([...ctx.filesTouched]).toEqual(
+        expect.arrayContaining(['openspec/changes/test-change/proposal.md', 'openspec/changes/test-change/tasks.md']),
+      );
       const validated = await dispatchTool(ctx, 'validate_change', {});
       expect(validated).toContain('unlocked');
       expect(ctx.editsUnlocked).toBe(true);
@@ -164,6 +167,7 @@ describe('spec gating: structural edit lock (invariant 1)', () => {
         source: 'docs/SPEC.md#budgets',
         affects: ['R1'],
       });
+      expect(ctx.filesTouched).toContain('.copperhead/constraints.json');
       expect(ctx.ledger.openObligations.some((o) => o.kind === 'affects-revisit')).toBe(true);
       await dispatchTool(ctx, 'resolve_affected', {
         constraint_key: 'power.sleep_current_uA',
