@@ -360,10 +360,14 @@ function zoneDefinition(source: string, span: { start: number; end: number }): s
     // Take the fill's own line with it: the whitespace before it, back to the line break.
     let from = c.start - span.start;
     while (from > 0 && (text[from - 1] === ' ' || text[from - 1] === '\t')) from--;
-    if (from > 0 && text[from - 1] === '\n') from--;
+    if (from > 0 && text[from - 1] === '\n') {
+      from--;
+      if (from > 0 && text[from - 1] === '\r') from--;
+    }
     text = text.slice(0, from) + text.slice(c.end - span.start);
   }
-  return text;
+  // Git's revision and a Windows checkout can have different line endings.
+  return text.replace(/\r\n/g, '\n');
 }
 
 /** An object's KiCad identifier: `uuid` since KiCad 6, `tstamp` before it. */
