@@ -57,10 +57,11 @@ kicad-cli version
    To reuse a Claude subscription through your logged-in Claude Code, also without a model API key:
 
    ```bash
-   claude setup-token                     # while logged into Claude Code
-   export CLAUDE_CODE_OAUTH_TOKEN=...      # the token it prints
+   claude auth login                      # skip if already signed in
    export COPPERHEAD_MODEL=claude-code
    ```
+
+   Alternatively, select `claude-code` in the interactive model picker. If the installed Claude CLI reports that you are signed out, choose **Connect Claude** and follow its prompts. Copperhead checks the login again before switching models.
 
    The Claude Agent SDK ships as an optional dependency, so a normal install includes it. See [Saved login (Claude Code)](/reference/configuration/#saved-login-claude-code).
 

@@ -172,7 +172,7 @@ The model id after `compat:` is whatever that provider calls it (check their mod
 One-time setup:
 
 1. The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) ships as an optional dependency of copperhead, so a normal install includes it and no separate step is needed. If you installed with `--omit=optional` and it is missing, copperhead loads it lazily and errors actionably, telling you to add it with `npm i @anthropic-ai/claude-agent-sdk`.
-2. Be logged into Claude Code, then run `claude setup-token` and export the result as `CLAUDE_CODE_OAUTH_TOKEN` (use `--model claude-code:<id>` to pick a specific model).
+2. Run `claude auth login` or select `claude-code` from the startup picker or `/model`. If the standalone CLI reports a signed-out session, choose **Connect Claude** to start its login flow. Follow Claude's prompts. The picker checks login status again before switching. An existing `CLAUDE_CODE_OAUTH_TOKEN` skips this check. Without a standalone CLI, the SDK handles authentication as before.
 
 Authentication stays entirely with the CLI: copperhead never reads, copies, or logs the credential. A missing dependency or an unauthenticated install fails with an actionable message and leaves your tree untouched, and a rate-limited `claude-code` run never silently falls back to a billed API provider.
 
