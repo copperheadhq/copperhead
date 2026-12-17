@@ -151,6 +151,38 @@ describe('legibility checker: edge semantics', () => {
     }
   });
 
+  it("reports content past KiCad's inner frame line, 12 mm from each paper edge (AC-16.50)", async () => {
+    // A4 is 297 x 210 mm. Between 10 and 12 mm from an edge is the reference
+    // strip, with the column numbers and row letters.
+    const wire = (x1: number, y1: number, x2: number, y2: number): string =>
+      `(wire (pts (xy ${x1} ${y1}) (xy ${x2} ${y2})) (stroke (width 0) (type default)) (uuid "aaaa0000-0000-4000-8000-00000000w001"))`;
+    const cases: [string, string, string, boolean][] = [
+      ['left strip', wire(11, 40, 11, 80), '(paper "A4")', true],
+      ['top strip', wire(40, 11, 80, 11), '(paper "A4")', true],
+      ['right strip', wire(286, 40, 286, 80), '(paper "A4")', true],
+      ['bottom strip', wire(40, 199, 80, 199), '(paper "A4")', true],
+      ['on the left and top lines', wire(12, 12, 12, 80), '(paper "A4")', false],
+      ['on the right line', wire(285, 40, 285, 80), '(paper "A4")', false],
+      ['on the bottom line', wire(40, 198, 80, 198), '(paper "A4")', false],
+      ['portrait bottom strip', wire(40, 286, 80, 286), '(paper "A4" portrait)', true],
+      ['custom paper bottom strip', wire(40, 89, 80, 89), '(paper "User" 150 100)', true],
+      // the title block stays where KiCad draws it: left edge at W - 120, top at H - 44
+      ['just left of the title block', wire(176.5, 180, 176.5, 190), '(paper "A4")', false],
+      ['just above the title block', wire(200, 165.5, 240, 165.5), '(paper "A4")', false],
+      ['inside the title block, left', wire(177.5, 180, 177.5, 190), '(paper "A4")', true],
+      ['inside the title block, top', wire(200, 166.5, 240, 166.5), '(paper "A4")', true],
+    ];
+    for (const [name, body, paper, flagged] of cases) {
+      const { file, cleanup } = await inTemp(sch(body, paper));
+      try {
+        const report = await checkLegibility(file, { docsDir: DOCS });
+        expect(report.findings.some((f) => f.kind === 'out-of-frame'), name).toBe(flagged);
+      } finally {
+        await cleanup();
+      }
+    }
+  });
+
   it('unknown paper size skips page checks loudly instead of passing', async () => {
     const { file, cleanup } = await inTemp(sch(symR('R1', 300, 300), '(paper "Weird")'));
     try {
