@@ -83,6 +83,15 @@ describe('what the design already says', () => {
     expect(errors({ A: CAP }, [place('C1'), place('C2', { value: '1uF' })])).toEqual([expect.stringMatching(/C1 and C2 are one part \(component "A"\) but have the values 10uF and 1uF/)]);
   });
 
+  it('two refdes of one component that write one rating two ways are a warning naming both, since the JLCPCB file splits them', () => {
+    const r = check({ A: CAP }, [place('C1'), place('C2'), place('C3', { value: '10uF 25V' })]);
+    expect([r.errors, r.gaps]).toEqual([[], []]);
+    expect(r.warnings.map((w) => w.detail)).toEqual(['C1 and C3 are one part (component "A") but write the value as "10uF" and "10uF 25V"; the JLCPCB file gives each its own line, so write the value the same way']);
+    // two ratings are the error alone; a part that is not fitted is on no JLCPCB line
+    expect(check({ A: CAP }, [place('C1'), place('C2', { value: '1uF' })]).warnings).toEqual([]);
+    expect(check({ A: CAP }, [place('C1'), place('C2', { value: '10uF 25V', dnp: true })]).warnings).toEqual([]);
+  });
+
   it.each([
     ['Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical', { positions: '4', rows: '1', pitch: '2.54mm', orientation: 'vertical' }],
     ['Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical_SMD', { positions: '10', rows: '2', pitch: '2.54mm', orientation: 'vertical' }],

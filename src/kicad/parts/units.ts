@@ -71,8 +71,8 @@ const EXAMPLE: Record<PrefixedUnit, string> = { 'Ω': '4.7k', F: '100nF', H: '10
 
 const NUM = String.raw`(\d+(?:\.\d+)?|\.\d+)`;
 const STANDARD = new RegExp(`^${NUM}(meg|MEG|Meg|[pPnNuUmkKMG])?([A-Za-z]*)$`);
-/** RKM: the letter is the decimal point (`4K7`, `4R7`, `2n2`, `3V3`). */
-const RKM = /^(\d+)([A-Za-z])(\d+)([A-Za-z]*)$/;
+/** RKM: the letter is the decimal point (`4K7`, `4R7`, `2n2`, `3V3`), and may lead (`R47` is 0.47, `R047` 0.047). */
+const RKM = /^(\d*)([A-Za-z])(\d+)([A-Za-z]*)$/;
 /** A fraction with its unit spelled out (`1/4W`, `1/8W`): how resistor power is commonly written. */
 const FRACTION = /^(\d+)\/(\d+)([A-Za-z]+)$/;
 
@@ -158,7 +158,8 @@ export function parseQuantity(text: string, unit: Unit): Parsed<Quantity> {
     let prefix: string | undefined;
     if (PREFIX_ALIAS[letter] !== undefined) prefix = PREFIX_ALIAS[letter];
     else if (unit === 'Ω' && /^r$/i.test(letter)) prefix = '';
-    else if (UNIT_TEXT[unit].test(letter) && unit !== 'Hz') prefix = '';
+    // a unit letter as the point needs a whole part (3V3, 0W25); a bare V5 or W25 is not a rating anyone writes
+    else if (UNIT_TEXT[unit].test(letter) && unit !== 'Hz' && whole) prefix = '';
     if (prefix !== undefined) {
       if (tail && !UNIT_TEXT[unit].test(tail)) return { ok: false, reason: `"${raw}" is not ${an(UNIT_NAME[unit])} (unit "${tail}")` };
       // the same unit rule as below: "4K7" is a resistance, never a 4.7kV voltage
@@ -168,7 +169,7 @@ export function parseQuantity(text: string, unit: Unit): Parsed<Quantity> {
       }
       const problem = prefixProblem(unit, prefix, raw);
       if (problem) return { ok: false, reason: problem };
-      return { ok: true, value: { value: scale(Number(`${whole}.${frac}`), prefix), unit } };
+      return { ok: true, value: { value: scale(Number(`${whole || '0'}.${frac}`), prefix), unit } };
     }
   }
 

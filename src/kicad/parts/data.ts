@@ -281,6 +281,8 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     const ref = e.ref;
     const known = e.component !== undefined && Object.hasOwn(components, e.component);
     const on = known ? { ref, component: e.component! } : { ref };
+    // a placeholder is reported as one (design D16), not again as an unreadable value
+    const real = (v: string | undefined): string | undefined => (v2 && v !== undefined && isPlaceholder(v) ? undefined : v);
     const err = (text: string): void => void raw.errors.push({ ...on, text });
     const gap = (missing: string, text: string): void => void raw.gaps.push({ ...on, text, missing });
     const warn = (text: string): void => void raw.warnings.push({ ...on, text });
@@ -289,7 +291,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     // category: stated, or inferred from an unambiguous prefix
     let category: PartCategory | null = null;
     let categorySource: PartRecord['categorySource'] = null;
-    if (e.category !== undefined) {
+    if (real(e.category) !== undefined && e.category !== undefined) {
       if (!isCategory(e.category)) err(`unknown category "${e.category}"${suggest(e.category, CATEGORIES)}; use one of ${CATEGORIES.join(', ')}`);
       else if (!categoryFitsPrefix(e.category, prefix)) {
         err(`category "${e.category}" does not fit refdes prefix ${prefix} (a ${prefix} part is ${describePrefix(prefix)}); fix the category, or use "other" for a part the prefix does not describe`);
@@ -297,7 +299,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
         category = e.category;
         categorySource = 'stated';
       }
-    } else if (v2) {
+    } else if (v2 && e.category === undefined) {
       const inferred = inferCategory(prefix);
       if (inferred) {
         category = inferred;
@@ -318,10 +320,11 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     const bySupplier = new Map<string, string>();
     for (const s of suppliers) {
       if (!within(SUPPLIER_IDS, s.supplier)) {
+        if (real(s.supplier) === undefined) continue; // reported as a placeholder
         err(`unknown supplier "${s.supplier}"${suggest(s.supplier, SUPPLIER_IDS)}; use one of ${SUPPLIER_IDS.join(', ')}`);
         continue;
       }
-      if (s.packaging !== undefined && !within(PACKAGINGS, s.packaging)) err(`unknown packaging "${s.packaging}"${suggest(s.packaging, PACKAGINGS)}; use one of ${PACKAGINGS.join(', ')}`);
+      if (real(s.packaging) !== undefined && !within(PACKAGINGS, s.packaging!)) err(`unknown packaging "${s.packaging}"${suggest(s.packaging!, PACKAGINGS)}; use one of ${PACKAGINGS.join(', ')}`);
       if (isPlaceholder(s.partNumber)) continue; // reported above
       if (LCSC_SUPPLIERS.has(s.supplier)) {
         const number = lcscNumber(s.partNumber);
@@ -369,15 +372,17 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     if (category) fitsKind(specs, category, kind, err);
 
     // common fields (design D10)
-    const tempRange = readTempRange(e.tempRange, '', err);
-    const qualifications = readQualifications(e.qualifications, '', err);
-    if (e.msl !== undefined && !within(MSL_LEVELS, e.msl.toLowerCase())) err(`msl "${e.msl}" is not a moisture sensitivity level; use one of ${MSL_LEVELS.join(', ')}`);
+    const tempRange = readTempRange(real(e.tempRange), '', err);
+    const qualifications = readQualifications(e.qualifications?.filter((q) => real(q) !== undefined), '', err);
+    if (real(e.msl) !== undefined && !within(MSL_LEVELS, e.msl!.toLowerCase())) err(`msl "${e.msl}" is not a moisture sensitivity level; use one of ${MSL_LEVELS.join(', ')}`);
     if (e.lifecycle) {
       const { status, asOf } = e.lifecycle;
-      if (!within(LIFECYCLES, status)) err(`lifecycle status "${status}" is not known${suggest(status, LIFECYCLES)}; use one of ${LIFECYCLES.join(', ')}`);
+      if (real(status) === undefined) {
+        // reported as a placeholder
+      } else if (!within(LIFECYCLES, status)) err(`lifecycle status "${status}" is not known${suggest(status, LIFECYCLES)}; use one of ${LIFECYCLES.join(', ')}`);
       else if (status === 'obsolete') err('lifecycle is obsolete; choose a part that is still made');
       else if (status !== 'active') warn(`lifecycle is ${status} (${status === 'ltb' ? 'last-time buy' : 'not recommended for new designs'}); plan a replacement`);
-      if (asOf !== undefined && !isDay(asOf)) err(`lifecycle.asOf "${asOf}" is not a date; write it like 2026-12-01`);
+      if (real(asOf) !== undefined && !isDay(asOf!)) err(`lifecycle.asOf "${asOf}" is not a date; write it like 2026-12-01`);
     }
 
     // alternates: another maker's part, no worse than this one wherever it says
@@ -391,8 +396,8 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       const altErr = (d: string): void => err(`${name}: ${d}`);
       const altSpecs = category ? readSpecs(a.specs ?? {}, category, '', altErr, specs) : {};
       if (category) fitsKind(altSpecs, category, (spec!.discriminator && altSpecs[spec!.discriminator]?.text) || kind, altErr);
-      const altRange = readTempRange(a.tempRange, '', altErr);
-      const altQuals = readQualifications(a.qualifications, '', altErr);
+      const altRange = readTempRange(real(a.tempRange), '', altErr);
+      const altQuals = readQualifications(a.qualifications?.filter((q) => real(q) !== undefined), '', altErr);
       const comparison: FieldComparison[] = [];
       const compare = (field: FieldSpec, original: SpecValue | undefined, substitute: SpecValue | undefined): void => {
         if (!original && !substitute) return;
@@ -439,15 +444,16 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
           if (!set.some((n) => n in stated)) gap(set.map((n) => `specs.${n}`).join('/'), `no ${set.map((n) => `specs.${n}`).join(' or ')}; ${by} needs at least one, like "${fieldOf(category, set[0]!)!.example}"`);
         }
       }
-      if (needRange) {
+      // a part that is not fitted is not ordered, so what the product needs asks nothing of it (design D11, D18)
+      if (needRange && !e.dnp) {
         if (e.tempRange === undefined) gap('tempRange', `no "tempRange"; the project requires ${needRange.raw}`);
         else if (tempRange && compareSpec(TEMP_RANGE, needRange, tempRange).result === 'mismatch') {
           err(`tempRange ${tempRange.raw} does not cover the product's range, ${needRange.raw}`);
         }
       }
-      const lacking = needQuals.filter((q) => qualificationApplies(q, category) && !meetsQualification(qualifications, q, category));
+      const lacking = e.dnp ? [] : needQuals.filter((q) => qualificationApplies(q, category) && !meetsQualification(qualifications, q, category));
       if (lacking.length) gap('qualifications', `no ${lacking.join(', ')} in "qualifications"; the project requires ${lacking.length === 1 ? 'it' : 'them'}`);
-      if (needRohs && e.rohs !== true) {
+      if (needRohs && !e.dnp && e.rohs !== true) {
         if (e.rohs === false) err('"rohs" is false; the project requires RoHS parts');
         else gap('rohs', 'no "rohs"; the project requires RoHS parts');
       }
@@ -484,10 +490,15 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
   const warnings = worded(raw.warnings);
   // an AEC standard asks nothing of the parts another one covers: say so rather than pass them in silence
   const asked = needQuals.filter((q) => q.startsWith('AEC-'));
-  const missed = asked.length ? records.filter((r) => r.category && !r.noPart && REGISTRY[r.category].aec && !asked.some((q) => qualificationApplies(q, r.category))) : [];
+  const missed = asked.length ? records.filter((r) => r.category && !r.noPart && !r.dnp && REGISTRY[r.category].aec && !asked.some((q) => qualificationApplies(q, r.category))) : [];
   if (missed.length) {
     const others = [...new Set(missed.flatMap((r) => REGISTRY[r.category!].aec!))].sort();
-    warnings.push({ detail: `requirements: ${asked.join(', ')} ${asked.length === 1 ? 'does' : 'do'} not cover ${missed.map((r) => r.ref).sort(compareRefs).join(', ')}; add ${others.join(' and ')} to ask for ${missed.length === 1 ? 'its' : 'their'} automotive grade` });
+    // "AEC-Q200" alone is not a qualification the manifest accepts: name the graded spellings it does
+    const spelled = others.map((std) => {
+      const graded = QUALIFICATIONS.filter((q) => q.startsWith(`${std}-G`));
+      return graded.length ? `one of ${graded[0]} to ${graded.at(-1)}` : std;
+    });
+    warnings.push({ detail: `requirements: ${asked.join(', ')} ${asked.length === 1 ? 'does' : 'do'} not cover ${missed.map((r) => r.ref).sort(compareRefs).join(', ')}; to ask for ${missed.length === 1 ? 'its' : 'their'} automotive grade, add ${spelled.join(' and ')}` });
   }
   if (v2) {
     crossComponent(components, records, errors, warnings);
@@ -496,22 +507,30 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
   return { version: manifest.version, records, errors, gaps, warnings };
 }
 
-/** Placeholder words in the fields an order is built from (design D16). Specs are checked where they are read. */
+/** Placeholder words in every string field of an entry and its component (design D16). Specs are checked where they are read. */
 function placeholders(e: PartEntry, err: (d: string) => void): void {
   const look = (name: string, v: string | undefined): void => {
     if (v !== undefined && isPlaceholder(v)) err(`${name} "${v}" is a placeholder; leave the field out until it is known`);
   };
-  for (const k of ['mpn', 'manufacturer', 'footprint', 'singleSource'] as const) look(`"${k}"`, e[k]);
+  for (const k of ['value', 'group', 'libId', 'footprint', 'package', 'rationale', 'category', 'mpn', 'manufacturer', 'singleSource', 'tempRange', 'msl'] as const) look(`"${k}"`, e[k]);
+  for (const q of e.qualifications ?? []) look('"qualifications"', q);
+  if (e.lifecycle) for (const k of ['status', 'asOf', 'source'] as const) look(`"lifecycle.${k}"`, e.lifecycle[k]);
   // the order file would strip these, so two entries could be one order line and two parts here
   const bare = (name: string, v: string | undefined): void => {
     if (v !== undefined && !isPlaceholder(v) && mpnKey(orderableMpn(v)) !== mpnKey(v)) err(`${name} "${v}" is more than a part number; write "${orderableMpn(v)}", and say whether it was checked with "verified"`);
   };
   bare('"mpn"', e.mpn);
   for (const a of e.alternates ?? []) bare('alternate "mpn"', a.mpn);
-  for (const s of e.suppliers ?? []) look(`${s.supplier} part number`, s.partNumber);
+  for (const s of e.suppliers ?? []) {
+    look('supplier', s.supplier);
+    look(`${s.supplier} part number`, s.partNumber);
+    look(`${s.supplier} "packaging"`, s.packaging);
+  }
   for (const a of e.alternates ?? []) {
     look('alternate "mpn"', a.mpn);
     look('alternate "manufacturer"', a.manufacturer);
+    look('alternate "tempRange"', a.tempRange);
+    for (const q of a.qualifications ?? []) look('alternate "qualifications"', q);
   }
 }
 
@@ -575,6 +594,10 @@ function crossComponent(components: Readonly<Record<string, Component>>, records
     });
     const odd = rated.find((x) => !x.read.some((v) => rated[0]!.read.some((w) => sameQuantity(v, w))));
     if (odd) errors.push({ ref: odd.r.ref, detail: `${rated[0]!.r.ref} and ${odd.r.ref} are one part (component "${id}") but have the values ${rated[0]!.r.value} and ${odd.r.value}; give one of them another component` });
+    // the JLCPCB file's Comment column is the value text, so "10k" and "10k 1%" are two lines for one part
+    const fitted = same.filter((r) => !r.dnp);
+    const respelled = fitted.find((r) => r.value !== fitted[0]!.value);
+    if (!odd && respelled) warnings.push({ ref: respelled.ref, detail: `${fitted[0]!.ref} and ${respelled.ref} are one part (component "${id}") but write the value as "${fitted[0]!.value}" and "${respelled.value}"; the JLCPCB file gives each its own line, so write the value the same way` });
     const kinds = same.filter((r) => r.category);
     const other = kinds.find((r) => r.category !== kinds[0]!.category);
     if (other) errors.push({ ref: other.ref, detail: `${kinds[0]!.ref} and ${other.ref} are one part (component "${id}") but read as ${kinds[0]!.category} and ${other.category}; state its "category"` });

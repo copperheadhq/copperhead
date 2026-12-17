@@ -150,31 +150,42 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
 export interface CreateBom {
   /** The file written, or null when there was nothing to write it from or the data is wrong. */
   outPath: string | null;
-  /** Wrong part data that kept the file from being written. */
+  /** Wrong part data, or why the manifest does not parse, that kept the file from being written. */
   errors: string[];
+  /** Why `errors` is non-empty: the manifest does not parse, or its part data is wrong. */
+  reason?: 'invalid-manifest' | 'part-data';
+  /** The manifest path under the configured docs directory, set whenever `errors` is non-empty. */
+  manifestFile?: string;
 }
 
 /**
  * Deterministically emit the JLCPCB assembly BOM alongside the create stage-6
- * outputs (create-pipeline delta). No-op when there is no BOM.md yet; never
- * throws on drift here — the pipeline's own gates own that. Missing data does
- * not stop it, but wrong data does: an order file built from it is worse than
- * none, and one an earlier run left is removed so it is not taken for this one.
+ * outputs (create-pipeline delta; design D7). Never throws: the pipeline's own
+ * gates own drift and completeness. A repo with no manifest emits from BOM.md
+ * (a no-op without one). A manifest that parses emits from the manifest, and
+ * its gaps do not stop it; wrong part data does, and so does a manifest that
+ * does not parse (never a silent fall back to BOM.md): an order file built
+ * from either is worse than none, and one an earlier run left is removed so it
+ * is not taken for this one. The caller prints the errors and does not fail.
  */
 export async function emitCreateJlcpcbBom(repoRoot: string): Promise<CreateBom> {
   const config = await loadConfig(repoRoot);
   const bomPath = path.join(repoRoot, config.docs, 'BOM.md');
-  // The manifest when it parses (no completeness gate: the pipeline's own
-  // gates own that, and this never throws); BOM.md otherwise, as before.
+  const manifestFile = path.join(config.docs, MANIFEST_FILENAME);
   const loaded = await loadManifest(path.join(repoRoot, config.docs));
   let rows: BomRow[];
   const outPath = outFileFor('jlcpcb');
+  const refuse = async (reason: 'invalid-manifest' | 'part-data', errors: string[]): Promise<CreateBom> => {
+    await rm(path.join(repoRoot, outPath), { force: true });
+    return { outPath: null, errors, reason, manifestFile };
+  };
+  if (loaded.state === 'invalid') {
+    const findings = loaded.findings.map((f) => f.detail);
+    return refuse('invalid-manifest', findings.length ? findings : ['not a valid parts manifest']);
+  }
   if (loaded.state === 'ok') {
     const report = checkPartData(loaded.manifest);
-    if (report.errors.length) {
-      await rm(path.join(repoRoot, outPath), { force: true });
-      return { outPath: null, errors: report.errors.map((e) => e.detail) };
-    }
+    if (report.errors.length) return refuse('part-data', report.errors.map((e) => e.detail));
     rows = manifestRows(loaded.manifest, report);
   }
   else if (existsSync(bomPath)) rows = parseBom(await readFile(bomPath, 'utf8'));

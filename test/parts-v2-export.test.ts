@@ -247,7 +247,7 @@ describe('export bom end to end', () => {
     const bad = structuredClone(COMPLETE);
     bad.parts[0]!.specs.power = 'a lot';
     await writeFile(path.join(repo, 'docs', 'parts.intent.json'), JSON.stringify(flat(bad)));
-    expect(await emitCreateJlcpcbBom(repo)).toEqual({ outPath: null, errors: [expect.stringContaining('R1: specs.power')] });
+    expect(await emitCreateJlcpcbBom(repo)).toEqual({ outPath: null, errors: [expect.stringContaining('R1: specs.power')], reason: 'part-data', manifestFile: path.join('docs', 'parts.intent.json') });
     expect(existsSync(path.join(repo, outPath!))).toBe(false);
   });
 
@@ -338,13 +338,33 @@ describe('export bom end to end', () => {
     expect(await readFile(path.join(repo, out!.outPath!), 'utf8')).toContain('C25804');
   });
 
-  it('the create pipeline\'s JLCPCB emit never throws on an incomplete manifest, and falls back to BOM.md on an unreadable one', async () => {
+  it('the create pipeline\'s JLCPCB emit never throws on an incomplete manifest', async () => {
     const m = structuredClone(COMPLETE);
     delete (m.parts[0] as Record<string, unknown>).manufacturer;
     const repo = await repoWith(m);
     const out = await emitCreateJlcpcbBom(repo);
-    expect(await readFile(path.join(repo, out!.outPath!), 'utf8')).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
-    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), 'not json');
-    await expect(emitCreateJlcpcbBom(repo)).resolves.toEqual({ outPath: path.join('outputs', 'jlcpcb-bom.csv'), errors: [] });
+    expect(out.errors).toEqual([]);
+    expect(await readFile(path.join(repo, out.outPath!), 'utf8')).toContain('10k,R1,Resistor_SMD:R_0603_1608Metric,C25804');
+  });
+
+  it('the create pipeline\'s JLCPCB emit refuses an unparseable manifest: no fall back to BOM.md, and an earlier file is removed (D7)', async () => {
+    const repo = await repoWith(COMPLETE);
+    const csv = path.join(repo, 'outputs', 'jlcpcb-bom.csv');
+    expect((await emitCreateJlcpcbBom(repo)).outPath).toBe(path.join('outputs', 'jlcpcb-bom.csv'));
+    expect(existsSync(csv)).toBe(true);
+    expect(existsSync(path.join(repo, 'docs', 'BOM.md'))).toBe(true);
+    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), '{bad');
+    const out = await emitCreateJlcpcbBom(repo);
+    expect(out).toEqual({ outPath: null, errors: [expect.any(String)], reason: 'invalid-manifest', manifestFile: path.join('docs', 'parts.intent.json') });
+    expect(out.errors[0]!.length).toBeGreaterThan(0);
+    expect(existsSync(csv)).toBe(false);
+  });
+
+  it('the create pipeline\'s JLCPCB emit keeps the BOM.md path when there is no manifest', async () => {
+    const repo = await repoWith(COMPLETE);
+    await rm(path.join(repo, 'docs', 'parts.intent.json'));
+    const out = await emitCreateJlcpcbBom(repo);
+    expect(out).toEqual({ outPath: path.join('outputs', 'jlcpcb-bom.csv'), errors: [] });
+    expect(await readFile(path.join(repo, out.outPath!), 'utf8')).toContain('C25804');
   });
 });

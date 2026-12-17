@@ -488,6 +488,12 @@ export function compareRefs(a: string, b: string): number {
   return cmp(x[1]!.toUpperCase(), y[1]!.toUpperCase()) || Number(x[2] || 0) - Number(y[2] || 0) || cmp(x[3]!, y[3]!) || cmp(a, b);
 }
 
+/** Key order inside a component's nested objects (D19); a key no version defines follows, as it was. */
+const SUPPLIER_KEY_ORDER = ['supplier', 'partNumber', 'packaging'] as const;
+const ALTERNATE_KEY_ORDER = ['manufacturer', 'mpn', 'specs', 'tempRange', 'qualifications'] as const;
+const LIFECYCLE_KEY_ORDER = ['status', 'asOf', 'source'] as const;
+const REQUIREMENTS_KEY_ORDER = ['tempRange', 'qualifications', 'rohs'] as const;
+
 /** An object with its known keys in `order`, then any other key as it was. */
 function ordered(o: Record<string, unknown>, order: readonly string[]): Record<string, unknown> {
   const known = order.filter((k) => Object.hasOwn(o, k));
@@ -517,9 +523,21 @@ export function formatManifestJson(json: string, specOrder: (component: Record<s
     if (!isObj(c)) return [id, c];
     const out = ordered(c, COMPONENT_KEYS);
     const refs = parts.filter((p) => p.component === id).map((p) => (p.ref as string).trim());
-    if (isObj(out.specs)) out.specs = ordered(out.specs, specOrder(c, refs));
+    const specs = specOrder(c, refs);
+    if (isObj(out.specs)) out.specs = ordered(out.specs, specs);
+    if (Array.isArray(out.suppliers)) out.suppliers = out.suppliers.map((s) => (isObj(s) ? ordered(s, SUPPLIER_KEY_ORDER) : s));
+    if (Array.isArray(out.alternates)) {
+      out.alternates = out.alternates.map((a) => {
+        if (!isObj(a)) return a;
+        const alt = ordered(a, ALTERNATE_KEY_ORDER);
+        if (isObj(alt.specs)) alt.specs = ordered(alt.specs, specs);
+        return alt;
+      });
+    }
+    if (isObj(out.lifecycle)) out.lifecycle = ordered(out.lifecycle, LIFECYCLE_KEY_ORDER);
     return [id, out];
   };
   const components = isObj(o.components) ? Object.fromEntries(Object.entries(o.components).sort(([a], [b]) => (a < b ? -1 : 1)).map(component)) : o.components;
-  return `${JSON.stringify(ordered({ ...o, ...(components === undefined ? {} : { components }), parts }, MANIFEST_KEY_ORDER), null, 2)}\n`;
+  const requirements = isObj(o.requirements) ? ordered(o.requirements, REQUIREMENTS_KEY_ORDER) : o.requirements;
+  return `${JSON.stringify(ordered({ ...o, ...(requirements === undefined ? {} : { requirements }), ...(components === undefined ? {} : { components }), parts }, MANIFEST_KEY_ORDER), null, 2)}\n`;
 }

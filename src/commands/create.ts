@@ -17,7 +17,6 @@ import {
 } from '../kicad/populate.js';
 import { formatViolations } from '../kicad/report.js';
 import { bomFootprintRows } from '../memory/bom-table.js';
-import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { checkPartsManifest, partsStageComplete, partsStageGap, partsManifestPath } from '../kicad/parts/stage.js';
 import type { MissingFootprint } from '../kicad/footprints.js';
 import { listSymbols } from '../kicad/sexp.js';
@@ -400,12 +399,16 @@ export interface CreateOptions {
  * confirmed complete — on the pass that finishes it and on any later resume — so
  * the file tracks the current BOM.md.
  */
-async function emitJlcpcbAfterOutputs(stageName: string, opts: CreateOptions): Promise<void> {
+export async function emitJlcpcbAfterOutputs(stageName: string, opts: Pick<CreateOptions, 'repoRoot' | 'log'>): Promise<void> {
   if (stageName !== 'outputs') return;
-  const { outPath, errors } = await emitCreateJlcpcbBom(opts.repoRoot);
+  const { outPath, errors, reason, manifestFile } = await emitCreateJlcpcbBom(opts.repoRoot);
   if (outPath) opts.log(stageLine('outputs', `emitted ${outPath} (JLCPCB assembly BOM)`, 'ok'));
   if (errors.length) {
-    opts.log(stageLine('outputs', `no JLCPCB assembly BOM: docs/${MANIFEST_FILENAME} has ${errors.length} part data error(s); fix them, then run \`copperhead export bom --supplier jlcpcb\``, 'err'));
+    // design D7: printed, never a stage failure; the configured docs dir names the file
+    const what = reason === 'invalid-manifest'
+      ? `${manifestFile} is not a valid parts manifest; fix it (\`copperhead parts check\` lists every finding)`
+      : `${manifestFile} has ${errors.length} part data error(s); fix them`;
+    opts.log(stageLine('outputs', `no JLCPCB assembly BOM: ${what}, then run \`copperhead export bom --supplier jlcpcb\``, 'err'));
     for (const e of errors) opts.log(`  - ${e}`);
   }
 }

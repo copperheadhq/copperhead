@@ -85,10 +85,17 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
   const bomRel = path.join(config.docs, 'BOM.md');
   const loaded = await loadManifest(docsDir);
 
+  // the sheet already says which symbol each part is drawn with
+  const symbolsOf = async (): Promise<Map<string, string>> => {
+    const sch = config.schematic && path.join(opts.repoRoot, config.schematic);
+    const symbols = sch && existsSync(sch) ? await listSymbols(sch) : [];
+    return new Map(symbols.map((s) => [s.ref, s.libId]));
+  };
+
   let result;
   let source: PartsImportResult['source'];
   if (loaded.state === 'ok' && loaded.manifest.version < 2) {
-    result = upgradeManifest(loaded.manifest);
+    result = upgradeManifest(loaded.manifest, await symbolsOf());
     result.notes.push(...unreadV1Keys(await readFile(path.join(opts.repoRoot, manifestRel), 'utf8')));
     source = 'manifest-v1';
   } else {
@@ -102,10 +109,7 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
     }
     const bomAbs = path.join(opts.repoRoot, bomRel);
     if (!existsSync(bomAbs)) throw new PartsError(`no ${bomRel} to import`);
-    // the sheet already says which symbol each part is drawn with
-    const sch = config.schematic && path.join(opts.repoRoot, config.schematic);
-    const symbols = sch && existsSync(sch) ? await listSymbols(sch) : [];
-    result = importBom(await readFile(bomAbs, 'utf8'), new Map(symbols.map((s) => [s.ref, s.libId])));
+    result = importBom(await readFile(bomAbs, 'utf8'), await symbolsOf());
     source = 'bom-md';
   }
 

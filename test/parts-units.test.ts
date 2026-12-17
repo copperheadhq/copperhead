@@ -96,6 +96,23 @@ describe('parseQuantity: refused, never guessed', () => {
     expect(refused('1M5F', 'F')).toMatch(/ambiguous.*legacy/);
   });
 
+  it.each([
+    ['R47', 'Ω', 0.47], ['R047', 'Ω', 0.047], ['R1', 'Ω', 0.1], ['r22', 'Ω', 0.22], ['R47Ω', 'Ω', 0.47], ['K47', 'Ω', 470],
+    ['n47', 'F', 0.47e-9], ['u47', 'F', 0.47e-6], ['u1', 'H', 0.1e-6],
+  ] as [string, Unit, number][])('reads a leading-letter RKM %s as %s', (text, unit, expected) => {
+    expect(sameQuantity(ok(text, unit), expected)).toBe(true);
+  });
+
+  it('applies the RKM unit and prefix rules to a leading letter too', () => {
+    expect(refused('K47', 'V')).toMatch(/no unit/);
+    expect(refused('V5', 'V')).toBeTruthy();
+    expect(refused('W25', 'W')).toBeTruthy();
+    expect(refused('R47', 'H')).toMatch(/not an inductance/);
+    expect(refused('R47', 'V')).toMatch(/not a voltage|no unit/);
+    expect(refused('M47F', 'F')).toMatch(/ambiguous.*legacy/);
+    expect(refused('R47V', 'Ω')).toMatch(/not a resistance \(unit "V"\)/);
+  });
+
   it('reads RKM "R" only for ohms (an inductor "4R7" is maker-specific)', () => {
     expect(refused('4R7', 'H')).toMatch(/not an inductance/);
     expect(refused('4R7', 'F')).toMatch(/not a capacitance/);

@@ -19,7 +19,7 @@ const MAKERS: Readonly<Record<string, readonly string[]>> = {
   Nexperia: ['Nexperia USA'],
   'NXP Semiconductors': ['NXP', 'NXP USA', 'Freescale', 'Freescale Semiconductor'],
   'Diodes Incorporated': ['Diodes', 'Diodes Inc', 'Zetex', 'Pericom'],
-  'Renesas Electronics': ['Renesas', 'Intersil', 'IDT', 'Integrated Device Technology', 'Dialog Semiconductor'],
+  'Renesas Electronics': ['Renesas', 'Intersil', 'IDT', 'Integrated Device Technology', 'Dialog Semiconductor', 'Dialog'],
   Yageo: ['YAGEO Corp', 'YAGEO Group'],
   'Murata Electronics': ['Murata', 'Murata Manufacturing'],
   'Samsung Electro-Mechanics': ['Samsung', 'SEMCO'],

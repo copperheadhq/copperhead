@@ -93,6 +93,34 @@ describe('project requirements', () => {
     expect(all(check([IC], need({ rohs: false })))).toEqual(CLEAN);
   });
 
+  it('asks nothing of a part that is not fitted, and still asks it of a fitted entry of the same component', () => {
+    const top = need({ tempRange: '-40°C..105°C', qualifications: ['AEC-Q200-G1'], rohs: true });
+    expect(all(check([{ ...IC, dnp: true }], top))).toEqual(CLEAN);
+    expect(all(check([{ ...CAP, dnp: true }], top))).toEqual(CLEAN);
+    // C5 fitted and C9 not, one component: the requirements are asked once, of C5
+    const r = all(check([CAP, { ...CAP, ref: 'C9', dnp: true }], top));
+    expect(r.errors).toEqual([]);
+    expect(r.gaps).toEqual(['C5: no "tempRange"; the project requires -40°C..105°C', 'C5: no AEC-Q200-G1 in "qualifications"; the project requires it', 'C5: no "rohs"; the project requires RoHS parts']);
+    // every other field is still asked of a part that is not fitted
+    expect(all(check([{ ...IC, dnp: true, manufacturer: undefined }], top)).gaps).toEqual(['U2: no "manufacturer"; name who makes the part (it goes on the distributor carts)']);
+  });
+
+  it('does not name a part that is not fitted as one no required AEC standard reaches', () => {
+    const top = need({ qualifications: ['AEC-Q100-G1'] });
+    expect(all(check([{ ...CAP, dnp: true }], top)).warnings).toEqual([]);
+    expect(all(check([CAP, { ...CAP, ref: 'C9', dnp: true }], top)).warnings).toEqual([expect.stringMatching(/does not cover C5; /)]);
+  });
+
+  it('the AEC advice names qualifications the manifest accepts', () => {
+    const top = need({ qualifications: ['AEC-Q100-G1'] });
+    const D1: Obj = { ref: 'D1', value: 'BAT54', category: 'diode', manufacturer: 'Nexperia', mpn: 'BAT54', footprint: 'L:SOD', suppliers: [{ supplier: 'lcsc', partNumber: 'C1' }], singleSource: 'x' };
+    const [warning] = all(check([CAP, D1], top)).warnings;
+    expect(warning).toBe('requirements: AEC-Q100-G1 does not cover C5, D1; to ask for their automotive grade, add AEC-Q101 and one of AEC-Q200-G0 to AEC-Q200-G4');
+    // what it names is accepted as a requirement
+    for (const q of ['AEC-Q101', 'AEC-Q200-G0', 'AEC-Q200-G4']) expect(all(check([IC], need({ qualifications: [q] }))).errors).toEqual([]);
+    expect(all(check([IC], need({ qualifications: ['AEC-Q200'] }))).errors).toEqual([expect.stringMatching(/"AEC-Q200" is not known/)]);
+  });
+
   it('asks nothing of a board feature, and names an unreadable requirement once', () => {
     expect(all(check([{ ref: 'H1', value: 'M3', footprint: 'L:H', noPart: true }], need({ tempRange: '-40°C..85°C', rohs: true })))).toEqual(CLEAN);
     expect(all(check([CAP, IC], need({ tempRange: '..85°C' })))).toEqual({ ...CLEAN, errors: [expect.stringMatching(/^requirements: tempRange: .*open on one side/)] });
@@ -155,6 +183,20 @@ describe('placeholders and lifecycle', () => {
     [{ specs: specs({ voltage: 'TBD' }) }, 'specs.voltage: "TBD"'],
   ] as [Obj, string][])('%j is wrong data, not missing data', (change, what) => {
     const r = all(check([{ ...CAP, ...change }]));
+    expect(r.errors).toEqual([expect.stringContaining(`${what} is a placeholder; leave the field out until it is known`)]);
+    expect(r.gaps.filter((g) => !/footprint/.test(g))).toEqual([]);
+  });
+
+  it.each([
+    [{ value: 'TBD' }, CAP, '"value" "TBD"'], [{ rationale: 'TBD' }, CAP, '"rationale" "TBD"'], [{ group: '?' }, CAP, '"group" "?"'],
+    [{ libId: 'TBD' }, CAP, '"libId" "TBD"'], [{ package: 'N/A' }, CAP, '"package" "N/A"'], [{ category: 'tbd' }, CAP, '"category" "tbd"'],
+    [{ lifecycle: { status: 'active', source: 'TBD' } }, IC, '"lifecycle.source" "TBD"'], [{ lifecycle: { status: 'active', asOf: 'TBD' } }, IC, '"lifecycle.asOf" "TBD"'],
+    [{ lifecycle: { status: 'tbd' } }, IC, '"lifecycle.status" "tbd"'], [{ tempRange: 'TBD' }, IC, '"tempRange" "TBD"'], [{ msl: 'unknown' }, IC, '"msl" "unknown"'],
+    [{ qualifications: ['TBD'] }, IC, '"qualifications" "TBD"'], [{ suppliers: [{ supplier: 'digikey', partNumber: 'A-ND', packaging: 'tbd' }] }, IC, 'digikey "packaging" "tbd"'],
+    [{ suppliers: [{ supplier: 'tbd', partNumber: 'A-ND' }] }, IC, 'supplier "tbd"'],
+    // (category, lifecycle status, supplier and packaging are read lowercased, as they are written back)
+  ] as [Obj, Obj, string][])('a placeholder in any field is one error naming it: %j', (change, base, what) => {
+    const r = all(check([{ ...base, ...change }]));
     expect(r.errors).toEqual([expect.stringContaining(`${what} is a placeholder; leave the field out until it is known`)]);
     expect(r.gaps.filter((g) => !/footprint/.test(g))).toEqual([]);
   });

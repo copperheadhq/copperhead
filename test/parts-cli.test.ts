@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { writeFile, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
@@ -121,6 +122,58 @@ describe('copperhead parts / export bom (CLI)', () => {
       const exp = await cli(t.repo, ['export', 'bom', '--supplier', 'mouser', '--allow-incomplete']);
       expect(exp.exitCode).toBe(1);
       expect(exp.stderr).toMatch(/--allow-incomplete does not skip these/);
+    } finally {
+      await t.cleanup();
+    }
+  }, 180_000);
+
+  // a complete resistor, its part data on the entry (flat() moves it to a component)
+  const resistor = (ref: string, value: string, mpn: string, lcsc: string) => ({
+    ref, value, manufacturer: 'Yageo', mpn, footprint: 'Resistor_SMD:R_0603_1608Metric',
+    suppliers: [{ supplier: 'lcsc', partNumber: lcsc }], alternates: [{ manufacturer: 'Vishay', mpn: `ALT-${ref}` }],
+    specs: { type: 'general', resistance: value, tolerance: '1%', power: '0.1W', composition: 'thick' }, verified: true,
+  });
+
+  it('parts import stops on one MPN with two LCSC numbers, naming both refdes and both numbers, and writes nothing', async () => {
+    const t = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: t.repo, installHooks: false });
+      await writeFile(path.join(t.repo, 'docs', 'BOM.md'), `| Refdes | Value | Footprint | MPN | Manufacturer | LCSC |
+|---|---|---|---|---|---|
+| R1 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | Yageo | C25804 |
+| R2 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | Yageo | C99999 |
+`);
+      const imp = await cli(t.repo, ['parts', 'import']);
+      expect(imp.exitCode).toBe(1);
+      expect(imp.stderr).toMatch(/nothing was written/);
+      for (const word of ['R1', 'R2', 'C25804', 'C99999']) expect(imp.stderr).toContain(word);
+      expect(existsSync(path.join(t.repo, 'docs', 'parts.intent.json'))).toBe(false);
+    } finally {
+      await t.cleanup();
+    }
+  }, 180_000);
+
+  it('parts check passes a manifest whose only finding is a warning, and prints it; a complete manifest exports with --allow-incomplete and no INCOMPLETE line', async () => {
+    const t = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: t.repo, installHooks: false });
+      const file = path.join(t.repo, 'docs', 'parts.intent.json');
+      // MPNs that differ only in 0 and O: suspicious, not wrong
+      await writeFile(file, JSON.stringify(flat({ version: 2, parts: [resistor('R1', '1k', 'RC0603FR-071KL', 'C21190'), resistor('R2', '1k', 'RC0603FR-O71KL', 'C99999')] }), null, 2));
+      const check = await cli(t.repo, ['parts', 'check']);
+      expect(check.exitCode).toBe(0);
+      expect(check.stdout).toMatch(/1 thing\(s\) to check \(block nothing\):/);
+      expect(check.stdout).toMatch(/component "RC0603FR-071KL" \(R1\) and component "RC0603FR-O71KL" \(R2\) have MPNs that differ only in O\/0 or I\/1\/L/);
+
+      // the fixture board, complete and drift-clean once rendered
+      const U1 = { ref: 'U1', value: 'ESP32-S3-MINI', category: 'ic', manufacturer: 'Espressif', mpn: 'ESP32-S3-MINI-1-N8', footprint: 'RF_Module:ESP32-S3-MINI-1', suppliers: [{ supplier: 'lcsc', partNumber: 'C2913202' }], singleSource: 'module', verified: true };
+      await writeFile(file, JSON.stringify(flat({ version: 2, parts: [resistor('R1', '10k', 'RC0603FR-0710KL', 'C25804'), resistor('R2', '1k', 'RC0603FR-071KL', 'C21190'), U1] }), null, 2));
+      expect((await cli(t.repo, ['parts', 'render'])).exitCode).toBe(0);
+      expect((await cli(t.repo, ['parts', 'check'])).stdout).toMatch(/3 part\(s\), complete/);
+      const exp = await cli(t.repo, ['export', 'bom', '--supplier', 'mouser', '--allow-incomplete']);
+      expect(exp.exitCode).toBe(0);
+      expect(exp.stderr).not.toMatch(/INCOMPLETE/);
+      expect(exp.stdout).toMatch(/wrote outputs\/mouser-bom\.csv/);
     } finally {
       await t.cleanup();
     }

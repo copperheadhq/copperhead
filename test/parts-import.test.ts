@@ -415,6 +415,26 @@ describe('upgradeManifest (version 1 → 2)', () => {
     expect(upgradeManifest(v1).notes).toEqual(['X1: prefix X does not imply a category; set "category"']);
   });
 
+  it('takes a missing symbol id from the schematic, and keeps one the entry states', () => {
+    const libIds = new Map([['R1', 'Device:R_Small'], ['U1', 'fixture:OTHER'], ['C1', 'Device:C_Small']]);
+    const m = upgradeManifest(V1, libIds).manifest!;
+    expect(m.parts.find((p) => p.ref === 'R1')!.libId).toBe('Device:R_Small');
+    expect(m.parts.find((p) => p.ref === 'U1')!.libId).toBe('L:MCU8');
+    const off = parseManifest(flatJson({ version: 1, parts: [{ ref: 'BT1', value: 'CR2032', offBoard: true }] })).manifest!;
+    expect(upgradeManifest(off, new Map([['BT1', 'Device:Battery']])).manifest!.parts[0]!.libId).toBeUndefined();
+  });
+
+  it('reads a test point with no part number as a pad, with nothing to buy and no gap', () => {
+    const v1 = parseManifest(JSON.stringify({ version: 1, parts: [{ ref: 'TP1', package: '1.5mm', value: 'TP' }] })).manifest!;
+    const r = upgradeManifest(v1);
+    expect(r.errors).toEqual([]);
+    expect(r.manifest!.parts[0]).toMatchObject({ ref: 'TP1', noPart: true });
+    expect(r.manifest!.parts[0]!.component).toBeUndefined();
+    expect(r.notes).toEqual(['TP1: a test point with no part number is read as a pad, with nothing to buy ("noPart")']);
+    const report = checkPartData(r.manifest!);
+    expect([report.errors, report.gaps]).toEqual([[], []]);
+  });
+
   it('keeps the old export\'s reading of an UNVERIFIED note, so the orders do not change', () => {
     const m = upgradeManifest(V1).manifest!;
     expect(m.parts[0]!.verified).toBeUndefined();
@@ -504,6 +524,15 @@ describe('parts commands end to end', () => {
     expect(res.source).toBe('manifest-v1');
     expect(JSON.parse(await readFile(path.join(r, 'docs', 'parts.intent.json'), 'utf8')).version).toBe(2);
     expect(await exportAll(r)).toEqual(before);
+  });
+
+  it('upgrading a version 1 manifest reads each missing symbol id from the schematic, as the BOM.md import does', async () => {
+    const r = await repo();
+    const v1 = { version: 1, parts: [{ ref: 'U1', value: 'ESP32-S3-MINI', footprint: 'RF_Module:ESP32-S3-MINI-1', mpn: 'ESP32-S3-MINI-1-N8' }] };
+    await writeFile(path.join(r, 'docs', 'parts.intent.json'), JSON.stringify(v1));
+    await runPartsImport({ repoRoot: r });
+    const m = JSON.parse(await readFile(path.join(r, 'docs', 'parts.intent.json'), 'utf8'));
+    expect(m.parts.find((p: { ref: string }) => p.ref === 'U1').libId).toBe('fixture:ESP32-S3-MINI');
   });
 
   it('parts render: refuses without a manifest, leaves an up-to-date BOM.md alone, backs up a hand edit', async () => {

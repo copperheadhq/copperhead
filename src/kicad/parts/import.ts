@@ -457,9 +457,11 @@ function substitutionsIn(md: string): { substitutions?: Record<string, string>[]
  * Upgrade a version 1 manifest to version 2: every field kept, the category
  * inferred where the prefix is certain, specs read from the value as an
  * import reads them, and `verified` set to what the old export did with the
- * row (it also honoured an UNVERIFIED note in the rationale).
+ * row (it also honoured an UNVERIFIED note in the rationale). `libIds` gives
+ * the symbol the schematic draws for a refdes whose entry names none, as an
+ * import from BOM.md reads it (design D6).
  */
-export function upgradeManifest(v1: PartsManifest): ImportResult {
+export function upgradeManifest(v1: PartsManifest, libIds: ReadonlyMap<string, string> = new Map()): ImportResult {
   const errors: string[] = [];
   const notes: string[] = [];
   // a "-" footprint is left blank, as an import leaves it
@@ -469,7 +471,9 @@ export function upgradeManifest(v1: PartsManifest): ImportResult {
   for (const ref of pads) notes.push(`${ref}: a test point with no part number is read as a pad, with nothing to buy ("noPart")`);
   const expected = manifestRows(v1).map((r) => ({ ...r, ...(blank.has(r.refdes) ? { footprint: '' } : {}), ...(pads.has(r.refdes) ? { noPart: true } : {}) }));
   const flagged = new Map(expected.map((r) => [r.refdes, r.unverified]));
-  const parts = v1.parts.map((e) => {
+  const parts = v1.parts.map((v1Entry) => {
+    const libId = v1Entry.libId || (v1Entry.offBoard ? '' : (libIds.get(v1Entry.ref) ?? ''));
+    const e = libId ? { ...v1Entry, libId } : v1Entry;
     const category = categoryOf(e.ref, { symbol: e.libId ?? '' }, e.footprint ?? '', notes);
     if (pads.has(e.ref)) return entry({ ...e, mpn: '', footprint: blank.has(e.ref) ? '' : e.footprint, verified: false, noPart: true });
     if (!category && !e.noPart) notes.push(`${e.ref}: prefix ${refPrefix(e.ref)} does not imply a category; set "category"`);

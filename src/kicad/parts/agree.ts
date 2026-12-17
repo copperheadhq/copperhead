@@ -35,9 +35,12 @@ const FIELD_NAMES = {
   lcsc: ['lcsc', 'lcscpart#', 'lcscpart', 'jlcpcbpart#', 'jlcpcbpart'],
 } as const;
 
+/** KiCad's sentinel for an empty field (`~`), or a placeholder cell: either is an absent field, which says nothing (D18). */
+const isAbsentField = (v: string): boolean => v.trim() === '~' || isPlaceholderCell(v);
+
 /** Every stated value under those names: a symbol can carry both `MPN` and `Manf#`, and either may be the stale one. */
 const symbolFields = (sym: SchematicSymbol, names: readonly string[]): string[] =>
-  Object.entries(sym.fields).flatMap(([k, v]) => (names.includes(foldName(k)) && !isPlaceholderCell(v) ? [v.trim()] : []));
+  Object.entries(sym.fields).flatMap(([k, v]) => (names.includes(foldName(k)) && !isAbsentField(v) ? [v.trim()] : []));
 
 /**
  * The case a footprint name states, or null: a chip's imperial and metric

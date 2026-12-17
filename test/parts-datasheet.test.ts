@@ -67,11 +67,11 @@ describe('automotive grades', () => {
   });
   it('parts another standard covers are named, not passed in silence', () => {
     const board = [part('U1', 'ic', 'AEC-Q100-G1'), part('R10', 'resistor'), part('R2', 'resistor'), part('D1', 'diode'), part('J1', 'connector')];
-    expect(check(board, need('AEC-Q100-G1')).warnings).toEqual(['requirements: AEC-Q100-G1 does not cover D1, R2, R10; add AEC-Q101 and AEC-Q200 to ask for their automotive grade']);
+    expect(check(board, need('AEC-Q100-G1')).warnings).toEqual(['requirements: AEC-Q100-G1 does not cover D1, R2, R10; to ask for their automotive grade, add AEC-Q101 and one of AEC-Q200-G0 to AEC-Q200-G4']);
     expect(check(board, need('AEC-Q100-G1', 'AEC-Q101', 'AEC-Q200-G1')).warnings).toEqual([]);
     expect(check(board, need('UL')).warnings).toEqual([]);
     expect(check([board[0]!, { ref: 'R1', value: 'pad', footprint: 'x:y', noPart: true }], need('AEC-Q100-G1', 'AEC-Q101')).warnings).toEqual([]);
-    expect(check([board[0]!, board[1]!], need('AEC-Q100-G1', 'AEC-Q101')).warnings).toEqual(['requirements: AEC-Q100-G1, AEC-Q101 do not cover R10; add AEC-Q200 to ask for its automotive grade']);
+    expect(check([board[0]!, board[1]!], need('AEC-Q100-G1', 'AEC-Q101')).warnings).toEqual(['requirements: AEC-Q100-G1, AEC-Q101 do not cover R10; to ask for its automotive grade, add one of AEC-Q200-G0 to AEC-Q200-G4']);
     expect(check(board).warnings).toEqual([]);
   });
   it('an alternate with a better grade is as good, a worse one is not', () => {

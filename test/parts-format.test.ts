@@ -64,6 +64,35 @@ describe('the manifest text every writer writes', () => {
     expect(keys({ ref: 'Y1', value: 'x', specs })).toEqual(['type', 'frequency', 'tolerance']);
     expect(keys({ ref: 'X1', value: 'x', specs })).toEqual(['tolerance', 'frequency', 'type']);
   });
+  it('puts nested supplier, alternate, lifecycle and requirements keys in their fixed order too, and keeps the hash', () => {
+    const doc = {
+      version: 2,
+      requirements: { rohs: true, qualifications: ['AEC-Q200-G1'], tempRange: '-40°C..85°C' },
+      components: {
+        A: {
+          category: 'capacitor',
+          manufacturer: 'Murata',
+          mpn: 'GRM188R61E105KA12D',
+          specs: { voltage: '25V', capacitance: '1uF' },
+          suppliers: [{ packaging: 'cut_tape', partNumber: 'C15849', supplier: 'lcsc' }, { partNumber: 'X1', supplier: 'digikey' }],
+          alternates: [{ qualifications: ['AEC-Q200-G1'], tempRange: '-55°C..125°C', specs: { voltage: '25V', capacitance: '1uF' }, mpn: 'CL10A105KA8NNNC', manufacturer: 'Samsung' }],
+          lifecycle: { source: 'lcsc', asOf: '2026-01-02', status: 'active' },
+        },
+      },
+      parts: [{ component: 'A', value: '1uF', ref: 'C1' }],
+    };
+    const out = JSON.parse(formatManifest(JSON.stringify(doc)));
+    const a = out.components.A;
+    expect(Object.keys(out.requirements)).toEqual(['tempRange', 'qualifications', 'rohs']);
+    expect(Object.keys(a.suppliers[0])).toEqual(['supplier', 'partNumber', 'packaging']);
+    expect(Object.keys(a.suppliers[1])).toEqual(['supplier', 'partNumber']);
+    expect(Object.keys(a.alternates[0])).toEqual(['manufacturer', 'mpn', 'specs', 'tempRange', 'qualifications']);
+    expect(Object.keys(a.alternates[0].specs)).toEqual(Object.keys(a.specs));
+    expect(Object.keys(a.specs)[0]).toBe('capacitance');
+    expect(Object.keys(a.lifecycle)).toEqual(['status', 'asOf', 'source']);
+    expect(canonicalJson(out)).toBe(canonicalJson(doc));
+    expect(parse(formatManifest(JSON.stringify(doc))).sha256).toBe(parse(JSON.stringify(doc)).sha256);
+  });
   it('is stable: formatting twice changes nothing', () => {
     const once = formatManifest(JSON.stringify(DOC));
     expect(formatManifest(once)).toBe(once);

@@ -212,6 +212,17 @@ describe('part-number fields on the symbol', () => {
     expect(await r.drift()).toEqual([]);
   });
 
+  it("reads KiCad's empty-field sentinel ~ as an absent field, never as a value", async () => {
+    const r = await repo(
+      [R, { ...R, ref: 'R2' }],
+      [
+        { ref: 'R1', fields: { MPN: '~', Manufacturer: '~', LCSC: '~' } },
+        { ref: 'R2', fields: { MPN: ' ~ ', 'Manf#': '~', Mfr: '~', 'LCSC Part #': '~' } },
+      ],
+    );
+    expect(await r.drift()).toEqual([]);
+  });
+
   it('reads every alias: the second field can be the stale one', async () => {
     const r = await repo([R], [{ ref: 'R1', fields: { MPN: R.mpn, 'Manf#': 'OLD-1' } }]);
     expect(await r.drift()).toEqual([expect.stringMatching(/MPN OLD-1/)]);
