@@ -4,12 +4,12 @@
 
 ### Requirement: Sources are explicit and credentialed
 
-An online `parts verify` SHALL use a source only when its credentials are set in env vars, or, for the unofficial `lcsc-web` source, when it is explicitly selected. With no usable source, it SHALL exit 2 naming each source and the variables it needs. Every output SHALL name the source of each fact and label `lcsc-web` as unofficial. Mouser, Nexar and JLCPCB website endpoints SHALL NOT be sources.
+An online `parts verify` SHALL use a source only when its credentials are set in env vars, or, for the unofficial `lcsc-web` source, when it is explicitly selected. With no usable source and no web check asked for, it SHALL exit 2 naming each source and the variables it needs, and naming `--web` as the keyless option. `web` SHALL NOT count as a supplier source. Every output SHALL name the source of each fact and label `lcsc-web` as unofficial. Mouser, Nexar and JLCPCB website endpoints SHALL NOT be sources.
 
 #### Scenario: No credentials
 
 - **WHEN** `copperhead parts verify` runs with no source credentials set and no `--source lcsc-web`
-- **THEN** it exits 2, lists `lcsc`, `jlcpcb` and `digikey` with their env var names, makes no network call and writes nothing
+- **THEN** it exits 2, lists `lcsc`, `jlcpcb` and `digikey` with their env var names, names `--web` and whether the configured provider can search, makes no network call and writes nothing
 
 ### Requirement: Offline replay
 
@@ -236,3 +236,130 @@ Without the local store, `check` SHALL NOT recompute verdicts from a verdict-onl
 
 - **WHEN** C5's own record recomputes to VERIFIED, its alternate's record holds an unaccepted mismatch, and both records say VERIFIED
 - **THEN** `check` reports the stored status as wrong and exits 1, because the alternate's CONFLICT makes C5 CONFLICT
+
+### Requirement: The web check is opt-in
+
+`parts verify` SHALL run the keyless web check only with `--web` or when `verify.web` is `"fallback"` (and no supplier source is usable) or `"always"`; the default SHALL be `"off"`. It SHALL run the finder only for selected parts whose current computed status is not VERIFIED. `--offline --web` SHALL be a usage error. With `--web` and a provider that has no search and no configured search provider, it SHALL exit 2 saying so.
+
+#### Scenario: Keyless run with the web check
+
+- **WHEN** `parts verify --web` runs with no supplier credentials set and the `anthropic` provider configured
+- **THEN** it runs the finder for each selected part, records web lookups and facts, and makes no call to a supplier API
+
+#### Scenario: Fallback from config
+
+- **WHEN** `verify.web` is `"fallback"`, no supplier credentials are set, and `parts verify` runs without `--web`
+- **THEN** it runs the web check as if `--web` had been given, and prints which provider searches
+
+#### Scenario: Already verified parts are not searched
+
+- **WHEN** `parts verify --web` runs with jlcpcb credentials set, and jlcpcb verifies R1 but leaves C5 UNCONFIRMED
+- **THEN** the finder runs for C5 and not for R1
+
+#### Scenario: No search available
+
+- **WHEN** `parts verify --web` runs with the `cursor` provider and no search provider configured
+- **THEN** it exits 2 naming the providers that can search, and writes nothing
+
+### Requirement: The finder proposes where to look and nothing else
+
+The finder SHALL be an LLM session per part, separate from any agent loop conversation, with none of copperhead's tools and only the provider's own search. Its input SHALL be the part's category, MPN, canonical manufacturer, supplier numbers, and the fields wanted with their label hints, and SHALL NOT include any spec value from the manifest or any other repo content. Its output SHALL be validated against a schema of `{field, url, quote}` candidates (at most 3 per field, 8 URLs per part, 300 characters per quote); output failing the schema after one correction turn SHALL make every field of that part `unknown` with reason `finder-invalid`. No value, verdict or status the finder states SHALL be used.
+
+#### Scenario: The finder is blind to the expected value
+
+- **WHEN** the finder runs for C5, whose manifest voltage is 25V
+- **THEN** its input names `voltage` and its label hints and contains neither `25V` nor any other spec value of C5
+
+#### Scenario: Invalid finder output
+
+- **WHEN** the finder returns candidates with an unknown key twice in a row for C5
+- **THEN** every web field of C5 is unknown with reason `finder-invalid` and no web fact is recorded for C5
+
+### Requirement: The checker proves every candidate
+
+For every candidate the checker SHALL, in order: apply the URL policy (HTTPS, no user info, length, denylist, allowlist), obey the host's `robots.txt`, fetch through the `web-evidence` profile and store the bytes, extract text with a versioned extractor, require the manifest MPN by MPN key in the text (else `not-this-part`), require the normalized quote in the normalized text (else `quote-not-found`), require a label of the field from the web label table in the quote (else `unlabelled`) and exactly one value of the field's dimension in it, require one distinct value for the field on the whole page (else `ambiguous`), and compare through the registry comparator. A web identity verdict SHALL never be a mismatch. The web SHALL NOT give a lifecycle fact. The extractor and label tables SHALL be part of the policy digest.
+
+#### Scenario: A quote that is not on the page
+
+- **WHEN** the finder proposes the quote `Rated Voltage: 25 V` for C5 and the fetched page's text does not contain it
+- **THEN** the candidate is unknown with reason `quote-not-found` and gives no fact
+
+#### Scenario: A page about another part
+
+- **WHEN** a proposed page's text does not contain C5's MPN under the MPN key
+- **THEN** every candidate from that page is unknown with reason `not-this-part`
+
+#### Scenario: A family datasheet
+
+- **WHEN** a proposed page names C5's MPN and lists rated voltages of 10V, 16V and 25V
+- **THEN** the voltage fact from that page is unknown with reason `ambiguous`
+
+#### Scenario: robots.txt disallows the page
+
+- **WHEN** a proposed URL's host disallows its path for copperhead's user agent in `robots.txt`
+- **THEN** the page is not fetched and the candidate is unknown with reason `robots-disallowed`
+
+### Requirement: Web verdicts are advisory
+
+Web verdicts SHALL NOT count toward VERIFIED or CONFLICT; a part checked only on the web SHALL be UNCONFIRMED with reason `web-only`. Each record with a web lookup SHALL carry a computed web result: `WEB-MISMATCH` when any web verdict is an unaccepted mismatch, `WEB-MATCH` when MPN, manufacturer, package where comparable, and every required spec match on the web with no mismatch, `WEB-PARTIAL` otherwise. `parts verify` SHALL exit 1 on a `WEB-MISMATCH`. The web result SHALL be recomputed, never trusted, like the status.
+
+#### Scenario: Every page agrees
+
+- **WHEN** a web-only run matches C5's MPN, manufacturer and every required spec on two pages
+- **THEN** C5 is UNCONFIRMED with reason `web-only`, its web result is `WEB-MATCH`, and the output lists each URL and quote
+
+#### Scenario: A page disagrees
+
+- **WHEN** a web-only run proves the quote `Rated Voltage 16V` on a page naming C5's MPN, against a manifest voltage of 25V
+- **THEN** C5's web result is `WEB-MISMATCH`, its status is not CONFLICT, and `parts verify` exits 1 naming the URL and quote
+
+### Requirement: Web proof is committed
+
+A web lookup SHALL record the URL, the field asked for, the finder's provider and model, the evidence hash, the status, the retrieval time and the final URL; a web fact SHALL carry a `text-quote` locator with the URL, extractor name and version, normalized quote and offset, and the value lexeme as `raw`. With `verify.web.commitQuotes: false`, web facts SHALL omit `quote`, `raw` and `value` and be checked by shape. The page bytes SHALL stay in the local store and SHALL NOT be committed.
+
+#### Scenario: A reviewer sees the proof
+
+- **WHEN** C5's voltage matches on the web
+- **THEN** C5's committed record holds the URL and the quote that states the voltage, and `.copperhead/evidence/` holds the page bytes
+
+### Requirement: Web evidence replays and cannot be cleared by asking again
+
+`--offline` SHALL recompute web verdicts from the stored pages with the recorded extractor and make no LLM or network call. For a checked component with an unchanged input digest, an online web run SHALL re-fetch every recorded URL before running the finder, SHALL replace a URL's facts only from its re-fetch, SHALL keep the facts of a URL it could not re-fetch and name it, and SHALL add new candidates. At most 8 URLs per part SHALL be kept, dropping the oldest matching facts first and never a mismatch.
+
+#### Scenario: Offline replay of web evidence
+
+- **WHEN** `parts verify --web` runs and then `parts verify --offline` runs with no provider configured
+- **THEN** the written records are byte-identical and no LLM or network call is made
+
+#### Scenario: Rerunning the finder keeps a mismatch
+
+- **WHEN** C5 is `WEB-MISMATCH` from page A, and `parts verify C5 --web` runs again and the finder proposes only page B, which matches
+- **THEN** page A is re-fetched, still states 16V, and C5 stays `WEB-MISMATCH` citing page A
+
+#### Scenario: The page itself changed
+
+- **WHEN** C5 is `WEB-MISMATCH` from page A, and on the next web run page A no longer contains the quote
+- **THEN** page A's fact is dropped, the output says the page changed, and C5 is no longer `WEB-MISMATCH` on page A's word
+
+### Requirement: Web mismatches are accepted per page
+
+`parts accept <ref> <field> --source web --url <url> --reason <text>` SHALL record an acceptance whose fact digest covers `{source, field, raw, url}`. It SHALL exit 2 without `--url` for `--source web`, or when that URL has no current web mismatch for the field.
+
+#### Scenario: A distributor typo is accepted
+
+- **WHEN** C5 is `WEB-MISMATCH` from page A and `parts accept C5 voltage --source web --url <page A> --reason "datasheet p.3: 25 V"` runs, then `parts verify --offline`
+- **THEN** C5 is not `WEB-MISMATCH`, and a mismatch on another page with the same value is still reported
+
+### Requirement: `check` warns on a web mismatch
+
+`check` SHALL report a current `WEB-MISMATCH` as a warning naming the ref, field, URL and quote, and SHALL NOT fail on it. It SHALL recompute web verdicts from committed `raw` and report an error for a web verdict that differs under the same policy digest.
+
+#### Scenario: Web mismatch in check
+
+- **WHEN** C5's current record is `WEB-MISMATCH` and has no CONFLICT
+- **THEN** `check` exits 0 and warns naming C5, the field, the URL and the quote
+
+#### Scenario: A web verdict edited by hand
+
+- **WHEN** C5's web verdict is changed from mismatch to match by hand under the current policy
+- **THEN** `check` exits 1 naming C5 and the field
