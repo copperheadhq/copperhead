@@ -13,6 +13,10 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** a tool call targets a path that passes through a symbolic link leading outside the repo root: a link to a folder or file outside, a link to a file that does not exist yet, a link whose target has `..` after another link, a chain of more than 40 links, or a path that cannot be checked (a loop of links, a path too long for the system, a folder that cannot be read)
 - **THEN** the call is rejected with an error and no file outside the repo is read, written or changed, and `search` does not follow symbolic links
 
+#### Scenario: Decision log and constraint registry stay inside the repo (AC-4.2)
+- **WHEN** `record_decision` or `record_constraint` runs, or a run re-opens deferred constraints, and the decision log, the constraint registry or the folder that holds either is a symbolic link leading outside the repo root
+- **THEN** the call is rejected with an error and no file outside the repo is written by it
+
 ### Requirement: Git-state preconditions and rollback
 `do` and `repl` SHALL refuse to start on a dirty git tree unless `--allow-dirty` is passed, whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked-but-not-ignored files that `git stash create` cannot capture; on unrecoverable failure the working tree SHALL be restored to the pre-run snapshot, tracked and untracked alike.
 

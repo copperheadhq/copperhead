@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { resolveInRepo } from '../util/paths.js';
 
 /**
  * Machine-readable constraint registry (SPEC §2.6). Built simultaneously with
@@ -64,8 +65,11 @@ export function layoutConstraintProblem(
   return null;
 }
 
+/** Where the registry sits, from the repo root. */
+const REGISTRY_REL = path.join('.copperhead', 'constraints.json');
+
 export function constraintsPath(repoRoot: string): string {
-  return path.join(repoRoot, '.copperhead', 'constraints.json');
+  return path.join(repoRoot, REGISTRY_REL);
 }
 
 export async function loadConstraints(repoRoot: string): Promise<ConstraintRegistry> {
@@ -75,7 +79,8 @@ export async function loadConstraints(repoRoot: string): Promise<ConstraintRegis
 }
 
 export async function saveConstraints(repoRoot: string, registry: ConstraintRegistry): Promise<void> {
-  const p = constraintsPath(repoRoot);
+  // The registry, or the folder that holds it, may be a symbolic link that leads out of the repo (AC-4.2).
+  const p = resolveInRepo(repoRoot, REGISTRY_REL);
   await mkdir(path.dirname(p), { recursive: true });
   await writeFile(p, JSON.stringify(registry, null, 2) + '\n', 'utf8');
 }
@@ -85,6 +90,7 @@ export async function saveConstraint(
   key: string,
   constraint: Constraint,
 ): Promise<ConstraintRegistry> {
+  resolveInRepo(repoRoot, REGISTRY_REL); // refuse before reading what a link leads to
   const registry = await loadConstraints(repoRoot);
   registry[key] = constraint;
   await saveConstraints(repoRoot, registry);

@@ -7,6 +7,8 @@ import path from 'node:path';
 import { resolveInRepo, SandboxError } from '../src/util/paths.js';
 import { toolEditFile, toolReadFile, toolSearch, toolWriteFile } from '../src/agent/filetools.js';
 import { HANDLERS } from '../src/capabilities/handlers.js';
+import { ObligationsLedger } from '../src/agent/ledger.js';
+import { reopenDeferredAffects } from '../src/memory/constraints.js';
 
 // A repo that holds links pointing out of it (AC-4.2). Where the system refuses to make a link
 // (Windows without the privilege), these tests are skipped.
@@ -283,5 +285,125 @@ describe.skipIf(!linkable)('search does not follow symbolic links (AC-4.2)', () 
     await symlink('docs', path.join(repo, 'alias'));
     const found = await toolSearch(repo, 'inside');
     expect(found.map((m) => m.file)).toEqual([path.join('docs', 'note.txt')]);
+  });
+});
+
+describe.skipIf(!linkable)('the decision log and the constraint registry stay inside the repo (AC-4.2)', () => {
+  const recordDecision = HANDLERS.find((h) => h.schema.name === 'record_decision')!;
+  const recordConstraint = HANDLERS.find((h) => h.schema.name === 'record_constraint')!;
+  const decide = (repo: string, text = 'kept R1 at 10k', docs = 'docs/') =>
+    recordDecision.handler(
+      { repoRoot: repo, config: { docs }, runId: 'r1', decisions: [], filesTouched: new Set<string>() } as never,
+      { decision: text, rationale: 'EN pullup', affects: 'R1' },
+    );
+  const constrain = (repo: string) =>
+    recordConstraint.handler(
+      { repoRoot: repo, ledger: new ObligationsLedger() } as never,
+      { key: 'power.sleep_uA', max: 25, source: 'docs/SPEC.md', affects: ['R1'] },
+    );
+
+  it('record_decision does not append through a link that leads out of the repo', async () => {
+    const { repo, outside } = await layout();
+    const log = path.join(repo, 'docs', 'DECISIONS.md');
+    // the log is a link to a file outside
+    await writeFile(path.join(outside, 'victim.txt'), 'ORIGINAL\n', 'utf8');
+    await symlink(path.join(outside, 'victim.txt'), log);
+    await expect(decide(repo)).rejects.toThrow(SandboxError);
+    expect(await readFile(path.join(outside, 'victim.txt'), 'utf8')).toBe('ORIGINAL\n');
+    // the log is a link to a file outside that does not exist yet: the append would create it
+    await rm(log);
+    await symlink('../../outside/planted.md', log);
+    await expect(decide(repo)).rejects.toThrow(SandboxError);
+    expect(existsSync(path.join(outside, 'planted.md'))).toBe(false);
+    // the docs folder is a link to a folder outside
+    await rm(log);
+    await rm(path.join(repo, 'docs'), { recursive: true });
+    await symlink('../outside', path.join(repo, 'docs'));
+    await expect(decide(repo)).rejects.toThrow(SandboxError);
+    expect(existsSync(path.join(outside, 'DECISIONS.md'))).toBe(false);
+  });
+
+  it('record_decision refuses a docs folder setting that points outside the repo', async () => {
+    const { repo, outside } = await layout();
+    await expect(decide(repo, 'kept R1 at 10k', '../outside/')).rejects.toThrow(SandboxError);
+    expect(existsSync(path.join(outside, 'DECISIONS.md'))).toBe(false);
+  });
+
+  it('record_decision still appends to a log that is a link inside the repo', async () => {
+    const { repo } = await layout();
+    await mkdir(path.join(repo, 'notes'));
+    await writeFile(path.join(repo, 'notes', 'log.md'), '# Decision log\n', 'utf8');
+    await symlink('../notes/log.md', path.join(repo, 'docs', 'DECISIONS.md'));
+    await expect(decide(repo)).resolves.toBe('decision recorded');
+    expect(await readFile(path.join(repo, 'notes', 'log.md'), 'utf8')).toContain('kept R1 at 10k | why: EN pullup | affects: R1');
+    expect(lstatSync(path.join(repo, 'docs', 'DECISIONS.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('record_decision keeps writing to the folder that the docs setting names, also when the setting starts with a slash', async () => {
+    const { repo } = await layout();
+    await mkdir(path.join(repo, 'notes'));
+    for (const docs of ['notes/', '/notes/']) {
+      // the setting is joined below the repo root, as it was before the check was added
+      await expect(decide(repo, 'kept R1 at 10k', docs)).resolves.toBe('decision recorded');
+    }
+    const log = await readFile(path.join(repo, 'notes', 'DECISIONS.md'), 'utf8');
+    expect(log.split('kept R1 at 10k | why: EN pullup | affects: R1').length - 1).toBe(2);
+  });
+
+  it('record_constraint does not write through a link that leads out of the repo', async () => {
+    const { repo, outside } = await layout();
+    const registry = path.join(repo, '.copperhead', 'constraints.json');
+    await mkdir(path.dirname(registry));
+    // the registry is a link to a file outside
+    await writeFile(path.join(outside, 'victim.json'), '{"keep":"me"}\n', 'utf8');
+    await symlink(path.join(outside, 'victim.json'), registry);
+    await expect(constrain(repo)).rejects.toThrow(SandboxError);
+    expect(await readFile(path.join(outside, 'victim.json'), 'utf8')).toBe('{"keep":"me"}\n');
+    // the registry is a link to a file outside that does not exist yet: the write would create it
+    await rm(registry);
+    await symlink('../../outside/planted.json', registry);
+    await expect(constrain(repo)).rejects.toThrow(SandboxError);
+    expect(existsSync(path.join(outside, 'planted.json'))).toBe(false);
+    // the .copperhead folder is a link to a folder outside
+    await rm(registry);
+    await rm(path.dirname(registry), { recursive: true });
+    await symlink('../outside', path.dirname(registry));
+    await expect(constrain(repo)).rejects.toThrow(SandboxError);
+    expect(existsSync(path.join(outside, 'constraints.json'))).toBe(false);
+  });
+
+  it('record_constraint refuses before it reads what the link leads to, so its error shows nothing of that file', async () => {
+    const { repo } = await layout();
+    await mkdir(path.join(repo, '.copperhead'));
+    await symlink(path.join(repo, '..', 'outside', 'secret.txt'), path.join(repo, '.copperhead', 'constraints.json')); // not JSON: reading it would fail with a message that quotes it
+    const err = await constrain(repo).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err).toBeInstanceOf(SandboxError);
+    expect(err?.message).not.toContain('TOPSECRET');
+  });
+
+  it('record_constraint still records into a registry that is a link inside the repo', async () => {
+    const { repo } = await layout();
+    await mkdir(path.join(repo, '.copperhead'));
+    await mkdir(path.join(repo, 'shared'));
+    await writeFile(path.join(repo, 'shared', 'constraints.json'), '{}\n', 'utf8');
+    await symlink('../shared/constraints.json', path.join(repo, '.copperhead', 'constraints.json'));
+    await expect(constrain(repo)).resolves.toContain('constraint power.sleep_uA recorded');
+    const saved = JSON.parse(await readFile(path.join(repo, 'shared', 'constraints.json'), 'utf8')) as Record<string, { max: number }>;
+    expect(saved['power.sleep_uA']?.max).toBe(25);
+    expect(lstatSync(path.join(repo, '.copperhead', 'constraints.json')).isSymbolicLink()).toBe(true);
+  });
+
+  it('the rewrite of the registry at the start of a run is refused through a link that leads out too', async () => {
+    const { repo, outside } = await layout();
+    await mkdir(path.join(repo, '.copperhead'));
+    const deferred = JSON.stringify({ k: { source: 's', affects: ['schematic check'], deferred: ['schematic check'] } }) + '\n';
+    await writeFile(path.join(outside, 'victim.json'), deferred, 'utf8');
+    await symlink(path.join(outside, 'victim.json'), path.join(repo, '.copperhead', 'constraints.json'));
+    const config = { schematic: 'a.kicad_sch', board: null, docs: 'docs/' }; // the schematic exists now, so the deferred item re-opens and the registry is saved
+    await expect(reopenDeferredAffects(repo, config, () => undefined)).rejects.toThrow(SandboxError);
+    expect(await readFile(path.join(outside, 'victim.json'), 'utf8')).toBe(deferred);
   });
 });
