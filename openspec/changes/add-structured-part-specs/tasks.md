@@ -1,6 +1,6 @@
 # add-structured-part-specs: Tasks
 
-Status (2026-12-16): all groups are implemented on `feat/parts-manifest-v2` (#641) with their tests, except the diagrams (10.10). Where group 10 and an earlier task differ, group 10 wins. The stage-3 prompt (9.2, 10.7) is covered by text tests only and has not been run against a live model.
+Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#641) with their tests, except the diagrams (10.10). Group 11 closes the gaps a full audit of #641 against this plan found on 2026-12-17. Where group 10 and an earlier task differ, group 10 wins. The stage-3 prompt (9.2, 10.7) is covered by text tests only and has not been run against a live model.
 
 ## 1. Data model
 
@@ -70,3 +70,14 @@ Status (2026-12-16): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 10.8 Stage 6: no `jlcpcb-bom.csv` on a part-data error, an earlier one removed, the errors printed, the stage not failed
 - [x] 10.9 SPEC.md: AC-19.15–AC-19.27 as written in #641 renumbered to AC-19.16–AC-19.28, AC-19.29 (`components` and values read from the design), supersede notes; README and docs site
 - [ ] 10.10 The three diagrams redrawn for `components`
+
+## 11. Plan and implementation agree (audit, 2026-12-17)
+
+- [x] 11.1 Stage 6 (D7): an existing manifest that does not parse writes no `jlcpcb-bom.csv`, removes an earlier one, prints why and does not fail the stage; the message names the configured docs directory (`test/parts-v2-export.test.ts`, `test/parts-stage6.test.ts`)
+- [x] 11.2 Requirements (D11, D18): a `dnp` entry is not asked for `tempRange`, qualifications or `rohs`, nor named in the AEC warning; the warning's advice names graded values the validator accepts (`test/parts-consistency.test.ts`, `test/parts-datasheet.test.ts`)
+- [x] 11.3 Placeholders (D16) in every version 2 string field of entries and components, one error per field (`test/parts-consistency.test.ts`)
+- [x] 11.4 Import (D6): a version 1 upgrade reads a missing `libId` from the schematic; the fill-in of a maker or LCSC number within one MPN is a named, allowed difference; tests for one MPN with two LCSC numbers, a version 1 test point, a warning-only `parts check` and `--allow-incomplete` on a complete manifest (`test/parts-import.test.ts`, `test/parts-cli.test.ts`)
+- [x] 11.5 D12: entries of one component that write one rating two ways are a warning (two JLCPCB lines); D13's safety-class allowlist stated as implemented (Y1 for X1, X2, Y2; X1 or Y2 for X2)
+- [x] 11.6 D4 RKM with a leading letter (`R47`, `R047`, `n47`), a bare unit letter (`V5`) still refused; D14 `Dialog` alias; D18 a symbol field `~` is absent, not drift; D19 nested objects in fixed key order, `parts render` writes only BOM.md; `parts schema | head` exits quietly (`test/parts-units.test.ts`, `test/parts-makers.test.ts`, `test/drift.test.ts`, `test/parts-format.test.ts`)
+- [x] 11.7 SPEC.md AC-19.20, AC-19.21, AC-19.24, AC-19.26, AC-19.28 match the above; `openspec validate`; full suite green apart from the KiCad-library tests that fail the same way on `main`
+
