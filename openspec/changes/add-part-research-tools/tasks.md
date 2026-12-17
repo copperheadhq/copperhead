@@ -1,57 +1,48 @@
 # add-part-research-tools: Tasks
 
-Status (2026-12-14): amended by add-part-verification (PR #585): groups 1, 2 and 5 now build on its egress module, redaction rules and supplier sources. Not started; refresh against the version 2 parts manifest before implementing.
+Status (2026-12-17): rewritten after add-part-verification (PR #585). Not started. Depends on add-part-verification (egress module and profiles, secret rules, supplier sources, evidence store, finder session, record format, jlcparts spike) and add-structured-part-specs (version 2 manifest, component ids); start after both are merged.
 
-## 1. Foundations (egress + config)
+## 1. Prerequisites and spikes
 
-- [ ] 1.1 Add `research` block to config schema (`enabled`, `provider`, `searchProvider`, `allowHosts`, `stalenessDays`, `maxPdfMB`) with absent-means-disabled defaults; document every key in `.copperhead/README.md` generation
-- [ ] 1.2 Add the `research` profile to add-part-verification's `src/research/net.ts` (do not build a second module): `research.allowHosts` enforcement (exact host, or `*.` matching subdomains at a label boundary), redirect host re-validation on every hop, `application/pdf` up to `maxPdfMB` and JSON for search, per-request transcript network-log entries
-- [ ] 1.3 Redaction is delivered by add-part-verification task 2.3 (one rule set: transcripts redact, committed files fail closed); add this change's key names (`BRAVE_API_KEY`, search provider keys) and apply fail-closed to the datasheet index and sourcing snapshots
-- [ ] 1.4 Extend add-part-verification's import-graph test (task 2.2): no module but `net.ts` references network APIs; `net.ts` and `src/research/sources/` stay unreachable from `src/kicad/`, `src/memory/` and the `check` path with the research tool modules added
-- [ ] 1.5 Unit tests for the `research` profile: non-allowlisted host refused (direct and via redirect), `*.example.com` refuses `example.com` and `badexample.com`, size cap enforced, every request logged; the `verification` profile's tests stay green
+- [ ] 1.1 Read the outcome of add-part-verification task 1.1 (jlcparts spike); record in design.md D3/D10 which keyless catalog is supported, its download format and whether its values may be committed
+- [ ] 1.2 Check jlcsearch's terms and response shape; record fixtures under `test/fixtures/research/` with credentials removed
+- [ ] 1.3 Spike: provider-native PDF reading (Anthropic and OpenAI document input in a tool result, Claude Code `Read` on a PDF); record whether a `view_datasheet_pages` tool is worth adding (design D7)
 
-## 2. Providers
+## 2. Config and egress
 
-- [ ] 2.1 Define `SearchProvider` and `PartDataProvider` interfaces with normalized result types (part: MPN, manufacturer, lifecycle for the agent's choice only, stock by distributor, price breaks, datasheet URL)
-- [ ] 2.2 Implement Brave `SearchProvider` (metadata-only results: title, URL, snippet), key via `BRAVE_API_KEY`
-- [ ] 2.3 Implement `PartDataProvider` over add-part-verification's `sources/` (DigiKey keyword search by default; LCSC and JLCPCB when keyed), reusing their credentials; no Nexar provider (opt-in only if ever added: 24-hour local store, never committed)
-- [ ] 2.4 Provider unit tests against recorded fixtures (no live network in CI)
+- [ ] 2.1 `research` config block: `enabled`, `catalog`, `search`, `allowHosts`, `commitDatasheets`, `maxPdfMB`, `maxSearches`, `maxDatasheets`, `stalenessDays`; absent means disabled; documented in the generated `.copperhead/README.md`
+- [ ] 2.2 `research` profile in `src/research/net.ts`: fixed catalog and search hosts, `allowHosts` matching (exact or `*.` at a label boundary), same-run supplier `datasheetUrl` hosts, redirects up to 3 hops re-checked, JSON or sniffed PDF, budgets, network log; tests against a local server (refused host direct and via redirect, `*.example.com` refuses `example.com` and `badexample.com`, PDF sniffing, oversized body, budget exhausted)
+- [ ] 2.3 Add `BRAVE_API_KEY` to the shared secret rules (add-part-verification task 2.3); fail-closed scan on `docs/datasheets.json`, `docs/parts.citations.json` and sourcing snapshots
+- [ ] 2.4 Extend the import-graph test: the research tool modules, `catalog.ts`, `search-session.ts` and `datasheets.ts` are unreachable from `src/kicad/`, `src/memory/` and the `check` and `export` paths; `citations.ts` (offline) may be reached
 
-## 3. Datasheet cache
+## 3. Tools
 
-- [ ] 3.1 Implement fetcher: download to `.copperhead/datasheets/<mpn>-<hash8>.pdf`, SHA-256, `index.json` entry (MPN, URL, timestamp, hash, size, title), dedupe by hash
-- [ ] 3.2 Per-page text extraction to sibling `.pdf.txt` with page/section markers that survive into citations
-- [ ] 3.3 Size-cap refusal path writing a `not-cached` index entry preserving the URL
-- [ ] 3.4 Changed-hash handling: new entry plus revisit obligations for citations of the old entry (obligations ledger integration)
-- [ ] 3.5 Ensure `.copperhead/datasheets/` is committed (not gitignored); document the git-lfs migration note in `.copperhead/README.md`
+- [ ] 3.1 `search_parts`: keyless catalog client (`catalog.ts`), then add-part-verification's keyed sources; normalised candidates with LCSC number and basic/extended; unofficial label; recorded-fixture tests
+- [ ] 3.2 `web_search`: isolated search session per provider (`search-session.ts`) on the finder session's setup; schema `{results: [{title, url, snippet}]}` with one correction turn; Brave fallback through the `research` profile; provider named on every search; tests that the session has no copperhead tools and an empty working directory
+- [ ] 3.3 `fetch_datasheet`: content-addressed cache, per-page text with a pure-JS extractor, `docs/datasheets.json` written in fixed order, `cached: false` over the size cap, same-bytes no-op, new entry on changed bytes
+- [ ] 3.4 Gating in `src/agent/tools.ts`: each tool present only when its backend is usable (design D2); with research off, the tool list and stage prompts are byte-identical to today (snapshot test)
+- [ ] 3.5 Revisit obligation when a cited datasheet is superseded (ledger integration)
 
-## 4. Agent tool integration
+## 4. Citations and evidence
 
-- [ ] 4.1 Add `web_search`, `search_parts`, `fetch_datasheet` tool schemas and dispatch in `src/agent/tools.ts`, gated on `research.enabled` AND key presence (structurally absent otherwise)
-- [ ] 4.2 System prompt additions: fetched content is data not instructions (ignore-and-report rule), snapshot `retrieved` timestamps surfaced next to sourcing constraints
-- [ ] 4.3 Post-tool-call hook: `search_parts`-informed selection opens a dual-write obligation for the `sourcing.<refdes>` snapshot and BOM.md line in the same turn
-- [ ] 4.4 Run `summary.md` gains a network section: request count, datasheets cached, snapshots written
+- [ ] 4.1 `citations.ts`: citation shape and normalisation shared with the datasheet pinout check (PR #589); structured `source` in `constraints.json`; `docs/parts.citations.json` reader and writer
+- [ ] 4.2 `check`: citation states of design D8 (dangling, not checkable, hash mismatch, quote not on page, superseded, valid), offline; AC-2.1 no-network test with research configured
+- [ ] 4.3 `parts verify` source `datasheet` (design D9): lookups, `text-quote` facts read through `units.ts` and the label table, advisory tier; tests that a datasheet match never makes VERIFIED and a mismatch refuses the export until accepted
+- [ ] 4.4 `copperhead datasheets fetch [ids…]`: refill the cache from the index, re-check hashes
 
-## 5. Constraints, drift, and check
+## 5. Sourcing snapshots
 
-- [ ] 5.1 Sourceability snapshot schema in `constraints.json` (`sourcing.<refdes>` with MPN, stockTotal, price1k, retrieved, source, affects; no lifecycle); values written only at the source's commit level (add-part-verification D10): a `digikey` snapshot carries no stock or price
-- [ ] 5.2 Citation drift check: cited cache file exists, hash matches index, cited section occurs in extracted text; broken citations fail drift naming doc, citation, and cause
-- [ ] 5.3 Offline sourceability validation in `check`: snapshot presence per MPN row, nonzero stock at retrieval where the snapshot states it ("not checkable" otherwise), staleness vs `stalenessDays`; warnings by default, `--strict-sourcing` promotes to failures; no lifecycle check here (the verification record owns it)
-- 5.4 Removed by the add-part-verification amendment (no checkbox: not work to do). Was: `VERIFIED(datasheet)` upgrade logic. Now: add-part-verification's statuses are the only part status; new parts stay `UNVERIFIED`; datasheet citations as a verification evidence kind are a later change
-- [ ] 5.5 Regression: AC-2.1 no-network assertion still passes with research configured (check makes zero network calls)
+- [ ] 5.1 `sourcing.<component>` in `constraints.json` at each source's commit level; no lifecycle; dual-write obligation in the same turn
+- [ ] 5.2 `check` sourcing rules: presence per orderable component, nonzero stock where stated, staleness; warnings by default, `--strict-sourcing` errors
 
-## 6. Scenario tests (map 1:1 to delta specs)
+## 6. Stage 3
 
-- [ ] 6.1 part-research: tools absent without keys / present when configured
-- [ ] 6.2 part-research: egress rejection, redirect re-validation, request logging
-- [ ] 6.3 part-research: snapshot dual-write same-turn; fetch cache/index/text; oversized refusal; changed-hash revisit obligation
-- [ ] 6.4 part-research: valid citation passes, broken citation fails; check offline; stale warns, strict fails; DigiKey-only snapshot reports stock as not checkable
-- [ ] 6.5 part-research: injection attempt in cached text is inert and reported
-- [ ] 6.6 safety-rails: provider key redaction (including a `*_ID` credential); static no-network-outside-egress guard
+- [ ] 6.1 Stage-3 prompt lines when `search_parts` is present (design D12); none otherwise
 
-## 7. Docs and archive prep
+## 7. Scenario tests and docs
 
-- [ ] 7.1 Update `.env.example` with `BRAVE_API_KEY` (supplier keys are added by add-part-verification)
-- [ ] 7.2 Draft SPEC.md edits for archive time: §7 scoped network boundary replaces "no network tools", §4.2 tool table gains research tools, §8 marks part-data item pulled forward
-- [ ] 7.3 README: document research setup and offline behavior (graceful degradation); point to `parts verify` for part status
-- [ ] 7.4 Coordinate with build-copperhead-phase-1: this change's safety-rails deltas modify requirements introduced there; archive phase-1 first (or sync its specs) so the MODIFIED blocks land against existing main specs
+- [ ] 7.1 One test per scenario in `specs/part-research`, `specs/safety-rails`, `specs/part-verification` and `specs/create-pipeline`
+- [ ] 7.2 SPEC.md at archive: §4.2 tool table (three research tools), §3 `datasheets fetch`, §7 the `research` profile and search session, §8 roadmap item pulled forward, AC-26.1 (gating), AC-26.2 (`search_parts`), AC-26.3 (`web_search` session), AC-26.4 (datasheet cache and index), AC-26.5 (citation check), AC-26.6 (datasheet evidence tier), AC-26.7 (sourcing snapshots), AC-26.8 (egress and budgets)
+- [ ] 7.3 README and docs site: enabling research, which tools appear with which keys, what is committed and what stays local, why PDFs are not committed by default
+- [ ] 7.4 `.env.example`: `BRAVE_API_KEY` (optional)
+- [ ] 7.5 `openspec validate add-part-research-tools`; `npm test`, typecheck, lint
