@@ -115,6 +115,22 @@ describe('shelf-wrap: the group ribbon reflows into rows (design D12)', () => {
     expect(rowsOf(model.rectangles).length).toBeLessThanOrEqual(2);
   });
 
+  it('uses the space left of the title block on a pinned sheet', async () => {
+    const { model, report } = await place({ ...ribbon(5), hints: { paper: 'A5' } });
+    const frame = { left: 10, top: 10, right: 200, bottom: 138 };
+    const title = { left: frame.right - 110, top: frame.bottom - 34 };
+    expect(report.paper).toBe('A5');
+    expect(report.sheetFit.compaction, report.notes.join('; ')).not.toBe('overflow');
+    expect(model.rectangles.some((rect) => rect.y2 > title.top)).toBe(true);
+    for (const rect of model.rectangles) {
+      expect(rect.x1).toBeGreaterThanOrEqual(frame.left);
+      expect(rect.y1).toBeGreaterThanOrEqual(frame.top);
+      expect(rect.x2).toBeLessThanOrEqual(frame.right);
+      expect(rect.y2).toBeLessThanOrEqual(frame.bottom);
+      expect(rect.x2 <= title.left || rect.y2 <= title.top, rect.name).toBe(true);
+    }
+  });
+
   it('notes an unknown paper hint and derives the sheet from content instead', async () => {
     const { report } = await place({ ...ribbon(2), hints: { paper: 'B7' } });
     expect(report.notes).toContain('paper hint "B7" is not a standard size; deriving paper from content');
