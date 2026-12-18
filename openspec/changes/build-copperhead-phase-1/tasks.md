@@ -70,6 +70,7 @@
 ## 8. `do` command end-to-end
 
 - [x] 8.1 Wire `copperhead do` CLI: global flags (--repo, --dry-run, --json), --model, --max-turns, --allow-dirty, --interactive
+- [x] 8.1a Refuse a repository that git will not open because another user owns it ("dubious ownership") as that, with git's reason and its `safe.directory` line, not as a missing repository (AC-4.4)
 - [x] 8.2 Implement --dry-run: propose diff, write nothing (AC-3.9)
 - [x] 8.3 Structured commit message (`copperhead: <request>` + edits/verification summary)
 - [x] 8.4 Integration test AC-3.1 (net rename): propagation to docs, ERC 0, one commit, diff locality < 5% lines (AC-3.7)

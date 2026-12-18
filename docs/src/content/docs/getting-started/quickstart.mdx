@@ -20,7 +20,7 @@ Install copperhead for this repo using https://raw.githubusercontent.com/copperh
 - Node.js >= 20
 - [KiCad](https://www.kicad.org/) >= 8, with `kicad-cli` on your `PATH`
 - One model backend: an authenticated local Codex CLI, a logged-in Claude Code (saved login, no API key), or an OpenAI/Anthropic API key supplied through the environment
-- A git repository (copperhead snapshots before it edits, and rolls back if verification fails)
+- A git repository (copperhead snapshots before it edits, and rolls back if verification fails) that git itself will open. If git says `detected dubious ownership` (the repository belongs to another user, as in a Docker bind mount), copperhead stops and prints the `git config --global --add safe.directory` line to run once, after you have checked that you trust the owner
 
 Check that KiCad's CLI is visible, since every command probes it before doing anything:
 
