@@ -187,4 +187,39 @@ describe('copperhead parts / export bom (CLI)', () => {
     expect(done.exitCode).toBe(0);
     expect(done.stderr).toBe('');
   });
+
+  describe('output through a pipe', () => {
+    // 1500 entries of one resistor with an unreadable power: --json carries a record per entry, over 1 MB
+    const big = async (repo: string) => {
+      await runInit({ repoRoot: repo, installHooks: false });
+      const parts = Array.from({ length: 1500 }, (_, i) => ({ ref: `R${i + 1}`, component: 'A', value: '10k' }));
+      await writeFile(path.join(repo, 'docs', 'parts.intent.json'), JSON.stringify({ version: 2, components: { A: { category: 'resistor', specs: { power: 'a lot' } } }, parts }));
+    };
+
+    it('--json output larger than the pipe buffer arrives whole, with its exit code', async () => {
+      const t = await tempFixtureRepo();
+      try {
+        await big(t.repo);
+        const run = await cli(t.repo, ['--json', 'parts', 'check']);
+        expect(run.stdout.length).toBeGreaterThan(1_000_000);
+        const report = JSON.parse(run.stdout) as { parts: unknown[] };
+        expect(report).toMatchObject({ ok: false });
+        expect(run.exitCode).toBe(1);
+      } finally {
+        await t.cleanup();
+      }
+    }, 120_000);
+
+    it('a verdict cut short by its reader still exits non-zero; only parts schema treats that as done', async () => {
+      const t = await tempFixtureRepo();
+      try {
+        await big(t.repo);
+        const child = cli(t.repo, ['--json', 'parts', 'check']);
+        child.stdout!.once('data', () => child.stdout!.destroy());
+        expect((await child).exitCode).not.toBe(0);
+      } finally {
+        await t.cleanup();
+      }
+    }, 120_000);
+  });
 });

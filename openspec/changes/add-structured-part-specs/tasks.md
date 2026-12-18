@@ -89,3 +89,4 @@ Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 12.4 A version 2 render's UNVERIFIED flag is read only from the MPN and LCSC cells (`test/parts-review.test.ts`)
 - [x] 12.5 The EPIPE exit is installed only for `parts schema`, so a command that reports a verdict keeps failing when its output is cut (`test/parts-cli.test.ts`)
 - [x] 12.6 Tests for branches no test reached: the import's maker and LCSC fill-in, an empty `component` id, `components` that is not an object, stage 6 with neither a manifest nor a BOM.md (`test/parts-review.test.ts`, `test/parts-stage6.test.ts`)
+- [x] 12.7 stdout and stderr write blocking when they are pipes, so `--json` output larger than the pipe buffer is not cut off by the exit that follows it; a reader that stops early still fails a command that reports a verdict (`test/parts-cli.test.ts`)
