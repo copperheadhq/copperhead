@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execa } from 'execa';
 import { runAgentLoop, type RunOptions } from '../src/agent/loop.js';
 import type { Provider, Turn } from '../src/agent/types.js';
-import { commitAll, pathFingerprints } from '../src/util/git.js';
+import { changedFiles, commitAll, pathFingerprints } from '../src/util/git.js';
 import { tempFixtureRepo } from './helpers.js';
 
 /** Replays a fixed script of turns, running `before` first on each call; the last turn repeats. */
@@ -137,6 +137,58 @@ describe('a run with commitKeepOut never commits the user\'s own dirty files', (
       expect(res.exitPath).toBe('commit-failed');
       expect(res.summary + lines.join('\n')).toContain('my-notes.txt');
       expect((await execa('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout).toBe(head);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('names git would quote, and renames (review of the first version)', () => {
+  it('changedFiles returns a non-ASCII name literally, and both sides of a rename', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await writeFile(path.join(repo, 'caf\u00e9.txt'), 'x\n', 'utf8');
+      const tracked = (await execa('git', ['ls-files'], { cwd: repo })).stdout.split('\n').filter(Boolean)[0]!;
+      await execa('git', ['mv', tracked, 'moved-away.txt'], { cwd: repo });
+      const files = await changedFiles(repo, 'HEAD');
+      expect(files).toContain('caf\u00e9.txt');
+      expect(files).toContain(tracked);
+      expect(files).toContain('moved-away.txt');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps a non-ASCII untracked file and a renamed file (both names) out of the commit', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await commitAll(repo, 'settle .gitignore');
+      const tracked = (await execa('git', ['ls-files'], { cwd: repo })).stdout.split('\n').filter(Boolean).find((f) => f !== '.gitignore')!;
+      await writeFile(path.join(repo, 'caf\u00e9.txt'), 'private\n', 'utf8');
+      await execa('git', ['mv', tracked, 'moved-away.txt'], { cwd: repo });
+      await writeFile(path.join(repo, 'ours.txt'), 'copperhead output\n', 'utf8');
+      const keep = (await changedFiles(repo, 'HEAD')).filter((f) => f !== 'ours.txt');
+      await commitAll(repo, 'stage', { keepOut: keep });
+      expect(await committed(repo)).toEqual(['ours.txt']);
+      expect(await readFile(path.join(repo, 'caf\u00e9.txt'), 'utf8')).toBe('private\n');
+      expect(await readFile(path.join(repo, 'moved-away.txt'), 'utf8')).toBeTruthy();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a refused run leaves no stash entry for a retry to put back', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const notes = path.join(repo, 'my-notes.txt');
+      await writeFile(notes, 'mine\n', 'utf8');
+      const provider = new ScriptedProvider([done], async () => {
+        await writeFile(notes, 'mine, and then the run wrote here\n', 'utf8');
+      });
+      const res = await runAgentLoop(loopOpts(repo, provider, { commitKeepOut: ['my-notes.txt'] }));
+      expect(res.exitPath).toBe('commit-failed');
+      expect((await execa('git', ['stash', 'list'], { cwd: repo })).stdout).toBe('');
+      expect(await readFile(notes, 'utf8')).toBe('mine\n'); // rolled back to what the user had
     } finally {
       await cleanup();
     }

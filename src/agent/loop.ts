@@ -445,11 +445,13 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       `${fmtTokens(s.tokensIn)} in / ${fmtTokens(s.tokensOut)} out`,
     ].join(' · ');
 
-  const fail = async (reason: string, exitPath: ExitPath): Promise<RunResult> => {
+  const fail = async (reason: string, exitPath: ExitPath, failOpts: { preserve?: boolean } = {}): Promise<RunResult> => {
     await transcript.event('run-failed', { reason, exitPath });
     // Preserve the touched work as a stash entry before the rollback destroys
     // it, so a budget-exhaustion (or any) failure is recoverable (issue #15).
-    const preserved = await preserveFailedRun(repoRoot, ctx.runId);
+    // Not when the run changed a file of the user's: a retry would put the
+    // stash back and take the run's lines in that file as its starting point.
+    const preserved = failOpts.preserve === false ? null : await preserveFailedRun(repoRoot, ctx.runId);
     if (preserved) await transcript.event('work-preserved', { stash: preserved });
     // The rollback itself can fail (git in a bad state). That must not become
     // an unhandled throw that skips run-end and summary.md — the summary is
@@ -926,6 +928,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           return fail(
             `refusing to commit: this run changed ${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', ...' : ''}, which held your own uncommitted work before it started, and copperhead cannot tell your lines from its own there; commit or stash it, then run again`,
             'commit-failed',
+            { preserve: false },
           );
         }
       }

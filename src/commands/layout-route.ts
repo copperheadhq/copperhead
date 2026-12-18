@@ -153,6 +153,8 @@ export async function routeAfterPlacement(opts: {
   availability?: RouterAvailability;
   /** A router plug-in other than the configured one (tests). */
   adapter?: RouterAdapter;
+  /** The user's own uncommitted files, kept out of the routing commit. */
+  commitKeepOut?: string[];
 }): Promise<RouteStep> {
   const { repoRoot, config } = opts;
   if (!config.board) return { status: 'failed', failure: 'no board is configured' };
@@ -282,7 +284,7 @@ export async function routeAfterPlacement(opts: {
     await recordRouterRun(opts.runDir, { ...record, outcome: 'failed', detail: failure });
     return { status: 'failed', failure };
   }
-  await commitAll(repoRoot, `copperhead: layout-draft — autorouted with ${record.engine} ${record.version}${complete ? '' : ` (${result.unroutedAfter} unrouted)`}`);
+  await commitAll(repoRoot, `copperhead: layout-draft — autorouted with ${record.engine} ${record.version}${complete ? '' : ` (${result.unroutedAfter} unrouted)`}`, { keepOut: opts.commitKeepOut });
   await recordRouterRun(opts.runDir, record);
   opts.log(
     complete

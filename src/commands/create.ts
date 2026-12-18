@@ -1483,6 +1483,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             repoRoot: opts.repoRoot,
             config: await loadConfig(opts.repoRoot),
             runDir: res.transcriptDir,
+            ...(userOwned.length ? { commitKeepOut: userOwned } : {}),
             log: (line) => opts.log(stageLine(stage.name, line, 'ok')),
           });
           if (step.status === 'unavailable') opts.log(stageLine(stage.name, 'no router available here; the draft stays unrouted and Draft quality must say so', 'warn'));

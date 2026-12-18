@@ -530,8 +530,15 @@ export async function commitAll(repo: string, message: string, opts: { keepOut?:
   return git(repo, ['rev-parse', 'HEAD']);
 }
 
+/**
+ * Paths changed since `sinceHead` (tracked changes, plus untracked files that are
+ * not ignored). Read NUL-separated, so a name git would print quoted (a non-ASCII
+ * one, say) comes back literally; renames are listed as a delete and an add, so
+ * both names are there.
+ */
 export async function changedFiles(repo: string, sinceHead: string): Promise<string[]> {
-  const tracked = await git(repo, ['diff', '--name-only', sinceHead]);
-  const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard']);
-  return [...new Set([...tracked.split('\n'), ...untracked.split('\n')])].filter(Boolean);
+  const nul = async (args: string[]): Promise<string[]> => (await execa('git', args, { cwd: repo })).stdout.split('\0');
+  const tracked = await nul(['diff', '--name-only', '--no-renames', '-z', sinceHead]);
+  const untracked = await nul(['ls-files', '--others', '--exclude-standard', '-z']);
+  return [...new Set([...tracked, ...untracked])].filter(Boolean);
 }
