@@ -69,6 +69,34 @@ describe('explain shows a net stored with {slash} as KiCad names it', () => {
     }
   });
 
+  it('still finds a net by its stored spelling in another letter case', async () => {
+    const { repo, cleanup } = await repoWithKeyNet('KEY{slash}DAH');
+    try {
+      for (const query of ['KEY{SLASH}DAH', 'key{Slash}dah']) {
+        const res = await explainQuery(repo, query);
+        expect(res.ok, query).toBe(true);
+        if (!res.ok || res.hit.kind !== 'net') throw new Error(`${query}: expected a net hit`);
+        expect(res.hit.name).toBe('KEY/DAH');
+        expect(res.hit.query).toBe(query);
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('finds a name that decodes to a leading space by its stored spelling', async () => {
+    const { repo, cleanup } = await repoWithKeyNet('{space}KEY');
+    try {
+      const res = await explainQuery(repo, '{space}KEY');
+      expect(res.ok).toBe(true);
+      if (!res.ok || res.hit.kind !== 'net') throw new Error('expected a net hit');
+      expect(res.hit.name).toBe(' KEY');
+      expect(res.hit.pins.map((p) => `${p.ref}.${p.number}`).sort()).toEqual(['R2.1', 'U1.5']);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('suggests the KiCad name for a near miss, however the query is spelled', async () => {
     const { repo, cleanup } = await repoWithKeyNet('KEY{slash}DAH');
     try {

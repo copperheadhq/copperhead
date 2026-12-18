@@ -283,8 +283,13 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
     };
   }
 
-  const byNet = nets.find((n) => eq(n, q)) ?? pins.map((p) => p.net).find((n): n is string => n !== null && eq(n, q));
-  if (byNet) {
+  // the name as KiCad shows it, or else as the file stores it (`KEY{slash}DAH`, in any letter case)
+  const netNamed = (name: string): string | undefined =>
+    nets.find((n) => eq(n, name)) ?? pins.map((p) => p.net).find((n): n is string => n !== null && eq(n, name));
+  const stored =
+    rawNets.find((n) => eq(n, q)) ?? rawPins.map((p) => p.net).find((n): n is string => n !== null && eq(n, q));
+  const byNet = netNamed(q) ?? (stored === undefined ? undefined : unescapeNetName(stored));
+  if (byNet !== undefined) {
     return {
       ok: true,
       hit: netHit(q, byNet, pins, docs.pinout, await docs.mentionsOf(byNet)),
@@ -303,14 +308,14 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
     return fail(`pin name ${q} is on ${uniqueRefs.join(', ')} — use REF.PIN`);
   }
 
-  // a net typed the way the file stores it (`KEY{slash}DAH`) is the net KiCad calls KEY/DAH
+  // a query written with an escape, for a net the file stores with the character itself
   const shown = unescapeNetName(q);
-  if (shown !== q) {
-    const again = await explainQuery(repoRoot, shown);
-    return again.ok ? { ok: true, hit: { ...again.hit, query: q } } : again;
+  if (shown === q) return fail(pinError ?? `nothing named ${q} in the schematic`);
+  const byShown = netNamed(shown);
+  if (byShown !== undefined) {
+    return { ok: true, hit: netHit(q, byShown, pins, docs.pinout, await docs.mentionsOf(byShown)) };
   }
-
-  return fail(pinError ?? `nothing named ${q} in the schematic`);
+  return { ok: false, error: pinError ?? `nothing named ${shown} in the schematic`, suggestions: suggestionsFor(shown, refs, nets) };
 }
 
 function pinLine(p: ExplainPinRow): string {
