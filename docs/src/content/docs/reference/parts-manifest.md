@@ -54,7 +54,7 @@ A part is described once, in `components`. Each entry in `parts` says where one 
 | Missing | an entry that names no component, no manufacturer, no supplier, a spec the category needs | Refuses unless you pass `--allow-incomplete` |
 | To check | two part numbers that differ only by `O` and `0`, a component nothing uses | Prints a `CHECK` line and exports |
 
-If you don't know a value, leave the field out. A placeholder such as `TBD` or `-` is an error, because it looks like data.
+If you don't know a value, leave the field out. A placeholder such as `TBD` or `-` is an error, because it looks like data. `value` is the exception: every entry needs one, so an empty or placeholder `value` counts as missing.
 
 ## Fields of an entry
 
@@ -104,7 +104,8 @@ An automotive standard is asked only of the parts it covers: `AEC-Q100` for ICs,
 - **Give a tolerance in percent, or in the part's own unit** with its sign: `±5%` or `±0.25pF`.
 - **Keep AC ratings apart:** `250Vac` goes in `voltageAc`, not `voltage`.
 - **Copy a P-channel or PNP part's minus signs, or leave them out.** `45mΩ @ -4.5V` and `45mΩ @ 4.5V` are the same.
-- **Give both ends of a range:** `1.8V..3.6V`.
+- **Give both ends of a range:** `1.8V..3.6V`, or with an en dash, `1.8V–3.6V`.
+- **Write decimals with a point:** `4.7k` or `4k7`, never `4,7k`, which could also mean 4700.
 
 ## Agreement with the schematic
 

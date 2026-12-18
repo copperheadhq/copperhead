@@ -21,7 +21,7 @@ $ copperhead parts check
 | `required field(s) missing` | Something the part needs isn't there yet. | Yes, unless you pass `--allow-incomplete`. |
 | `thing(s) to check` | Worth a look, maybe fine. | No. |
 
-If you don't know a value yet, leave the field out. Don't write `TBD`, `?` or `-`. Those look like data, so they're reported as errors.
+If you don't know a value yet, leave the field out. Don't write `TBD`, `?` or `-`. Those look like data, so they're reported as errors. The one exception is `value`, which every entry needs: an empty or placeholder `value` is reported as missing, with a reminder to copy the value from the schematic.
 
 ## Writing ratings
 
@@ -32,7 +32,8 @@ copperhead reads every rating, but it never guesses a unit. A few rules cover mo
 - **Give the test condition** when the datasheet does, after an `@`: `45mΩ @ 4.5V`, `3A @ 30%`, `2000h @ 105°C`. Ratings measured under different conditions aren't compared with each other.
 - **Write tolerance** as a percent or in the part's own unit: `±5%`, `±0.25pF`.
 - **Keep AC and DC apart.** `250Vac` goes in `voltageAc`, not `voltage`.
-- **Give both ends of a range:** `1.8V..3.6V`, `-40°C..85°C`.
+- **Give both ends of a range:** `1.8V..3.6V`, `-40°C..85°C`. An en dash works too, as datasheets print it: `-40°C–125°C`.
+- **Use a point, not a comma, for decimals.** A value like `4,7k` could mean 4.7k or 4700, so copperhead won't read it. Write `4.7k` or `4k7`, in the parts file and on the schematic.
 
 On P-channel and PNP parts you can copy the minus signs from the datasheet or leave them out. `45mΩ @ -4.5V` and `45mΩ @ 4.5V` mean the same thing there.
 
