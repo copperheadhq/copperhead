@@ -21,13 +21,13 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardResaveSupported, refillAndSave, resaveBoard, runDrc, zoneRefillSupported } from './cli.js';
 import { refillPython, refillWithPython } from './python.js';
 import type { CheckReport } from './report.js';
 import { childSpans, type Span } from './spans.js';
+import { createCopperheadTempDir } from '../util/tmp.js';
 
 /** A scratch-copy refill: fills every zone of the file, saves it over itself, and returns KiCad's DRC of the result. */
 type Refill = (scratch: string) => Promise<CheckReport>;
@@ -558,7 +558,7 @@ export async function verifySplice(scratchPath: string, spliced: string, refille
  * project's net classes and custom rules. The directory is removed after.
  */
 export async function inScratchProject<T>(boardPath: string, text: string, fn: (scratch: string) => Promise<T>): Promise<T> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-zones-'));
+  const dir = await createCopperheadTempDir('zones-');
   try {
     const stem = path.basename(boardPath).replace(/\.kicad_pcb$/i, '');
     for (const ext of PROJECT_RULE_FILES) {
