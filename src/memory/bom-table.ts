@@ -281,7 +281,7 @@ export interface TableRow {
   export const OFF_BOARD_MARKER = '(off-board)';
 
   export function isOffBoardCell(cell: string | undefined): boolean {
-    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === OFF_BOARD_MARKER.replace(/\s/g, '');
+    return (cell ?? '').replace(/[`*_~\s]/g, '').toLowerCase() === OFF_BOARD_MARKER.replace(/\s/g, '');
   }
 
   /**
@@ -292,7 +292,7 @@ export interface TableRow {
   export const NO_PART_MARKER = '(no part)';
 
   export function isNoPartCell(cell: string | undefined): boolean {
-    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === NO_PART_MARKER.replace(/\s/g, '');
+    return (cell ?? '').replace(/[`*_~\s]/g, '').toLowerCase() === NO_PART_MARKER.replace(/\s/g, '');
   }
 
   /**
