@@ -38,13 +38,33 @@ loadEnvFile(process.cwd());
 // package it was published as.
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
+// A reader can close the pipe before the command is done (`copperhead check | head`,
+// quitting a pager). Node reports that as an 'error' event, and with no listener it
+// kills the process where it stands: `check` ends in a stack trace instead of its
+// verdict, and `do` dies with its edits in the tree, before the commit or rollback.
+// Drop the output nobody reads and let the command end with its own exit code.
+const readerGone = new AbortController();
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPIPE') throw err;
+    if (stream === process.stdout) readerGone.abort();
+  });
+}
+
 const program = new Command();
 
 async function confirmTty(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await rl.question(`${question} [y/N] `);
-  rl.close();
-  return /^y(es)?$/i.test(answer.trim());
+  try {
+    const answer = await rl.question(`${question} [y/N] `, { signal: readerGone.signal });
+    return /^y(es)?$/i.test(answer.trim());
+  } catch (err) {
+    // Nobody can see the question, so nobody can approve it.
+    if (readerGone.signal.aborted) return false;
+    throw err;
+  } finally {
+    rl.close();
+  }
 }
 
 /**
