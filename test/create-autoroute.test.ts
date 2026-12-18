@@ -227,6 +227,33 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 300_000);
 
+  it('the routing commit leaves the user\'s own uncommitted files out, as the stage commits do', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      await writeFile(path.join(repo, 'my-notes.txt'), 'do not touch\n', 'utf8');
+      // an attempt that commits only what it made, as a finished run does with the user's files kept out
+      layout.attempts = [
+        async (opts) => {
+          await writeFile(path.join(opts.repoRoot, 'docs', 'LAYOUT.md'), '# Layout\n\n## Draft quality\n\nGrid placement from populate; connectors not yet on edges.\n', 'utf8');
+          await execa('git', ['add', 'docs'], { cwd: opts.repoRoot });
+          await execa('git', ['commit', '-q', '--allow-empty', '-m', 'layout attempt'], { cwd: opts.repoRoot });
+          return 'success';
+        },
+      ];
+      const res = await run(repo, brief);
+      expect(res.completed).toContain('layout-draft');
+      expect(routing.routeCalls).toBe(1);
+      expect((await execa('git', ['log', '-1', '--format=%s'], { cwd: repo })).stdout).toMatch(/autorouted with fake/);
+      const files = (await execa('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: repo })).stdout;
+      expect(files).toContain(PCB);
+      expect(files).not.toContain('my-notes.txt');
+      expect((await execa('git', ['status', '--porcelain'], { cwd: repo })).stdout).toContain('?? my-notes.txt');
+    } finally {
+      await cleanup();
+    }
+  }, 300_000);
+
   it('Draft quality warns when the pours could not be refilled around the route (review #545, finding 2)', async (ctx) => {
     if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();

@@ -787,6 +787,22 @@ export function isManagedPath(f: string, config: CopperheadConfig): boolean {
 }
 
 /**
+ * The dirty paths that are the user's own work when `create` starts: neither
+ * copperhead-managed (docs, KiCad files, outputs, ...) nor the brief. Every stage
+ * commit leaves them out, so the pipeline never sweeps them into its history.
+ */
+export async function userOwnedDirtyPaths(repo: string, config: CopperheadConfig, briefPath: string): Promise<string[]> {
+  let dirty: string[];
+  try {
+    dirty = await changedFiles(repo, 'HEAD');
+  } catch {
+    return []; // no commit yet: nothing is tracked, and git preflight has its own say
+  }
+  const brief = path.relative(repo, path.resolve(briefPath)).split(path.sep).join('/');
+  return dirty.filter((f) => f !== brief && !isManagedPath(f, config));
+}
+
+/**
  * When resuming past an already-complete stage whose artifact is present but
  * UNCOMMITTED (e.g. a prior invocation stopped on a session limit mid-pipeline),
  * commit it now so a later stage's failure — whose rollback is `git reset --hard`
@@ -1173,6 +1189,12 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
     sha256: createHash('sha256').update(brief).digest('hex'),
   };
   const config = await loadConfig(opts.repoRoot);
+  const userOwned = await userOwnedDirtyPaths(opts.repoRoot, config, opts.briefPath);
+  if (userOwned.length) {
+    opts.log(
+      dim(`keeping ${userOwned.length} uncommitted file(s) of yours out of copperhead's commits: ${userOwned.slice(0, 3).join(', ')}${userOwned.length > 3 ? ', ...' : ''}`),
+    );
+  }
   // Fail fast on a nearly-full disk (4.1): a create run writes fab outputs and
   // KiCad local history and can otherwise fill the disk mid-stage, failing with
   // an opaque ENOSPC only after doing expensive work. Threshold overridable via
@@ -1391,6 +1413,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             : `${basePrompt}${dossierBlock}${routerBlock}`,
           interactive: opts.interactive ?? false,
           allowDirty: true, // stages build on each other's uncommitted state within the pipeline
+          ...(userOwned.length ? { commitKeepOut: userOwned } : {}), // ...but never on the user's own
           // the populated board is this stage's mutation too: finish needs a
           // passing DRC on it even when the agent never edits the board
           // An inherited draft counts as this attempt's own edits: its drift (and ERC,
@@ -1460,6 +1483,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             repoRoot: opts.repoRoot,
             config: await loadConfig(opts.repoRoot),
             runDir: res.transcriptDir,
+            ...(userOwned.length ? { commitKeepOut: userOwned } : {}),
             log: (line) => opts.log(stageLine(stage.name, line, 'ok')),
           });
           if (step.status === 'unavailable') opts.log(stageLine(stage.name, 'no router available here; the draft stays unrouted and Draft quality must say so', 'warn'));
