@@ -46,7 +46,23 @@ export async function emptySchematicWarning(
   return `schematic has zero symbols but BOM.md lists ${refs.length} refdes; if this repo is not mid-bootstrap, the schematic may have been emptied accidentally`;
 }
 
-export async function checkDrift(repoRoot: string, docsDir: string, schematic: string): Promise<DriftMismatch[]> {
+export interface CheckDriftOptions {
+  /**
+   * Report a BOM.md or PINOUT.md that is not on disk, or a pin table with no pin
+   * rows, as drift (#552, #582). `check` sets it: a green result must mean the
+   * docs were compared. Off by default because the create pipeline legitimately
+   * has a drafted schematic before PINOUT.md is written, and its stage-completion
+   * test asks for no drift.
+   */
+  requireDocs?: boolean;
+}
+
+export async function checkDrift(
+  repoRoot: string,
+  docsDir: string,
+  schematic: string,
+  opts: CheckDriftOptions = {},
+): Promise<DriftMismatch[]> {
   const mismatches: DriftMismatch[] = [];
   // A rendered BOM.md must still be its manifest's render (structured-part-
   // selection): a hand edit to the rendered file is drift against the
@@ -103,6 +119,10 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
         mismatches.push({ doc: 'BOM.md', claim: `${sym.ref} absent`, actual: `${sym.ref} (${sym.value}) in schematic` });
       }
     }
+  } else if (opts.requireDocs && !mismatches.some((m) => m.doc === 'BOM.md' && m.claim === 'absent')) {
+    // Nothing was compared, so "no drift" would read as verified (#552). A repo
+    // with a parts manifest already got its own "absent" mismatch above.
+    mismatches.push(missingDoc('BOM.md', docsDir, symbols.length));
   }
 
   const pinoutPath = path.join(repoRoot, docsDir, 'PINOUT.md');
@@ -127,6 +147,14 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
     // `Refdes | Pin | Net` or the scaffold's `Refdes | Pin | Name | Net | Notes`.
     // A fixed net index read every pin as "NC" on the 3-column form (#I12).
     const rows = parsePinoutRows(pinoutMd);
+    // A pin table whose rows were all deleted compares nothing either (#582).
+    if (opts.requireDocs && cols.hasTable && cols.net && !rows.length && nets.length) {
+      mismatches.push({
+        doc: 'PINOUT.md',
+        claim: 'the pin table lists the schematic\'s pin assignments',
+        actual: `the pin table has no pin rows, but the schematic has ${nets.length} pin(s) on nets; nothing was compared`,
+      });
+    }
     for (const { ref, pin: pinNumber, net } of rows) {
       if (!ref || !pinNumber) continue;
       const k = `${ref}:${pinNumber}`;
@@ -140,7 +168,18 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
         mismatches.push({ doc: 'PINOUT.md', claim: `${k} net ${claimed}`, actual: `${k} net ${actual}` });
       }
     }
+  } else if (opts.requireDocs) {
+    mismatches.push(missingDoc('PINOUT.md', docsDir, symbols.length));
   }
 
   return mismatches;
+}
+
+/** The mismatch for a doc that is not on disk although the schematic has symbols (#552). */
+function missingDoc(doc: 'BOM.md' | 'PINOUT.md', docsDir: string, symbolCount: number): DriftMismatch {
+  return {
+    doc,
+    claim: `${doc} is present and matches the schematic`,
+    actual: `${doc} not found in ${docsDir.replace(/\/+$/, '')}/ (the schematic has ${symbolCount} symbol(s)), so nothing was compared; restore it or fix "docs" in .copperhead/config.json`,
+  };
 }
