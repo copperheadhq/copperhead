@@ -46,7 +46,7 @@ When a component does not state its category's primary rating, it SHALL be read 
 
 ### Requirement: One category registry and one unit parser
 
-Required, conditionally required and optional fields per category, each with a kind and a substitution rule, SHALL come from one registry, applied by iteration with no per-category or per-discriminator code. The categories SHALL be capacitor, resistor, inductor, ferrite, diode, led, transistor, ic, crystal, oscillator, connector, switch, relay, fuse, thermistor, varistor, optocoupler, buzzer, battery, module, mechanical and other. A category MAY name a discriminator field whose value adds required fields (capacitor `technology`, led `color`, resistor/inductor/diode/transistor/fuse/switch/thermistor/crystal/oscillator `type`). A discriminator SHALL be a required field of its category, and every value a conditional requirement names SHALL be a legal value of that discriminator. A missing category SHALL be inferred only from a prefix with one meaning; a stated category that does not fit the refdes prefix SHALL be an error. Field kinds SHALL be quantity, percent, ppm, enum, text, int, range and conditioned. Ratings SHALL be parsed by one parser that accepts SI prefixes, RKM, fractions and tolerances, refuses a prefix the unit does not use, refuses `M` on a capacitance, and allows a missing unit only for a resistance or a prefixed capacitance or inductance.
+Required, conditionally required and optional fields per category, each with a kind and a substitution rule, SHALL come from one registry, applied by iteration with no per-category or per-discriminator code. The categories SHALL be capacitor, resistor, inductor, ferrite, diode, led, transistor, ic, crystal, oscillator, connector, switch, relay, fuse, thermistor, varistor, optocoupler, buzzer, battery, module, mechanical and other. A category MAY name a discriminator field whose value adds required fields (capacitor `technology`, led `color`, resistor/inductor/diode/transistor/fuse/switch/thermistor/crystal/oscillator `type`). A discriminator SHALL be a required field of its category, and every value a conditional requirement names SHALL be a legal value of that discriminator. A missing category SHALL be inferred only from a prefix with one meaning; a stated category that does not fit the refdes prefix SHALL be an error. Field kinds SHALL be quantity, percent, ppm, enum, text, int, range and conditioned. Ratings SHALL be parsed by one parser that accepts SI prefixes, RKM, fractions and tolerances, refuses a prefix the unit does not use, refuses `M` on a capacitance, and allows a missing unit only for a resistance or a prefixed capacitance or inductance. A range's ends MAY be joined by `..`, `to`, `~` or an en dash. A Value cell with a comma between digits SHALL give no reading, and on a part whose category has a primary rating SHALL be an error.
 
 #### Scenario: Category conflict
 
@@ -78,9 +78,24 @@ Required, conditionally required and optional fields per category, each with a k
 - **WHEN** an entry's `tempRange` is `"..125°C"`
 - **THEN** the error says the range needs both ends, like `-40°C..125°C`
 
+#### Scenario: A datasheet range reads
+
+- **WHEN** an entry's `tempRange` is `"-40°C–125°C"`, with an en dash
+- **THEN** it reads as -40 °C to 125 °C
+
+#### Scenario: A decimal comma is not read as another rating
+
+- **WHEN** R1 names a component with `"resistance": "7k"` and R1's `value` is `"4,7k"`
+- **THEN** the error says the value has a comma between digits and to write it without one, and no reading of `4,7k` matches `7k`
+
 ### Requirement: Part-data errors and gaps
 
-Version 2 part data SHALL be checked into errors (unknown key, the component errors above, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate that is the part itself (equal MPN key and canonical manufacturer), an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, two components for one MPN, entries of one component with different ratings, one LCSC number on two components), gaps (an entry's component, category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps as findings; `draft_bom` SHALL print the number of gaps of each kind as a note.
+Version 2 part data SHALL be checked into errors (unknown key, the component errors above, unknown or conflicting category, unreadable spec, a conditioned rating without its condition, a placeholder string in any field but `value`, a comma between digits in the Value of a part with a primary rating, primary rating disagreeing with Value, unknown supplier, malformed or conflicting LCSC numbers, two numbers for one named distributor, an alternate that is the part itself (equal MPN key and canonical manufacturer), an alternate spec that the comparator finds a mismatch, `singleSource` beside alternates, `noPart` with order data, a part narrower than the project `requirements`, two components for one MPN, entries of one component with different ratings, one LCSC number on two components), gaps (an empty or placeholder `value`, an entry's component, category, MPN, manufacturer, footprint unless off-board, supplier, an alternate from another manufacturer or `singleSource`, each required or discriminator-required spec, a `tempRange` or qualification the project `requirements` need) and warnings (lookalike MPNs, a lifecycle of `nrnd` or `ltb`). A `lifecycle` of `obsolete` SHALL be an error. Warnings SHALL NOT block anything. A `noPart` entry SHALL have no gaps. The stage-3 validator SHALL report errors as findings and SHALL NOT report gaps as findings; `draft_bom` SHALL print the number of gaps of each kind as a note.
+
+#### Scenario: An empty Value is missing data
+
+- **WHEN** J1's `value` is `""` and H1, a `noPart` mounting hole, has `"value": "-"`
+- **THEN** J1 has a gap saying to write the value drawn on the schematic, and H1 has no finding
 
 #### Scenario: Stage 3 is not blocked by research
 
@@ -89,7 +104,7 @@ Version 2 part data SHALL be checked into errors (unknown key, the component err
 
 ### Requirement: Version 2 render
 
-A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and Alternates columns after the version 1 columns; an inferred category SHALL be marked `(inferred)`, and an unverified part with an LCSC number but no MPN SHALL carry `(UNVERIFIED)` on the LCSC cell. Every BOM.md reader SHALL read an escaped `\|` as a pipe inside its cell.
+A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and Alternates columns after the version 1 columns; an inferred category SHALL be marked `(inferred)`, and an unverified part with an LCSC number but no MPN SHALL carry `(UNVERIFIED)` on the LCSC cell. A BOM.md reader SHALL read a version 2 render's UNVERIFIED flag only from the MPN and LCSC cells, so a rationale that says "unverified" does not unverify a part. Every BOM.md reader SHALL read an escaped `\|` as a pipe inside its cell.
 
 #### Scenario: Render reads back as the same order
 
@@ -98,7 +113,7 @@ A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and A
 
 ### Requirement: `parts import`, `parts check`, `parts render`
 
-`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source with grouped rows split into the parts they name (which a cart then counts one by one), apart from a placeholder manufacturer or footprint left blank, MPNs that differ only in spacing joined on one line, and a manufacturer or LCSC number that one row of an MPN states filled into another row of that MPN that leaves it blank, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, and SHALL write nothing with `--dry-run`. It SHALL group entries into components by MPN key, SHALL stop naming both rows when rows with one MPN state different LCSC numbers, manufacturers or ratings, carry `rationale`, `group` and the Substitutions table, read a missing `libId` from the schematic when there is one, set `noPart` on a pad test point with no MPN or supplier number, and print the stage-3 validator's findings on the result without failing. It SHALL list a missing `group` and SHALL NOT guess one. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
+`parts import` SHALL write a version 2 manifest from BOM.md, or upgrade a version 1 manifest, and re-render BOM.md. It SHALL split grouped refdes rows one entry per refdes, read a rating into a spec field only when exactly one typed field reads it, and list what it left empty. Before writing it SHALL require every supplier export, with and without unverified rows, to equal the one from its source with grouped rows split into the parts they name (which a cart then counts one by one), apart from a placeholder manufacturer or footprint left blank, MPNs that differ only in spacing joined on one line, and a manufacturer or LCSC number that one row of an MPN states filled into another row of that MPN that leaves it blank, each of which it SHALL name. It SHALL write nothing on an unreadable refdes or a refdes in two rows, SHALL refuse to replace a version 2 or unreadable manifest without `--force`, SHALL keep each replaced file under `.copperhead/backups/<time>/`, a directory git ignores, SHALL write the manifest and BOM.md together or neither, naming the backups when a write fails, and SHALL write nothing with `--dry-run`. It SHALL group entries into components by MPN key, else LCSC number, else refdes, keeping the three apart, SHALL mark a component `verified` only when its rows name an MPN or LCSC number, SHALL stop naming both rows when rows with one MPN state different LCSC numbers, manufacturers or ratings, carry `rationale`, `group` and the Substitutions table, read a missing `libId` from the schematic when there is one, set `noPart` on a pad test point with no MPN or supplier number, and print the stage-3 validator's findings on the result without failing. It SHALL list a missing `group` and SHALL NOT guess one. `parts check` SHALL exit 1 while the manifest is absent or invalid or has any error or gap. `parts render` SHALL rewrite only a BOM.md that differs from the render, backing it up.
 
 #### Scenario: Import keeps the order
 
@@ -124,6 +139,16 @@ A version 2 manifest SHALL render with Manufacturer, LCSC, Category, Specs and A
 
 - **WHEN** a diode's Value is `5V`
 - **THEN** no spec is written and the import notes that it could be `voltage` or `forwardVoltage`
+
+#### Scenario: A refdes is not an LCSC number
+
+- **WHEN** BOM.md has C1525 with no MPN or LCSC number and C2 with LCSC number `C1525`
+- **THEN** they are two components, and the JLCPCB file gives C1525 no LCSC number, as before the import
+
+#### Scenario: Nothing to order is not verified
+
+- **WHEN** BOM.md has R1 with no MPN, no LCSC number and no UNVERIFIED flag
+- **THEN** R1's component has no `verified`
 
 #### Scenario: Duplicate refdes stops the import
 

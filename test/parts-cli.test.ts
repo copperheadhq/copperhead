@@ -178,4 +178,13 @@ describe('copperhead parts / export bom (CLI)', () => {
       await t.cleanup();
     }
   }, 180_000);
+
+  it('parts schema piped into a reader that stops early exits 0 with nothing on stderr', async () => {
+    // the schema is larger than a pipe buffer, so closing the reader after one chunk raises EPIPE in the writer
+    const child = execa('npx', ['tsx', 'src/cli.ts', 'parts', 'schema'], { cwd: ROOT, reject: false, buffer: { stdout: false } });
+    child.stdout!.once('data', () => child.stdout!.destroy());
+    const done = await child;
+    expect(done.exitCode).toBe(0);
+    expect(done.stderr).toBe('');
+  });
 });

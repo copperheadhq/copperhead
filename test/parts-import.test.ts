@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { chmod, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { execa } from 'execa';
 import { expandRefs, importBom, upgradeManifest, finish } from '../src/kicad/parts/import.js';
 import { parseManifest, type PartsManifest } from '../src/kicad/parts/manifest.js';
 import { checkPartData } from '../src/kicad/parts/data.js';
@@ -461,6 +462,32 @@ describe('parts commands end to end', () => {
     for (const supplier of SUPPLIERS) out[supplier] = (await runExportBom({ repoRoot: r, supplier, boards: 1, spares: 10, includeUnverified: false, allowIncomplete: true })).csv;
     return out;
   };
+
+  it('keeps its backups out of git, so a later run\'s commit does not sweep them in', async () => {
+    const r = await repo(FIXTURE);
+    await execa('git', ['add', '-A'], { cwd: r });
+    await execa('git', ['commit', '-q', '-m', 'bom'], { cwd: r });
+    const res = await runPartsImport({ repoRoot: r });
+    expect(res.backups).toHaveLength(1);
+    expect(await readFile(path.join(r, '.copperhead', 'backups', '.gitignore'), 'utf8')).toBe('*\n');
+    const { stdout } = await execa('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: r });
+    expect(stdout).not.toMatch(/\.copperhead\/backups/);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('a failed write leaves the old files and names the backups', async () => {
+    const r = await repo(FIXTURE);
+    const docs = path.join(r, 'docs');
+    const before = await readFile(path.join(docs, 'BOM.md'), 'utf8');
+    await chmod(docs, 0o555); // the docs directory cannot take a new file
+    try {
+      await expect(runPartsImport({ repoRoot: r })).rejects.toThrow(/could not write docs\/parts\.intent\.json and docs\/BOM\.md \(.+\); the files it was replacing are kept at \.copperhead\/backups\/[^/]+\/BOM\.md/);
+    } finally {
+      await chmod(docs, 0o755);
+    }
+    expect(await readFile(path.join(docs, 'BOM.md'), 'utf8')).toBe(before);
+    expect(existsSync(path.join(docs, 'parts.intent.json'))).toBe(false);
+    expect((await readdir(docs)).filter((f) => f.endsWith('.copperhead-tmp'))).toEqual([]);
+  });
 
   it('imports BOM.md: writes the manifest and its render, backs up the original, and orders the same', async () => {
     const r = await repo(FIXTURE);

@@ -22,6 +22,7 @@ import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { lcscNumber, orderableMpn } from '../bom-export.js';
 import {
   CATEGORIES,
+  DIGIT_COMMA,
   REGISTRY,
   categoryFitsPrefix,
   fieldOf,
@@ -361,6 +362,10 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       // the value drawn on the sheet and the spec must name the same part
       const primary = spec!.primary;
       const own = primary ? specs[primary] : undefined;
+      if (v2 && primary && DIGIT_COMMA.test(e.value)) {
+        const field = fieldOf(category, primary)!;
+        err(`value "${e.value}" has a comma between digits, which can be a decimal point or a thousands separator, so its ${field.label} cannot be read; write it without a comma, like "${field.example}", here and on the schematic`);
+      }
       if (primary && own?.value !== undefined && !own.from) {
         const inValue = ratingsInValue(category, e.value);
         if (inValue.length && !inValue.some((v) => sameQuantity(v, own.value!))) {
@@ -420,6 +425,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
     if (e.noPart && e.component !== undefined) err(`"noPart" is true but the entry names component "${e.component}"; a board feature has nothing to buy`);
 
     // completeness: what an orderable part must say (a board feature is exempt)
+    if (v2 && !e.noPart && isPlaceholder(e.value)) gap('value', `no "value"; write the value drawn on the schematic, like "10k" or the part number`);
     if (v2 && !e.noPart && e.component === undefined) {
       gap('component', 'no "component"; name the part fitted here by its id in "components"');
       if (!r.offBoard && !r.footprint) gap('footprint', NO_FOOTPRINT);
@@ -512,7 +518,8 @@ function placeholders(e: PartEntry, err: (d: string) => void): void {
   const look = (name: string, v: string | undefined): void => {
     if (v !== undefined && isPlaceholder(v)) err(`${name} "${v}" is a placeholder; leave the field out until it is known`);
   };
-  for (const k of ['value', 'group', 'libId', 'footprint', 'package', 'rationale', 'category', 'mpn', 'manufacturer', 'singleSource', 'tempRange', 'msl'] as const) look(`"${k}"`, e[k]);
+  // `value` is required, so an empty or placeholder one is missing data (a gap), not an error whose advice is to leave it out
+  for (const k of ['group', 'libId', 'footprint', 'package', 'rationale', 'category', 'mpn', 'manufacturer', 'singleSource', 'tempRange', 'msl'] as const) look(`"${k}"`, e[k]);
   for (const q of e.qualifications ?? []) look('"qualifications"', q);
   if (e.lifecycle) for (const k of ['status', 'asOf', 'source'] as const) look(`"lifecycle.${k}"`, e.lifecycle[k]);
   // the order file would strip these, so two entries could be one order line and two parts here

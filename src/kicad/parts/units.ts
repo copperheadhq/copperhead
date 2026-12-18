@@ -270,7 +270,9 @@ export function parseRange(text: string, unit: Unit): Parsed<Range> {
   const raw = text.trim();
   const example = unit === '°C' ? '-40°C..125°C' : `${unitExample(unit)}..${unitExample(unit)}`;
   const bad = (why: string): Parsed<Range> => ({ ok: false, reason: `"${raw}" ${why}, like ${unit === 'V' ? '1.8V..3.6V' : example}` });
-  const s = raw.normalize('NFKC').replace(/[−–]/g, '-');
+  // an en dash after an end and before a number is the datasheet's range dash (`-40°C–125°C`);
+  // anywhere else, like a minus sign, it is read as one
+  const s = raw.normalize('NFKC').replace(/([\d\p{L}°%])\s*–\s*(?=[+\-−–]?\d)/gu, '$1..').replace(/[−–]/g, '-');
   const parts = s.split(/\s*(?:\.{2,}|…|~|\bto\b)\s*/i);
   if (parts.length === 1) return bad('is not a range; write both ends');
   if (parts.length !== 2) return bad('is not one range; write two ends');

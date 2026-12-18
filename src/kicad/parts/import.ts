@@ -230,14 +230,30 @@ export function toComponents(flat: readonly Record<string, unknown>[], expected:
     const mpn = str(p.mpn);
     const lcsc = numberAt(p, 'lcsc');
     if (!Object.keys(p).some(isPart)) continue; // nothing known of it: the missing component is the gap
-    const key = mpn ? mpnKey(mpn) : (lcsc ?? p.ref);
+    // three key spaces, kept apart: a refdes such as C1525 is not the LCSC number C1525
+    const key = mpn ? `mpn:${mpnKey(mpn)}` : lcsc ? `lcsc:${lcsc}` : `ref:${p.ref}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  // a component is named by its MPN, else its LCSC number, else its first refdes; ids
+  // are given in that order, and one already taken gets a suffix (C1525, then C1525#2)
+  const ids = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const space of ['mpn:', 'lcsc:', 'ref:']) {
+    for (const key of groups.keys()) {
+      if (!key.startsWith(space)) continue;
+      const base = key.slice(space.length);
+      let id = base;
+      for (let n = 2; taken.has(id); n++) id = `${base}#${n}`;
+      taken.add(id);
+      ids.set(key, id);
+    }
   }
   const components: [string, unknown][] = [];
   const idOf = new Map<string, string>();
-  for (const [id, same] of groups) {
+  for (const [key, same] of groups) {
+    const id = ids.get(key)!;
     for (const p of same) idOf.set(p.ref, id);
-    const what = str(same[0]!.mpn) ? `MPN ${str(same[0]!.mpn)}` : `LCSC number ${id}`;
+    const what = key.startsWith('mpn:') ? `MPN ${str(same[0]!.mpn)}` : key.startsWith('lcsc:') ? `LCSC number ${key.slice(5)}` : `refdes ${key.slice(4)}`;
     /** The value every row that states one gives, or the two that differ. */
     const settle = <T>(of: (p: Flat) => T | undefined, eq: (a: T, b: T) => boolean): { value?: T; from?: string; clash?: [Flat, Flat] } => {
       const stating = same.filter((p) => of(p) !== undefined);
@@ -432,8 +448,9 @@ export function importBom(md: string, libIds: ReadonlyMap<string, string> = new 
           tempRange: range?.ok ? rangeText : '',
           dnp: row.dnp,
           rationale: cellOf(cells, COLUMNS.rationale),
-          // the old export ordered every row without the UNVERIFIED flag: keep that reading
-          verified: !row.unverified && !row.noPart,
+          // the old export ordered every row without the UNVERIFIED flag: keep that reading, but only
+          // for a row that names something to order; a number added later was checked by nobody
+          verified: !row.unverified && !row.noPart && (row.hasMpn || !!row.lcsc),
           offBoard: row.offBoard,
           noPart: row.noPart,
         }),

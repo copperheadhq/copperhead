@@ -7,7 +7,7 @@
 
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { loadManifest, invalidManifestDetail } from '../kicad/parts/resolve.js';
@@ -35,6 +35,9 @@ async function backUp(repoRoot: string, rels: string[]): Promise<string[]> {
   if (!present.length) return [];
   const dirRel = path.join('.copperhead', 'backups', stamp());
   await mkdir(path.join(repoRoot, dirRel), { recursive: true });
+  // copies of files the repo already tracks: never committed, or a run's `git add -A` would sweep them in
+  const ignore = path.join(repoRoot, '.copperhead', 'backups', '.gitignore');
+  if (!existsSync(ignore)) await writeFile(ignore, '*\n', 'utf8');
   const out: string[] = [];
   for (const rel of present) {
     const dest = path.join(dirRel, path.basename(rel));
@@ -135,8 +138,20 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
   if (opts.dryRun) return base;
 
   const backups = await backUp(opts.repoRoot, [bomRel, manifestRel]);
-  await writeFile(path.join(opts.repoRoot, manifestRel), result.json, 'utf8');
-  await writeFile(path.join(opts.repoRoot, bomRel), renderManifest(result.manifest), 'utf8');
+  // both files or neither: each is written beside itself first and renamed into place, so a
+  // failed write (a full disk, a read-only file) leaves the old pair and says where the backups are
+  const writes = [
+    { abs: path.join(opts.repoRoot, manifestRel), text: result.json },
+    { abs: path.join(opts.repoRoot, bomRel), text: renderManifest(result.manifest) },
+  ].map((w) => ({ ...w, tmp: `${w.abs}.copperhead-tmp` }));
+  try {
+    for (const w of writes) await writeFile(w.tmp, w.text, 'utf8');
+    for (const w of writes) await rename(w.tmp, w.abs);
+  } catch (err) {
+    for (const w of writes) await rm(w.tmp, { force: true }).catch(() => undefined);
+    const kept = backups.length ? `; the files it was replacing are kept at ${backups.join(', ')}` : '';
+    throw new PartsError(`could not write ${manifestRel} and ${bomRel} (${(err as Error).message})${kept}`);
+  }
   return { ...base, written: true, backups };
 }
 

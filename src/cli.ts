@@ -34,14 +34,6 @@ import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProvid
 // A real environment variable always beats the file.
 loadEnvFile(process.cwd());
 
-// A reader that stops early (`copperhead parts schema | head`) closes the pipe:
-// that is the reader's choice, not a failure, so exit quietly instead of
-// printing an unhandled EPIPE stack trace. Any other stdout error still throws.
-process.stdout.on('error', (err: NodeJS.ErrnoException) => {
-  if (err.code === 'EPIPE') process.exit(0);
-  throw err;
-});
-
 // Single source of truth for the version. Both src/cli.ts (via tsx) and
 // dist/cli.js sit one level below the package root, so the path holds either
 // way, and a release can never ship a version string that disagrees with the
@@ -846,6 +838,14 @@ partsCmd
   .command('schema')
   .description('print the JSON Schema of a version 2 manifest, for an editor to check the file as you type')
   .action(() => {
+    // A reader that stops early (`copperhead parts schema | head`) closes the pipe:
+    // for a printed schema that is the reader's choice, not a failure, so exit
+    // quietly instead of printing an EPIPE stack trace. Only here: a command that
+    // reports a verdict (`check | head`) must keep failing when its output is cut.
+    process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPIPE') process.exit(0);
+      throw err;
+    });
     process.stdout.write(manifestSchemaText());
   });
 

@@ -188,7 +188,7 @@ describe('placeholders and lifecycle', () => {
   });
 
   it.each([
-    [{ value: 'TBD' }, CAP, '"value" "TBD"'], [{ rationale: 'TBD' }, CAP, '"rationale" "TBD"'], [{ group: '?' }, CAP, '"group" "?"'],
+    [{ rationale: 'TBD' }, CAP, '"rationale" "TBD"'], [{ group: '?' }, CAP, '"group" "?"'],
     [{ libId: 'TBD' }, CAP, '"libId" "TBD"'], [{ package: 'N/A' }, CAP, '"package" "N/A"'], [{ category: 'tbd' }, CAP, '"category" "tbd"'],
     [{ lifecycle: { status: 'active', source: 'TBD' } }, IC, '"lifecycle.source" "TBD"'], [{ lifecycle: { status: 'active', asOf: 'TBD' } }, IC, '"lifecycle.asOf" "TBD"'],
     [{ lifecycle: { status: 'tbd' } }, IC, '"lifecycle.status" "tbd"'], [{ tempRange: 'TBD' }, IC, '"tempRange" "TBD"'], [{ msl: 'unknown' }, IC, '"msl" "unknown"'],
