@@ -164,7 +164,7 @@ copperhead explain U1.GPIO14
 copperhead --json explain R2.1
 ```
 
-Looks up a refdes, net, or pin in the schematic and the design docs. A refdes prints value, footprint, library id, sheet, and every pin with its net. A net prints the pins attached to it. A pin (`U1.GPIO14` or `R2.1`) prints the connected net. Unique pin names (`GPIO14`) resolve without a refdes. Matching BOM.md / PINOUT.md rows and other doc mentions are included when those files exist.
+Looks up a refdes, net, or pin in the schematic and the design docs. A refdes prints value, footprint, library id, sheet, and every pin with its net. A net prints the pins attached to it. A pin (`U1.GPIO14` or `R2.1`) prints the connected net. Unique pin names (`GPIO14`) resolve without a refdes. Matching BOM.md / PINOUT.md rows and other doc mentions are included when those files exist. A net is shown under the name KiCad gives it in a netlist: KiCad stores a `/` in a label as `{slash}` (and a few other characters the same way), so a label stored as `VPP{slash}MCLR` is the net `VPP/MCLR`, and `copperhead explain VPP/MCLR` and `copperhead explain VPP{slash}MCLR` both find it. Pin names are shown as the symbol stores them.
 
 Makes **no LLM calls and no network requests**. Does not require `kicad-cli` (it reads the schematic the same way `init` does).
 
