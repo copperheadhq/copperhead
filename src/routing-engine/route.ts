@@ -20,7 +20,7 @@ import { hasPours, inScratchProject, refreshZoneFills, spliceRegressions, ZoneRe
 import { adapterFor, discoverRouter } from './discovery.js';
 import { RouteError, RouterUnavailableError } from './errors.js';
 import { routerEnv } from './process.js';
-import { spliceRoutedCopper } from './splice.js';
+import { assertSpliceFormat, spliceRoutedCopper } from './splice.js';
 import { addGroundVias, clearSpokes, dropDangling, exportDsn, importSes, stitchIslands } from './specctra.js';
 import { ROUTER_DEFAULTS, type RouteOptions, type RouteResult, type RouterAdapter, type RouterAvailability, type RouterEnv } from './types.js';
 
@@ -211,8 +211,9 @@ export function splitPours(report: CheckReport): string[] {
 /**
  * Route the board at `boardPath` (or `text`, its content when the caller holds it).
  * Throws RouterUnavailableError before anything is exported when no router can
- * run, and RouteError when routing, the splice or the read-back fails: any
- * other failure on the way is reported as a RouteError too.
+ * run, RouteError before anything is exported when the board is in a format
+ * older than KiCad 8's, and RouteError when routing, the splice or the
+ * read-back fails: any other failure on the way is reported as a RouteError too.
  */
 export async function routeBoard(boardPath: string, text?: string, opts: RouteOptions = {}): Promise<RouteResult> {
   const config = opts.config ?? {};
@@ -233,6 +234,8 @@ export async function routeBoard(boardPath: string, text?: string, opts: RouteOp
   const budget = routerBudget(settings.timeoutSec);
   const ground = { on: config.groundVias !== false, pitchMm: config.groundViaPitchMm, powerWidths: config.powerWidths !== false };
   const original = text ?? (await readFile(boardPath, 'utf8'));
+  // the splice refuses a board older than KiCad 8 only after the export and the router have run: refuse it now
+  assertSpliceFormat(original);
 
   try {
     const first = await routeInScratch(boardPath, original, env, availability, adapter, settings, ground, budget);
