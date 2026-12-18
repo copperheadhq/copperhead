@@ -4,7 +4,7 @@ import { readFile, mkdir, writeFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { loadConfig, resolveCompatSettings } from '../config.js';
 import { bootstrapKicadProject, markCreateOrigin } from '../kicad/bootstrap.js';
-import { exportNetlist, exportSvg, runDrc, runErc } from '../kicad/cli.js';
+import { EXPORT_COMPLETE_MARKER, exportNetlist, exportSvg, runDrc, runErc } from '../kicad/cli.js';
 import { FootprintResolver, formatMissingFootprints, missingFootprints } from '../kicad/footprints.js';
 import {
   boardFootprints,
@@ -144,6 +144,29 @@ async function dirHasFiles(dirPath: string, exts?: string[]): Promise<boolean> {
     return false;
   }
   return walk(dirPath);
+}
+
+const GERBER_EXTS = ['.gbr', '.gtl', '.gbl', '.gbs', '.gbo', '.gbp', '.gbd', '.gto', '.gts', '.gml'];
+
+/**
+ * Whether the fabrication package in outputs/ is whole (stage 6). One Gerber file
+ * is not a package: an export stopped half way (Ctrl-C during the slow STEP step)
+ * leaves gerbers and drill without the outline, the STEP and the SVG, and must not
+ * read as done. `export_outputs` writes a marker only when every artifact it makes
+ * succeeded, and removes it when it starts, so the marker means "the last export
+ * finished". Without it (a project from before the marker, or an export whose STEP
+ * exporter is missing, which the export tolerates) the package counts when it holds
+ * what it cannot go without: Gerbers, a drill file, the DXF outline and the board SVG.
+ */
+export async function outputsComplete(root: string): Promise<boolean> {
+  const out = path.join(root, 'outputs');
+  if (existsSync(path.join(out, EXPORT_COMPLETE_MARKER))) return true;
+  return (
+    (await dirHasFiles(out, GERBER_EXTS)) &&
+    (await dirHasFiles(out, ['.drl'])) &&
+    existsSync(path.join(out, 'outline.dxf')) &&
+    existsSync(path.join(out, 'board.svg'))
+  );
 }
 
 const FIRMWARE_SOURCE_EXTS = ['.c', '.h', '.cpp', '.hpp', '.py', '.rs', '.ino', '.s'];
@@ -346,11 +369,7 @@ export const STAGES: Stage[] = [
   },
   {
     name: 'outputs',
-    isComplete: async (root) => {
-      // An empty outputs/ dir (e.g. from a failed export run) must not count
-      // as complete. Require at least one Gerber file (any .gbr variant).
-      return dirHasFiles(path.join(root, 'outputs'), ['.gbr', '.gtl', '.gbl', '.gbs', '.gbo', '.gbp', '.gbd', '.gto', '.gts', '.gml']);
-    },
+    isComplete: async (root) => outputsComplete(root),
     prompt: () =>
       'Stage 6: outputs package. Export into outputs/: gerbers+drill (JLC profile), DXF and STEP outline, SVG renders (export_svg), and an ordering BOM.csv generated from BOM.md (refdes, MPN, qty). Every export must succeed.',
   },

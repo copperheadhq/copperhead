@@ -471,6 +471,12 @@ export async function exportNetlist(schPath: string): Promise<string> {
   }
 }
 
+/**
+ * Written into outputs/ by `export_outputs` when every artifact succeeded, and
+ * removed when an export starts: its presence means the last export finished.
+ */
+export const EXPORT_COMPLETE_MARKER = '.export-complete';
+
 export interface FabExportResult {
   produced: string[];
   failed: { artifact: string; reason: string }[];
