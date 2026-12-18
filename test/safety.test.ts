@@ -8,8 +8,11 @@ import { redactSecrets } from '../src/util/redact.js';
 import { MAX_RETRY_AFTER_MS, retryAfterMs, withRetry } from '../src/util/retry.js';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../src/agent/filetools.js';
 import { Transcript } from '../src/agent/transcript.js';
-import { isDirty, hasCommits, snapshot, restore } from '../src/util/git.js';
+import { isDirty, uncommittedCount, gitPreflight, hasCommits, snapshot, restore } from '../src/util/git.js';
 import { PreflightError } from '../src/util/preflight.js';
+import { runAgentLoop } from '../src/agent/loop.js';
+import type { Provider } from '../src/agent/types.js';
+import { formatGitInspect } from '../src/commands/repl-inspect.js';
 import { tempFixtureRepo } from './helpers.js';
 import { execa } from 'execa';
 
@@ -552,6 +555,101 @@ describe('git guard (AC-3.8, AC-3.6)', () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
       expect(await hasCommits(repo)).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('counts an untracked file as uncommitted work when git is set not to show untracked files', async () => {
+    // Regression: `status.showUntrackedFiles=no` (a setting for trees with big
+    // untracked directories) makes a bare `git status --porcelain` print nothing
+    // for a file the user has not added yet. isDirty() took that for a clean
+    // tree, so the dirty-tree gate waved the run through, while the rollback's
+    // `git clean -fd` still deletes the file. Untracked files must be asked for.
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
+      await writeFile(path.join(repo, 'hand-written-notes.md'), 'do not lose me\n', 'utf8');
+      // The setting does hide the file from a plain status; nothing below may lean on that.
+      expect((await execa('git', ['status', '--porcelain'], { cwd: repo })).stdout).toBe('');
+
+      expect(await isDirty(repo)).toBe(true);
+      expect(await uncommittedCount(repo)).toBe(1);
+      await expect(gitPreflight(repo)).rejects.toThrow(/dirty/);
+      // the escape hatch the refusal offers still lets the run in
+      await expect(gitPreflight(repo, { allowDirty: true })).resolves.toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a rollback keeps untracked work when git is set not to show untracked files', async () => {
+    // The same setting made snapshot() see a clean tree and capture none of the
+    // untracked files, so restore() deleted them with nothing to bring them back from.
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
+      await writeFile(path.join(repo, 'hand-written-notes.md'), 'do not lose me\n', 'utf8');
+
+      const snap = await snapshot(repo);
+      expect(snap.untracked).not.toBeNull();
+      await writeFile(path.join(repo, 'agent-scratch.txt'), 'created by the failed run\n', 'utf8');
+
+      await restore(repo, snap);
+
+      expect(await readFile(path.join(repo, 'hand-written-notes.md'), 'utf8')).toBe('do not lose me\n');
+      expect(existsSync(path.join(repo, 'agent-scratch.txt'))).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('a failed run started with --allow-dirty keeps untracked work when git is set not to show it', async () => {
+    // The whole path: the run is let in by --allow-dirty (without it the gate
+    // now refuses), fails when its turn budget runs out, and rolls back.
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
+      const notes = path.join(repo, 'hand-written-notes.md');
+      await writeFile(notes, 'do not lose me\n', 'utf8');
+      // A model that edits the tree and never finishes. The edit is made from
+      // the provider, standing in for a tool call, and the turn budget runs out.
+      let turns = 0;
+      const provider: Provider = {
+        name: 'scripted',
+        async chat() {
+          turns++;
+          await writeFile(path.join(repo, 'agent-scratch.txt'), 'created by the failed run\n', 'utf8');
+          return {
+            text: 'working',
+            toolCalls: [{ id: `call-${turns}`, name: 'bogus_tool', args: {} }],
+            usage: { inputTokens: 100, outputTokens: 10 },
+          };
+        },
+      };
+
+      const res = await runAgentLoop({
+        repoRoot: repo, request: 'draft a note', model: 'gpt-5', provider, maxTurns: 2, allowDirty: true, log: () => {},
+      });
+
+      expect(res.outcome).toBe('failure');
+      expect(await readFile(notes, 'utf8')).toBe('do not lose me\n');
+      expect(existsSync(path.join(repo, 'agent-scratch.txt'))).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('the /git view lists the untracked files it counts when git is set not to show them', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
+      await writeFile(path.join(repo, 'hand-written-notes.md'), 'do not lose me\n', 'utf8');
+
+      const view = await formatGitInspect(repo);
+
+      expect(view).toContain('dirty (1 file(s))');
+      expect(view).toContain('?? hand-written-notes.md');
     } finally {
       await cleanup();
     }

@@ -16,6 +16,10 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** the repo has uncommitted changes and `do` or `repl` runs without `--allow-dirty`
 - **THEN** it refuses to start and suggests `--allow-dirty`
 
+#### Scenario: Untracked files count whatever git is set to show (AC-3.8)
+- **WHEN** the only uncommitted change is an untracked, non-ignored file and the user's `status.showUntrackedFiles` setting is `no`
+- **THEN** `do` and `repl` refuse to start without `--allow-dirty`, and with it the snapshot captures that file so a rollback restores it
+
 #### Scenario: Untracked work survives a rollback (AC-3.8)
 - **WHEN** a run started with `--allow-dirty` fails unrecoverably and the tree held untracked, non-ignored files before the run
 - **THEN** the rollback restores those files along with the tracked modifications, and gitignored paths are neither captured nor disturbed

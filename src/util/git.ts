@@ -219,7 +219,12 @@ export async function hasCommits(repo: string): Promise<boolean> {
 }
 
 export async function isDirty(repo: string): Promise<boolean> {
-  const status = await git(repo, ['status', '--porcelain']);
+  // Untracked files are asked for by name. `status.showUntrackedFiles=no` hides
+  // them from a bare `git status --porcelain`, so a tree holding only untracked
+  // work read as clean: the gate let the run in, snapshot() captured none of
+  // those files, and restore()'s `git clean -fd` deleted them. The flag
+  // overrides the setting.
+  const status = await git(repo, ['status', '--porcelain', '--untracked-files=normal']);
   return status.length > 0;
 }
 
@@ -480,7 +485,8 @@ export async function fileAtCommit(repo: string, commit: string, rel: string): P
 
 /** Count of uncommitted paths (staged, unstaged, and untracked). */
 export async function uncommittedCount(repo: string): Promise<number> {
-  const status = await git(repo, ['status', '--porcelain']);
+  // untracked files asked for by name, as in isDirty()
+  const status = await git(repo, ['status', '--porcelain', '--untracked-files=normal']);
   return status ? status.split('\n').length : 0;
 }
 
