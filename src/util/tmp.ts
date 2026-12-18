@@ -157,6 +157,9 @@ async function carriesOwnershipMarker(dir: string): Promise<boolean> {
  * Dirs left by versions before the marker existed carry none and are kept: nothing
  * tells them from a user's folder, so delete those by hand.
  *
+ * The removal deletes the marker last, so a removal that stops halfway leaves a dir that a
+ * later sweep still recognises.
+ *
  * Between the marker check and the removal there is a short window; the file API
  * has no single step that does both. A dir replaced by another one inside it would
  * be removed in the other's place. A link put there is removed as a link and its
@@ -190,6 +193,11 @@ export async function sweepStaleTempDirs(now: number, maxAgeMs = DEFAULT_STALE_M
       if (!st.isDirectory()) continue;
       if (now - st.mtimeMs < maxAgeMs) continue; // too fresh: could be a live run
       if (!(await carriesOwnershipMarker(full))) continue; // not provably ours: keep it (#359)
+      // The marker goes last: if this stops halfway (a file in use, a permission problem), the dir is
+      // still marked and a later sweep finishes it. An rm of the whole dir may delete the marker first.
+      for (const entry of await readdir(full)) {
+        if (entry !== TEMP_OWNERSHIP_MARKER_NAME) await rm(path.join(full, entry), { recursive: true, force: true });
+      }
       await rm(full, { recursive: true, force: true });
       removed.push(full);
     } catch {
