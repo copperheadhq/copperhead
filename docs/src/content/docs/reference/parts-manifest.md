@@ -3,6 +3,10 @@ title: The parts manifest
 description: Every field of docs/parts.intent.json version 2, what each part category needs, and how to check the file.
 ---
 
+:::tip
+This page lists every field. New to the parts file? Start with [Parts and the BOM](/parts/overview/).
+:::
+
 `docs/parts.intent.json` is the source of truth for the parts on a board. `docs/BOM.md` is rendered from it, and `copperhead export bom` orders from it. Edit the manifest, never the table.
 
 Create one from an existing `BOM.md` with `copperhead parts import`, or let `copperhead create` write it. This page describes version 2. A version 1 manifest still works and exports as it always did.

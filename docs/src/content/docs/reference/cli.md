@@ -224,7 +224,7 @@ copperhead parts render
 copperhead parts schema
 ```
 
-LLM-free and network-free.
+LLM-free and network-free. For the full workflow, see [Working with parts](/parts/workflows/).
 
 - `import` converts `docs/BOM.md`, or a version 1 manifest, into a version 2 `docs/parts.intent.json` and re-renders BOM.md. It reads ratings only where the reading is unambiguous and lists what it left for you; it splits grouped refdes rows, so DigiKey and Mouser orders now count every part in them (a `BOM.md` export counts `C5-C8` as one part); otherwise it checks, before writing, that every supplier export orders exactly what it did before. Rows with one MPN become one component. It stops and writes nothing on an unreadable or repeated refdes, or when rows with one MPN disagree on the maker, LCSC number or value, refuses to replace a version 2 or unreadable manifest without `--force`, and keeps the files it replaces under `.copperhead/backups/<time>/`. `--dry-run` prints the manifest and writes nothing.
 - `check` lists shape findings, part-data errors and missing required fields. Exit `0` when there are none, `1` otherwise.
