@@ -208,6 +208,44 @@ export async function isGitRepo(repo: string): Promise<boolean> {
   }
 }
 
+/**
+ * Why git will not open `repo`, when the reason is that another user owns it:
+ * git 2.35.2 and later refuse such a repository ("detected dubious ownership"),
+ * as happens in a Docker bind mount, a WSL checkout or a CI container.
+ * isGitRepo() turns every failure into false, so that case read as "not a git
+ * repository" and the fix offered was `git init`, which cannot help. Null for
+ * any other failure, which keeps its old reading. `dir` is the repository root
+ * as git names it, which is not always `repo` (copperhead can be pointed at a
+ * folder inside the repository).
+ */
+export async function ownershipRefusal(repo: string): Promise<{ message: string; dir: string } | null> {
+  // git translates its messages: ask for the untranslated text, so that the
+  // match below does not depend on the user's locale
+  const res = await execa('git', ['rev-parse', '--git-dir'], { cwd: repo, reject: false, env: { LC_ALL: 'C' } });
+  if (res.exitCode === 0) return null;
+  const fatal = String(res.stderr ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('fatal:') && l.includes('dubious ownership'));
+  if (!fatal) return null;
+  const message = fatal.replace(/^fatal:\s*/, '');
+  return { message, dir: /repository at '(.*)'$/.exec(message)?.[1] ?? repo };
+}
+
+/**
+ * The command that marks `dir` safe, as git itself advises for such a
+ * repository, with the path quoted for the shell the user is on: single quotes
+ * for sh, double quotes (and the forward slashes git writes) on Windows. It is
+ * only ever printed: changing the user's git configuration is their decision,
+ * since the setting tells git to trust whoever owns that directory.
+ */
+export function safeDirectoryCommand(dir: string, platform: NodeJS.Platform = process.platform): string {
+  const windows = platform === 'win32';
+  const p = windows ? dir.replace(/\\/g, '/') : dir;
+  const word = /^[A-Za-z0-9_@+=:,./-]+$/.test(p) ? p : windows ? `"${p}"` : `'${p.replace(/'/g, "'\\''")}'`;
+  return `git config --global --add safe.directory ${word}`;
+}
+
 /** False on an unborn HEAD (fresh `git init` with no commits yet). */
 export async function hasCommits(repo: string): Promise<boolean> {
   try {
@@ -230,6 +268,15 @@ export async function isDirty(repo: string): Promise<boolean> {
  */
 export async function gitPreflight(repo: string, opts: { allowDirty?: boolean } = {}): Promise<void> {
   if (!(await isGitRepo(repo))) {
+    // a repository git itself will not open is not a missing one: `git init` cannot help
+    const refused = await ownershipRefusal(repo);
+    if (refused) {
+      throw new PreflightError(
+        `git refuses to open this repository: ${refused.message}`,
+        'git will not run in a repository that another user owns until it is marked safe, because such a repository can carry hooks and settings that run as you; without git there is no snapshot and no undo, so copperhead stops before it changes anything',
+        [safeDirectoryCommand(refused.dir), 'rerun the same copperhead command'],
+      );
+    }
     throw new PreflightError(
       'not a git repository; copperhead requires git for snapshots and rollback',
       'every run snapshots HEAD before editing so a failed run can be rolled back losslessly; without git there is no snapshot and no undo',
