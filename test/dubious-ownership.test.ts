@@ -42,7 +42,8 @@ function gitHonoursTheHook(): boolean {
     const res = spawnSync('git', ['rev-parse', '--git-dir'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, ...otherOwnerEnv(emptyConfig) },
+      // untranslated, like ownershipRefusal: a translated message must not skip the behavior tests
+      env: { ...process.env, ...otherOwnerEnv(emptyConfig), LC_ALL: 'C' },
     });
     return res.status !== 0 && /dubious ownership/.test(res.stderr);
   } catch {
@@ -204,5 +205,12 @@ describe('safeDirectoryCommand', () => {
   it('writes a Windows path with forward slashes, double-quoted when it needs quoting', () => {
     expect(safeDirectoryCommand('C:\\work\\proj', 'win32')).toBe(`${base} C:/work/proj`);
     expect(safeDirectoryCommand('C:\\Work\\My Project', 'win32')).toBe(`${base} "C:/Work/My Project"`);
+  });
+
+  it('never leaves a PowerShell expression live in a Windows path: $ and backtick get single quotes', () => {
+    const tick = String.fromCharCode(96);
+    expect(safeDirectoryCommand('C:\\work\\$(whoami)', 'win32')).toBe(`${base} 'C:/work/$(whoami)'`);
+    expect(safeDirectoryCommand('C:\\work\\a' + tick + 'b c', 'win32')).toBe(base + " 'C:/work/a" + tick + "b c'");
+    expect(safeDirectoryCommand("C:\\work\\it's $x", 'win32')).toBe(`${base} 'C:/work/it''s $x'`);
   });
 });

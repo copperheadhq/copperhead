@@ -242,7 +242,15 @@ export async function ownershipRefusal(repo: string): Promise<{ message: string;
 export function safeDirectoryCommand(dir: string, platform: NodeJS.Platform = process.platform): string {
   const windows = platform === 'win32';
   const p = windows ? dir.replace(/\\/g, '/') : dir;
-  const word = /^[A-Za-z0-9_@+=:,./-]+$/.test(p) ? p : windows ? `"${p}"` : `'${p.replace(/'/g, "'\\''")}'`;
+  // On Windows the shell is not known: double quotes work in cmd and PowerShell, but PowerShell still runs
+  // $(...) and backtick escapes inside them, so a folder name holding either gets PowerShell's literal single quotes.
+  const word = /^[A-Za-z0-9_@+=:,./-]+$/.test(p)
+    ? p
+    : windows
+      ? /[$`]/.test(p)
+        ? `'${p.replace(/'/g, "''")}'`
+        : `"${p}"`
+      : `'${p.replace(/'/g, "'\\''")}'`;
   return `git config --global --add safe.directory ${word}`;
 }
 
