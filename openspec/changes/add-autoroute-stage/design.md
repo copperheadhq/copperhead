@@ -127,7 +127,7 @@ Alternatives:
 `routeBoard(boardPath, text?, opts)` does the following:
 1. Writes the board text to a fresh temp directory under its own name, beside copies of `<stem>.kicad_pro` and `<stem>.kicad_dru`, as the zone filler does.
 2. Locks every existing track, arc and via on the scratch copy (the helper's `export` does this before `ExportSpecctraDSN`, so KiCad writes them as protected wiring). On that export copy only, it also adds what DRC enforces and the DSN omits:
-   - keepout strips along each Edge.Cuts edge, as wide as the copper-to-edge clearance;
+   - keepout strips along each edge drawn on Edge.Cuts (a text or a dimension there has no edge and gets none), as wide as the copper-to-edge clearance;
    - keepouts over every copper graphic (footprint or board shapes, copper text), grown by the default clearance;
    - keepout discs around unplated holes, of drill radius plus their hole clearance;
    - keepouts on F.Cu and B.Cu under drawings and text in the front and back solder mask, grown by the default clearance: an opening in the mask (a "Bat+" label in bare copper) exposes what is under it, and a track there beside the pour is a mask bridge;
