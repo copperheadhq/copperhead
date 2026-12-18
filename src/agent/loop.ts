@@ -50,7 +50,7 @@ import { plainRenderer, fmtDuration, fmtTokens, type ProgressRenderer } from './
 import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
 import { markTouched } from '../capabilities/helpers.js';
-import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
+import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit, pathFingerprints } from '../util/git.js';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
 import { openspecArchive } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
@@ -78,6 +78,12 @@ export interface RunOptions {
   model: string;
   maxTurns?: number;
   allowDirty?: boolean;
+  /**
+   * Paths that were the user's own uncommitted work before this run (create
+   * passes them): never put in this run's commits. A run that changes one of them
+   * cannot be committed without taking the user's lines with it, so it is refused.
+   */
+  commitKeepOut?: string[];
   dryRun?: boolean;
   interactive?: boolean;
   confirm?: (q: string) => Promise<boolean>;
@@ -258,6 +264,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
 
   await gitPreflight(repoRoot, { allowDirty: opts.allowDirty ?? false });
   const snap = await snapshot(repoRoot);
+  const keepOutBefore = opts.commitKeepOut?.length ? await pathFingerprints(repoRoot, opts.commitKeepOut) : null;
 
   const transcript = new Transcript(repoRoot);
   await transcript.init();
@@ -912,9 +919,19 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // A git failure here (e.g. `git add -A` exiting 128 on an embedded repo)
       // must land in summary.md as an outcome, not escape as a stack trace
       // (AC-8.6): roll back per the snapshot contract and report commit-failed.
+      if (keepOutBefore) {
+        const after = await pathFingerprints(repoRoot, opts.commitKeepOut ?? []);
+        const changed = [...keepOutBefore].filter(([p, h]) => after.get(p) !== h).map(([p]) => p);
+        if (changed.length) {
+          return fail(
+            `refusing to commit: this run changed ${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ', ...' : ''}, which held your own uncommitted work before it started, and copperhead cannot tell your lines from its own there; commit or stash it, then run again`,
+            'commit-failed',
+          );
+        }
+      }
       let commit: string;
       try {
-        commit = await commitAll(repoRoot, commitMsg);
+        commit = await commitAll(repoRoot, commitMsg, { keepOut: opts.commitKeepOut });
       } catch (err) {
         return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');
       }
@@ -925,7 +942,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           const arch = await openspecArchive(repoRoot, ctx.changeId);
           await transcript.event('openspec-archive', { changeId: ctx.changeId, ok: arch.ok });
           if (arch.ok && (await isDirty(repoRoot))) {
-            await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`);
+            await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`, { keepOut: opts.commitKeepOut });
           }
         } catch (err) {
           const message = (err as Error).message;

@@ -494,7 +494,27 @@ async function unignoredSecrets(repo: string): Promise<string[]> {
   return out.split('\n').filter(Boolean);
 }
 
-export async function commitAll(repo: string, message: string): Promise<string> {
+/**
+ * What a path holds right now, as git hashes it ('' when the path is not there).
+ * A run compares these before and after to see whether it changed a file it was
+ * told to keep out of its commit.
+ */
+export async function pathFingerprints(repo: string, paths: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const p of paths) {
+    const full = path.join(repo, p);
+    out.set(p, existsSync(full) ? (await git(repo, ['hash-object', '--', p]).catch(() => '')).trim() : '');
+  }
+  return out;
+}
+
+/**
+ * Stage everything and commit. `keepOut` names paths that are the user's own
+ * work (uncommitted before the run began): they are un-staged again, so they stay
+ * in the working tree and out of the commit. With nothing else to commit, HEAD is
+ * returned and no empty commit is made.
+ */
+export async function commitAll(repo: string, message: string, opts: { keepOut?: string[] } = {}): Promise<string> {
   await ensureIgnored(repo, GIT_ADD_EXCLUDES);
   // the ignore lines are best-effort, so the commit itself keeps a new .env or
   // run log out: they are unstaged after `add -A` (an exclude pathspec would
@@ -502,6 +522,10 @@ export async function commitAll(repo: string, message: string): Promise<string> 
   const keepOut = await unignoredSecrets(repo);
   await git(repo, ['add', '-A']);
   if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
+  for (const p of opts.keepOut ?? []) await git(repo, ['reset', '-q', '--', p]).catch(() => undefined);
+  if (opts.keepOut?.length && !(await git(repo, ['diff', '--cached', '--name-only'])).trim()) {
+    return git(repo, ['rev-parse', 'HEAD']);
+  }
   await git(repo, ['commit', '-m', message]);
   return git(repo, ['rev-parse', 'HEAD']);
 }

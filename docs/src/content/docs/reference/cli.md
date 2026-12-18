@@ -334,7 +334,7 @@ Each stage is a full `do` loop with its own prompt and gate. Stage completion is
 | 7 | `firmware` | `firmware/` scaffold, `pins.h` generated from `PINOUT.md`; on a board with nothing programmable, a `firmware/README.md` that opens `# No firmware` and says why |
 | 8 | `devplan` | `docs/DEVPLAN.md` |
 
-Stages build on each other's uncommitted state, so `create` runs them as if `--allow-dirty` were set.
+Stages build on each other's uncommitted state, so `create` runs them as if `--allow-dirty` were set. Files that were already uncommitted when `create` started, and that are not copperhead's own (anything but the docs, the KiCad files, `outputs/`, `firmware/` and the like), stay out of every stage commit and stay in your working tree. If a stage changes one of them, that stage is refused and rolled back, so commit or stash the file first.
 
 ## Repo scripts
 
