@@ -285,7 +285,11 @@ function turnSchema(tools: ToolSchema[]): Record<string, unknown> {
  * as if they ran. The last message must be a structured turn, as before; an
  * earlier one that is not is commentary and is skipped, and one that is gets the
  * same checks, so a bad call in it is corrected rather than dropped. Calls are
- * merged in order, the first with each id kept.
+ * merged in order. A call that repeats one already kept (the same id, tool and
+ * arguments) is dropped. A call that takes the id of a kept call for another
+ * tool, or with other arguments, is a different call: it is kept under a fresh
+ * id (`call_1#2`) that no other call in the turn has, so that the result of one
+ * cannot be taken for the result of the other.
  */
 function parseTurn(result: CodexTurnLike, toolCatalog: Map<string, ToolSchema>): { text: string; toolCalls: ToolCall[] } {
   const replies = (result.items ?? []).flatMap((item) =>
@@ -295,14 +299,52 @@ function parseTurn(result: CodexTurnLike, toolCatalog: Map<string, ToolSchema>):
   const turns = replies.flatMap((raw, index) =>
     index < replies.length - 1 && !isStructuredTurn(raw) ? [] : [parseStructuredTurn(raw, toolCatalog)],
   );
-  const seen = new Set<string>();
   return {
     text: turns
       .map((turn) => turn.text.trim())
       .filter(Boolean)
       .join('\n\n'),
-    toolCalls: turns.flatMap((turn) => turn.toolCalls).filter((call) => !seen.has(call.id) && seen.add(call.id)),
+    toolCalls: distinctCalls(turns.flatMap((turn) => turn.toolCalls)),
   };
+}
+
+/**
+ * `calls` in order, without the repeats and with each id once (see `parseTurn`).
+ * A repeat is judged on the id, tool and arguments as Codex wrote them, so a
+ * call that is repeated after it was given a fresh id is dropped too.
+ */
+function distinctCalls(calls: ToolCall[]): ToolCall[] {
+  const taken = new Set(calls.map((call) => call.id)); // every id of the turn, so that a fresh id is nobody's
+  const seen = new Set<string>();
+  const used = new Set<string>();
+  const kept: ToolCall[] = [];
+  for (const call of calls) {
+    const key = JSON.stringify([call.id, call.name, stableJson(call.args)]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let id = call.id;
+    if (used.has(id)) {
+      let n = 2;
+      while (taken.has(`${call.id}#${n}`)) n++;
+      id = `${call.id}#${n}`;
+      taken.add(id);
+    }
+    used.add(id);
+    kept.push(id === call.id ? call : { ...call, id });
+  }
+  return kept;
+}
+
+/** JSON with the keys of every object in sorted order, so arguments written in another key order compare equal. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
 }
 
 /** Whether an agent message is shaped as a structured turn (else it is commentary). */
