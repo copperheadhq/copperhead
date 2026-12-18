@@ -53,6 +53,17 @@ describe('check does not call missing or empty docs verified (#552, #582)', () =
     expect(drift[0]!.actual).toMatch(/no pin rows|pin assignments/);
   });
 
+  it('reports a PINOUT.md pin table that holds only blank rows', async () => {
+    const drift = await driftAfter(async ({ docs }) => {
+      const p = path.join(docs, 'PINOUT.md');
+      const kept = (await readFile(p, 'utf8')).split('\n').map((l) => (/^\|\s*[A-Z]+\d+\s*\|/.test(l) ? '| | | | | |' : l));
+      await writeFile(p, kept.join('\n'));
+    });
+    expect(drift).toHaveLength(1);
+    expect(drift[0]!.doc).toBe('PINOUT.md');
+    expect(drift[0]!.actual).toMatch(/no pin rows/);
+  });
+
   it('leaves the create pipeline alone: without requireDocs a missing PINOUT.md or a bare pin table is not drift', async () => {
     expect(await driftAfter(({ docs }) => rm(path.join(docs, 'PINOUT.md')), false)).toEqual([]);
     expect(await driftAfter(({ docs }) => rm(path.join(docs, 'BOM.md')), false)).toEqual([]);

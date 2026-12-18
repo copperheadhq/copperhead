@@ -147,8 +147,9 @@ export async function checkDrift(
     // `Refdes | Pin | Net` or the scaffold's `Refdes | Pin | Name | Net | Notes`.
     // A fixed net index read every pin as "NC" on the 3-column form (#I12).
     const rows = parsePinoutRows(pinoutMd);
-    // A pin table whose rows were all deleted compares nothing either (#582).
-    if (opts.requireDocs && cols.hasTable && cols.net && !rows.length && nets.length) {
+    // A pin table with no row that names a refdes and a pin (all deleted, or only
+    // blank `| | |` rows) compares nothing either (#582).
+    if (opts.requireDocs && cols.hasTable && cols.net && !rows.some((r) => r.ref && r.pin) && nets.length) {
       mismatches.push({
         doc: 'PINOUT.md',
         claim: 'the pin table lists the schematic\'s pin assignments',
