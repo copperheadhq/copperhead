@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dropCopperAddedSince, spliceRoutedCopper } from '../src/routing-engine/splice.js';
+import { assertSpliceFormat, dropCopperAddedSince, spliceRoutedCopper } from '../src/routing-engine/splice.js';
 import { RouteError } from '../src/routing-engine/errors.js';
 
 /**
@@ -107,6 +107,38 @@ describe('spliceRoutedCopper (AC-24.3, AC-24.4)', () => {
 
   it('refuses a board older than KiCad 8', () => {
     expect(() => spliceRoutedCopper(placed.replace('(version 20240108)', '(version 20221018)'), importedRouted)).toThrow(/older than KiCad 8/);
+  });
+});
+
+describe('assertSpliceFormat (what routeBoard asks before it exports anything)', () => {
+  const at = (version: number): string => placed.replace('(version 20240108)', `(version ${version})`);
+  const message = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return '';
+  };
+
+  it('refuses a board older than KiCad 8 from its header, as the splice does, with the same message', () => {
+    expect(() => assertSpliceFormat(at(20221018))).toThrow(/older than KiCad 8 \(version 20221018\)/);
+    expect(() => assertSpliceFormat(at(20231119))).toThrow(/older than KiCad 8/);
+    expect(() => assertSpliceFormat('(kicad_pcb (version 4) (host pcbnew 4.0.7)')).toThrow(/older than KiCad 8 \(version 4\)/);
+    for (const old of [at(20221018), at(20231119)]) {
+      expect(message(() => assertSpliceFormat(old))).toBe(message(() => spliceRoutedCopper(old, importedRouted)));
+      expect(message(() => assertSpliceFormat(old))).not.toBe('');
+    }
+  });
+
+  it('accepts the oldest format the splice writes into, and later ones', () => {
+    expect(() => assertSpliceFormat(at(20231120))).not.toThrow();
+    expect(() => assertSpliceFormat(placed)).not.toThrow();
+    expect(() => assertSpliceFormat(importedRouted)).not.toThrow();
+  });
+
+  it('leaves a text that declares no version to the later steps', () => {
+    expect(() => assertSpliceFormat('(kicad_pcb)')).not.toThrow();
   });
 });
 
