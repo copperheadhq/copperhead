@@ -80,4 +80,3 @@ Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 11.5 D12: entries of one component that write one rating two ways are a warning (two JLCPCB lines); D13's safety-class allowlist stated as implemented (Y1 for X1, X2, Y2; X1 or Y2 for X2)
 - [x] 11.6 D4 RKM with a leading letter (`R47`, `R047`, `n47`), a bare unit letter (`V5`) still refused; D14 `Dialog` alias; D18 a symbol field `~` is absent, not drift; D19 nested objects in fixed key order, `parts render` writes only BOM.md; `parts schema | head` exits quietly (`test/parts-units.test.ts`, `test/parts-makers.test.ts`, `test/drift.test.ts`, `test/parts-format.test.ts`)
 - [x] 11.7 SPEC.md AC-19.20, AC-19.21, AC-19.24, AC-19.26, AC-19.28 match the above; `openspec validate`; full suite green apart from the KiCad-library tests that fail the same way on `main`
-
