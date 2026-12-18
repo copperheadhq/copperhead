@@ -3,6 +3,7 @@ import {
   parseMarkdownTables,
   isHeader,
   parseBomTable,
+  plainCell,
   parseCanonicalRows,
   parsePinoutRows,
   normalizeValue,
@@ -191,6 +192,60 @@ describe('parseBomTable', () => {
 
   it('returns an empty array for a BOM with header only, no data rows', () => {
     expect(parseBomTable(header)).toEqual([]);
+  });
+});
+
+describe('parseBomTable with Markdown in the cells (#663)', () => {
+  const header = '| Refdes | Value | Footprint | MPN | Rationale |\n|---|---|---|---|---|';
+
+  it('reads a refdes, value and footprint that are wrapped whole in code or emphasis as the bare text', () => {
+    const md = [
+      header,
+      '| `R1` | **10k** | `Resistor_SMD:R_0603_1608Metric` | UNVERIFIED | note |',
+      '| __C1__ | *100nF* | ~~C_0603~~ | UNVERIFIED | note |',
+      '| **`U1`** | _ESP32-S3-MINI_ | **`RF_Module:ESP32-S3-MINI-1`** | UNVERIFIED | note |',
+    ].join('\n');
+    expect(parseBomTable(md).map((r) => [r.refdes, r.value, r.footprint])).toEqual([
+      ['R1', '10k', 'Resistor_SMD:R_0603_1608Metric'],
+      ['C1', '100nF', 'C_0603'],
+      ['U1', 'ESP32-S3-MINI', 'RF_Module:ESP32-S3-MINI-1'],
+    ]);
+  });
+
+  it('still sees the off-board marker when it is wrapped', () => {
+    const md = `${header}\n| BT1 | **3V** | **(off-board)** | UNVERIFIED | note |\n`;
+    const [row] = parseBomTable(md);
+    expect(row!.offBoard).toBe(true);
+  });
+
+  it('sees the off-board and no-part markers under every wrapper, not just code and asterisks', () => {
+    const rows = ['_(off-board)_', '__(off-board)__', '~~(off-board)~~', '**`(off-board)`**'].map((fp, i) => `| BT${i + 1} | 3V | ${fp} | UNVERIFIED | note |`);
+    rows.push('| H1 | - | - | _(no part)_ | hole |', '| H2 | - | - | ~~(no part)~~ | hole |');
+    const parsed = parseBomTable([header, ...rows].join('\n'));
+    expect(parsed.slice(0, 4).map((r) => r.offBoard)).toEqual([true, true, true, true]);
+    expect(parsed.slice(4).map((r) => r.noPart)).toEqual([true, true]);
+  });
+
+  it('leaves markers that do not wrap the whole cell alone', () => {
+    const md = [header, '| R2 | 10k (*1%*) | Resistor_SMD:R_0603_1608Metric | UNVERIFIED | note |', '| R3 | 2*3 | a_b_c | UNVERIFIED | note |'].join('\n');
+    expect(parseBomTable(md).map((r) => [r.refdes, r.value, r.footprint])).toEqual([
+      ['R2', '10k (*1%*)', 'Resistor_SMD:R_0603_1608Metric'],
+      ['R3', '2*3', 'a_b_c'],
+    ]);
+  });
+});
+
+describe('plainCell (#663)', () => {
+  it('unwraps what wraps the whole cell, however deep, and nothing else', () => {
+    expect(plainCell('`R1`')).toBe('R1');
+    expect(plainCell('**`R1`**')).toBe('R1');
+    expect(plainCell('  **10k**  ')).toBe('10k');
+    expect(plainCell('10k')).toBe('10k');
+    expect(plainCell('')).toBe('');
+    expect(plainCell('**')).toBe('**');
+    expect(plainCell('_')).toBe('_');
+    expect(plainCell('* 10k *')).toBe('* 10k *'); // not emphasis: a space inside the markers
+    expect(plainCell('10k*')).toBe('10k*');
   });
 });
 
