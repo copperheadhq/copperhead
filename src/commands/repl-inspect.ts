@@ -129,7 +129,7 @@ export async function formatDriftInspect(repoRoot: string): Promise<string> {
   if (!config.schematic) {
     return ['', warn('  drift: no schematic configured (run copperhead init)'), ''].join('\n');
   }
-  const mismatches = await checkDrift(repoRoot, config.docs, config.schematic);
+  const mismatches = await checkDrift(repoRoot, config.docs, config.schematic, { requireDocs: true });
   if (!mismatches.length) {
     return ['', ok('  drift: docs match schematic'), ''].join('\n');
   }

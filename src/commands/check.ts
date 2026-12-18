@@ -97,7 +97,7 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
   let drift: DriftMismatch[] = [];
   let driftWarning: string | null = null;
   if (config.schematic && existsSync(path.join(repoRoot, config.schematic))) {
-    drift = await checkDrift(repoRoot, config.docs, config.schematic);
+    drift = await checkDrift(repoRoot, config.docs, config.schematic, { requireDocs: true });
     log(drift.length === 0 ? 'drift ✓' : drift.map((m) => `drift: ${m.doc} claims "${m.claim}" but actual is "${m.actual}"`).join('\n'));
     // Informational, never a failure: the zero-symbol drift exemption is for
     // bootstrap, but an established repo that lost its schematic content
