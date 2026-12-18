@@ -28,6 +28,10 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** a run fails unrecoverably
 - **THEN** `git status` is clean and all files are byte-identical to the pre-run state
 
+#### Scenario: A path the rollback cannot remove (AC-3.6, AC-3.8)
+- **WHEN** a run started with `--allow-dirty` fails unrecoverably and `git clean` cannot remove a path during the rollback (a read-only directory, say)
+- **THEN** the tracked modifications and the untracked files that were present before the run are restored all the same, and the rollback is reported as failed
+
 ### Requirement: Secret hygiene
 API keys SHALL exist only in environment variables; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit; transcripts SHALL redact anything matching `sk-[A-Za-z0-9_-]+` at write time.
 

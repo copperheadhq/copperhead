@@ -77,6 +77,7 @@
 - [ ] 8.6 Integration test AC-3.3 (add RGB LED): unique refdes, valid footprint, UNVERIFIED BOM row with rationale
 - [x] 8.7 Integration test AC-3.4 (budget refusal): 100kΩ pullup refused citing 25 µA budget — the money demo
 - [x] 8.8 Integration tests AC-3.5/3.6 (repair loop converges; rollback leaves tree byte-identical)
+- [x] 8.8a A rollback whose `git clean` cannot remove a path still puts back the uncommitted work the snapshot holds, and is still reported as failed (AC-3.6, AC-3.8)
 - [ ] 8.9 Provider parity: AC-3.1 green on both --model gpt-5 and --model claude (AC-3.10)
 
 ## 9. `create` pipeline (Mode A)
