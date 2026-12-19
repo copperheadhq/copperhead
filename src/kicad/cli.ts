@@ -1,5 +1,5 @@
 import { execa, ExecaError } from 'execa';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -245,6 +245,7 @@ export function resetKicadCliCache(): void {
   cachedMajor = undefined;
   cachedRefill = undefined;
   cachedResave = undefined;
+  cachedSingleMode = undefined;
 }
 
 /**
@@ -406,6 +407,26 @@ export function refillAndSave(scratchPath: string): Promise<CheckReport> {
 }
 
 let cachedResave: Promise<boolean> | undefined;
+let cachedSingleMode: Promise<boolean> | undefined;
+
+/** Whether `pcb export dxf --help` text offers `--mode-single` (KiCad 9 and later). */
+export function hasSingleModeFlag(helpText: string): boolean {
+  return /--mode-single\b/.test(helpText);
+}
+
+/**
+ * Whether `pcb export dxf` takes `--mode-single`, which writes ONE file at the
+ * `--output` path. Without it KiCad 9 and later (deprecated default, to change
+ * to `--mode-multi`) treat `--output` as a directory and the DXF lands inside it.
+ * Cached per process; `resetKicadCliCache` clears it.
+ */
+export function dxfSingleModeSupported(): Promise<boolean> {
+  cachedSingleMode ??= runKicad(['pcb', 'export', 'dxf', '--help'], { reject: false }).then(
+    (res) => hasSingleModeFlag(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
+    () => false,
+  );
+  return cachedSingleMode;
+}
 
 /** Whether `pcb upgrade --help` text offers `--force`, which resaves a board already in the current format. */
 export function hasBoardResaveFlag(helpText: string): boolean {
@@ -483,10 +504,11 @@ export interface FabExportResult {
  */
 export async function exportFab(pcbPath: string, schPath: string | null, outDir: string): Promise<FabExportResult> {
   const result: FabExportResult = { produced: [], failed: [] };
-  const jobs: { artifact: string; args: string[] }[] = [
+  const single = (await dxfSingleModeSupported()) ? ['--mode-single'] : [];
+  const jobs: { artifact: string; args: string[]; file?: string }[] = [
     { artifact: 'gerbers', args: ['pcb', 'export', 'gerbers', '--output', path.join(outDir, 'gerbers'), pcbPath] },
     { artifact: 'drill', args: ['pcb', 'export', 'drill', '--output', path.join(outDir, 'gerbers'), pcbPath] },
-    { artifact: 'outline.dxf', args: ['pcb', 'export', 'dxf', '--output', path.join(outDir, 'outline.dxf'), '--layers', 'Edge.Cuts', pcbPath] },
+    { artifact: 'outline.dxf', file: path.join(outDir, 'outline.dxf'), args: ['pcb', 'export', 'dxf', ...single, '--output', path.join(outDir, 'outline.dxf'), '--layers', 'Edge.Cuts', pcbPath] },
     { artifact: 'board.step', args: ['pcb', 'export', 'step', '--output', path.join(outDir, 'board.step'), pcbPath] },
     { artifact: 'board.svg', args: ['pcb', 'export', 'svg', '--output', path.join(outDir, 'board.svg'), '--layers', 'F.Cu,B.Cu,Edge.Cuts', pcbPath] },
   ];
@@ -495,7 +517,14 @@ export async function exportFab(pcbPath: string, schPath: string | null, outDir:
   }
   for (const job of jobs) {
     try {
+      // an export of an earlier version of copperhead left a folder at this path
+      if (job.file && existsSync(job.file) && statSync(job.file).isDirectory()) await rm(job.file, { recursive: true, force: true });
       await runKicad(job.args);
+      // exit 0 is not a file: kicad-cli can write a folder where a file was asked for
+      if (job.file && !(existsSync(job.file) && statSync(job.file).isFile())) {
+        result.failed.push({ artifact: job.artifact, reason: `kicad-cli exited 0 but ${path.basename(job.file)} is not a file` });
+        continue;
+      }
       result.produced.push(job.artifact);
     } catch (err) {
       if (err instanceof KicadCliMissingError) throw err;
