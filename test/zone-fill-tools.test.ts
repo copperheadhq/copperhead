@@ -352,6 +352,7 @@ describe('export_outputs and pour fills (AC-22.15)', { timeout: 300_000 }, () =>
     expect(existsSync(path.join(repo, 'outputs', 'gerbers'))).toBe(true);
     // a finished export leaves its marker, which is what the create pipeline's outputs gate reads
     expect(existsSync(path.join(repo, 'outputs', '.export-complete'))).toBe(true);
+    expect(existsSync(path.join(repo, 'outputs', '.export-started'))).toBe(false);
   });
 });
 

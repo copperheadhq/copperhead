@@ -4,7 +4,7 @@ import { readFile, mkdir, writeFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { loadConfig, resolveCompatSettings } from '../config.js';
 import { bootstrapKicadProject, markCreateOrigin } from '../kicad/bootstrap.js';
-import { EXPORT_COMPLETE_MARKER, exportNetlist, exportSvg, runDrc, runErc } from '../kicad/cli.js';
+import { EXPORT_COMPLETE_MARKER, EXPORT_STARTED_MARKER, exportNetlist, exportSvg, runDrc, runErc } from '../kicad/cli.js';
 import { FootprintResolver, formatMissingFootprints, missingFootprints } from '../kicad/footprints.js';
 import {
   boardFootprints,
@@ -156,11 +156,15 @@ const GERBER_EXTS = ['.gbr', '.gtl', '.gbl', '.gbs', '.gbo', '.gbp', '.gbd', '.g
  * succeeded, and removes it when it starts, so the marker means "the last export
  * finished". Without it (a project from before the marker, or an export whose STEP
  * exporter is missing, which the export tolerates) the package counts when it holds
- * what it cannot go without: Gerbers, a drill file, the DXF outline and the board SVG.
+ * what it cannot go without: Gerbers, a drill file, the DXF outline and the board SVG,
+ * unless an export started and did not end (`.export-started` is still there): the
+ * folder is then a mix of two exports, and the stage runs again.
  */
 export async function outputsComplete(root: string): Promise<boolean> {
   const out = path.join(root, 'outputs');
   if (existsSync(path.join(out, EXPORT_COMPLETE_MARKER))) return true;
+  // an export began and never ended: files of an earlier export may sit beside the new ones
+  if (existsSync(path.join(out, EXPORT_STARTED_MARKER))) return false;
   return (
     (await dirHasFiles(out, GERBER_EXTS)) &&
     (await dirHasFiles(out, ['.drl'])) &&

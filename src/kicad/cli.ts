@@ -477,6 +477,15 @@ export async function exportNetlist(schPath: string): Promise<string> {
  */
 export const EXPORT_COMPLETE_MARKER = '.export-complete';
 
+/**
+ * Written into outputs/ when an export starts and removed when it ends, whether
+ * every artifact succeeded or not. An export that is stopped half way leaves it,
+ * and exportFab writes into the folder without clearing it, so files of an earlier
+ * export are still there: while this marker exists they must not make the package
+ * look finished.
+ */
+export const EXPORT_STARTED_MARKER = '.export-started';
+
 export interface FabExportResult {
   produced: string[];
   failed: { artifact: string; reason: string }[];

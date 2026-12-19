@@ -338,6 +338,17 @@ describe('outputs isComplete', () => {
     });
   });
 
+  it('returns false when a second export started and was stopped, though a whole package of the first export is still there', async () => {
+    await withTmpDir(async (root) => {
+      await put(root, 'gerbers/board-F_Cu.gbr');
+      await put(root, 'gerbers/board.drl');
+      await put(root, 'outline.dxf');
+      await put(root, 'board.svg');
+      await put(root, '.export-started');
+      expect(await stageNamed('outputs')(root, DOCS)).toBe(false);
+    });
+  });
+
   it('returns true without a marker when the package holds Gerbers, drill, outline and SVG (an older project)', async () => {
     await withTmpDir(async (root) => {
       await put(root, 'gerbers/board-F_Cu.gbr');
