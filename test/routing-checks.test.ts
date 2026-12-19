@@ -2,7 +2,11 @@
 // matched item by item, and the DSN identity, the same for the same routing
 // input on every machine. Also the stale-fills sentence every caller reports (D4).
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describeFills, dsnHash, newFindings } from '../src/routing-engine/route.js';
+import { dsnDifferences } from './dsn-compare.js';
 import type { CheckReport } from '../src/kicad/report.js';
 import { placementAdded } from '../src/capabilities/route.js';
 
@@ -69,6 +73,49 @@ describe('dsnHash', () => {
   it('still tells different routing input apart', () => {
     const a = dsn('"a.dsn"', '10.0.8');
     expect(dsnHash(a.replace('(resolution um 10)', '(resolution um 100)'))).not.toBe(dsnHash(a));
+  });
+});
+
+describe('dsnDifferences (the DSN export test, #627)', () => {
+  const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'route');
+  const fixture = (name: string): string => readFileSync(path.join(FIX, name), 'utf8');
+  const current = fixture('placed.dsn');
+  const v1008 = fixture('placed-kicad-10.0.8.dsn');
+
+  it('treats exports of one board from different KiCad patch releases as the same', () => {
+    expect(dsnDifferences(current, v1008)).toEqual([]);
+  });
+
+  it('ignores how KiCad draws a round-rect pad, within a micron of its extent, and the padstack name it derives', () => {
+    // KiCad 10.0.8 wrote this pad inflated to ±280.533, under a radius-140.533 name; 10.0.9 writes ±280 and 140
+    const padstack = (r: string, x: string, y: string): string =>
+      `(pcb "a.dsn"\n  (parser\n    (string_quote ")\n    (host_version "10.0.8")\n  )\n  (library\n` +
+      `    (image C (pin RoundRect[T]Pad_560.000000x620.000000_${r}_um_0.000000_0 1 -480 0))\n` +
+      `    (padstack RoundRect[T]Pad_560.000000x620.000000_${r}_um_0.000000_0\n` +
+      `      (shape (polygon F.Cu 0  -${x} 170  -269.836 223.78  ${x} ${y}  ${x} -${y}  -${x} -170)))\n  )\n)\n`;
+    expect(dsnDifferences(padstack('140.000000', '280', '310'), padstack('140.533000', '280.533', '310.533'))).toEqual([]);
+    expect(dsnDifferences(padstack('140.000000', '290', '310'), padstack('140.533000', '280.533', '310.533'))).not.toEqual([]);
+  });
+
+  it('still reports a change in what the export decides', () => {
+    const cases: [string, string][] = [
+      ['a net class rule', current.replace('(width 500)', '(width 450)')],
+      ['a keepout strip', current.replace(/\(keepout "" \(polygon B\.Cu[^)]*\)\)\n/, '')],
+      ['a placement', current.replace(/(\(place R1 )(-?\d+)/, (_, head: string, x: string) => `${head}${Number(x) + 5}`)],
+      ['a pin location', current.replace(/( 1 -2475 1905\))/g, ' 1 -2475 1906)')],
+      ['a pin number', current.replace(/( 1 -2475 1905\))/g, ' 9 -2475 1905)')],
+      ['the resolution', current.replace('(resolution um 10)', '(resolution um 100)')],
+    ];
+    for (const [what, changed] of cases) {
+      expect(changed, what).not.toBe(current);
+      expect(dsnDifferences(changed, current), what).not.toEqual([]);
+    }
+  });
+
+  it('ignores the scratch path and the KiCad build string, as dsnHash does', () => {
+    const moved = current.replace(/^\(pcb "[^"]*"/, '(pcb "/tmp/copperhead-route-xyz/board.dsn"').replace(/\(host_version "[^"]*"\)/, '(host_version "10.0.9-10.0.9~ubuntu24.04.1")');
+    expect(moved).not.toBe(current);
+    expect(dsnDifferences(moved, current)).toEqual([]);
   });
 });
 

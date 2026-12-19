@@ -91,6 +91,8 @@ copperhead init [--path <dir>] [--force] [--no-hooks]
 
 Reports each file as `created`, `unchanged`, or `REFUSED`. Exits 1 if anything was refused, 0 otherwise.
 
+The pre-commit hook runs `copperhead check` from the PATH, or the copperhead that ran `init` when the PATH has none. Re-running `init` points a hook it wrote at the copperhead running it; a hook you have edited, or one `init` did not write, is left as it is.
+
 ## `copperhead do`
 
 The core loop: propose, edit, verify, propagate, commit.
@@ -121,7 +123,7 @@ copperhead check --spice --strict
 
 Runs ERC, DRC, doc-drift detection, constraint checks, and OpenSpec validation. Makes **no LLM calls and no network requests**, which is a contract, not a tendency: this is what makes it safe to run in CI and in a pre-commit hook.
 
-ERC and DRC are skipped when no schematic or board is configured, rather than failing.
+ERC and DRC are skipped when no schematic or board is configured. If the configured board file is missing, `check` names the path and exits 1.
 
 `check` also reports copper pour fills, without ever writing the board. It names each pour that has an outline but no fill data and is not marked filled (KiCad marks a pour it filled to nothing as filled). When DRC fails, it refills a scratch copy of the board with KiCad's own filler and, if that clears some of the findings, says the pour fills are stale and how many findings they cause. Refill them in KiCad (press B) and save. A board whose pours were filled by another KiCad version is not flagged unless a refill clears a finding. Neither finding changes the exit code, which DRC already decides.
 
@@ -133,9 +135,11 @@ ERC and DRC are skipped when no schematic or board is configured, rather than fa
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Everything agrees. A `--spice` skip without `--strict` is still 0. |
-| `1` | At least one check failed, `kicad-cli` is missing, or `--spice --strict` skipped because ngspice is missing. |
+| `1` | At least one check failed, the configured board file is missing, `kicad-cli` is missing, or `--spice --strict` skipped because ngspice is missing. |
 
 With `--json`, prints a result object with `ok` plus per-check detail for `erc`, `drc`, `drift`, `openspec`, `constraints`, and `legibility` (findings, counts, skipped and disabled families, and the advisory `score`). Legibility findings never affect the exit code. The `drc` object carries a `fills` object: `stale`, `staleAccountsFor`, `staleZones`, `unfilled`, and `notChecked` when the fills could not be checked: a kicad-cli without zone refill, a board that stores teardrops as zones, a refresh that failed, or, with `unfilled` left empty, a board copperhead could not read. `--spice` adds a `spice` key: `{ status, blocks, assertions, violations, skipped?, unverified?, ngspice?, errors }`. Each assertion is `{ assertion, status, measured?, bound?, detail, line }`. Each violation uses the ERC/DRC violation shape, `{ severity, type, description, sheet?, items, measured?, bound?, line }`, with `type` `spice_assertion` (a bound was missed) or `spice_simulation_failed` (ngspice could not run the deck or timed out). `ngspice` is the probed version banner. `status` is `pass`, `fail`, `skip` (ngspice missing), or `idle` (no Simulation blocks).
+
+The `boardMissing` field holds the configured PCB path when the file is missing and is `null` otherwise. When DRC is skipped, `drc` is `null`.
 
 ## `copperhead route`
 

@@ -52,6 +52,8 @@ export interface CheckResult {
   ok: boolean;
   erc: { ok: boolean; violations: number } | null;
   drc: { ok: boolean; violations: number; unrouted: number; intrinsic: number; fills: FillFindings } | null;
+  /** The configured PCB path when the file is missing. */
+  boardMissing: string | null;
   drift: { ok: boolean; mismatches: DriftMismatch[]; warning?: string };
   openspec: { ok: boolean; detail: string } | null;
   constraints: { ok: boolean; violations: ConstraintViolation[] };
@@ -112,10 +114,15 @@ export async function runCheck(
     log('ERC skipped (no schematic configured; run copperhead init)');
   }
 
-  if (config.board && existsSync(path.join(repoRoot, config.board))) {
-    drc = await runDrc(path.join(repoRoot, config.board));
+  const boardPath = config.board ? path.join(repoRoot, config.board) : null;
+  const boardUsable = boardPath !== null && existsSync(boardPath);
+  const boardMissing = config.board && !boardUsable ? config.board : null;
+  if (boardUsable) {
+    drc = await runDrc(boardPath);
     log(drc.ok && !drc.intrinsic?.length ? `DRC ✓${drc.unrouted ? ` (${drc.unrouted} unrouted)` : ''}` : formatViolations(drc));
-    fills = await checkFills(path.join(repoRoot, config.board), drc, log);
+    fills = await checkFills(boardPath, drc, log);
+  } else if (boardMissing) {
+    log(`DRC skipped: board configured at ${boardMissing} but the file is missing`);
   } else {
     log('DRC skipped (no board configured)');
   }
@@ -216,6 +223,7 @@ export async function runCheck(
 
   const ok =
     (erc?.ok ?? true) &&
+    boardMissing === null &&
     (drc?.ok ?? true) &&
     drift.length === 0 &&
     (openspec?.ok ?? true) &&
@@ -229,6 +237,7 @@ export async function runCheck(
       drc && fills
         ? { ok: drc.ok, violations: drc.violations.length, unrouted: drc.unrouted ?? 0, intrinsic: drc.intrinsic?.length ?? 0, fills }
         : null,
+    boardMissing,
     drift: { ok: drift.length === 0, mismatches: drift, ...(driftWarning ? { warning: driftWarning } : {}) },
     openspec,
     constraints: { ok: constraintViolations.length === 0, violations: constraintViolations },

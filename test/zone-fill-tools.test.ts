@@ -504,7 +504,8 @@ describe('prompts', () => {
 
 describe('with a kicad-cli that cannot refill (D10)', { timeout: 300_000 }, () => {
   it.skipIf(process.platform === 'win32')('run_drc checks the stored fills and says so, fill_zones fails, and export refuses an unfilled pour', async () => {
-    // the real kicad-cli, except that `pcb drc --help` offers no refill flags (KiCad 8)
+    // the real kicad-cli, except that `pcb drc --help` offers no refill flags,
+    // and no KiCad Python to refill with instead (KiCad 8, or KiCad 9 without pcbnew)
     const real = resolveKicadCli();
     const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-fills-old-'));
     dirs.push(dir);
@@ -516,7 +517,9 @@ describe('with a kicad-cli that cannot refill (D10)', { timeout: 300_000 }, () =
     );
     await chmod(bin, 0o755);
     const saved = process.env.COPPERHEAD_KICAD_CLI;
+    const savedPython = process.env.COPPERHEAD_KICAD_PYTHON;
     process.env.COPPERHEAD_KICAD_CLI = bin;
+    process.env.COPPERHEAD_KICAD_PYTHON = path.join(dir, 'no-such-python');
     resetKicadCliCache();
     try {
       const repo = await zonesRepo(await fixture('fresh'));
@@ -524,9 +527,9 @@ describe('with a kicad-cli that cannot refill (D10)', { timeout: 300_000 }, () =
       await dispatchTool(ctx, 'move_footprint', { ref: 'J2', x: 130, y: 110 });
       const moved = await boardOf(repo);
       const res = await dispatchTool(ctx, 'run_drc', {});
-      expect(res).toMatch(/^pour fills were not refreshed: this kicad-cli cannot refill zones .*The DRC below checks the fills stored in the board\.\nDRC: \d+ violation/s);
+      expect(res).toMatch(/^pour fills were not refreshed: this KiCad cannot refill zones: its kicad-cli has no .*The DRC below checks the fills stored in the board\.\nDRC: \d+ violation/s);
       expect(await boardOf(repo)).toBe(moved);
-      expect(await dispatchTool(ctx, 'fill_zones', {})).toMatch(/not filled: this kicad-cli cannot refill zones/);
+      expect(await dispatchTool(ctx, 'fill_zones', {})).toMatch(/not filled: this KiCad cannot refill zones/);
       const unfilledRepo = await zonesRepo(await fixture('unfilled'));
       const exp = await dispatchTool(await makeCtx(unfilledRepo, { unlocked: true }), 'export_outputs', {});
       expect(exp).toMatch(/^not exported, nothing written: 2 pours have no fill.*cannot refill zones.*fill them in KiCad \(press B\)/s);
@@ -543,6 +546,8 @@ describe('with a kicad-cli that cannot refill (D10)', { timeout: 300_000 }, () =
     } finally {
       if (saved === undefined) delete process.env.COPPERHEAD_KICAD_CLI;
       else process.env.COPPERHEAD_KICAD_CLI = saved;
+      if (savedPython === undefined) delete process.env.COPPERHEAD_KICAD_PYTHON;
+      else process.env.COPPERHEAD_KICAD_PYTHON = savedPython;
       resetKicadCliCache();
     }
   });
