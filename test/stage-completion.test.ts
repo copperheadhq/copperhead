@@ -311,26 +311,50 @@ describe('outputs isComplete', () => {
     });
   });
 
-  it('returns true when outputs/ contains at least one Gerber file (.gbr)', async () => {
+  const put = async (root: string, rel: string): Promise<void> => {
+    await mkdir(path.dirname(path.join(root, 'outputs', rel)), { recursive: true });
+    await writeFile(path.join(root, 'outputs', rel), 'x\n', 'utf8');
+  };
+
+  it('returns false for a half-finished export: Gerbers and drill but no outline or SVG', async () => {
     await withTmpDir(async (root) => {
-      await mkdir(path.join(root, 'outputs'), { recursive: true });
-      await writeFile(path.join(root, 'outputs', 'board-F_Cu.gbr'), 'G04 Gerber*\n', 'utf8');
+      await put(root, 'gerbers/board-F_Cu.gbr');
+      await put(root, 'gerbers/board.drl');
+      expect(await stageNamed('outputs')(root, DOCS)).toBe(false);
+    });
+  });
+
+  it('returns false for a lone Gerber (the old gate accepted this)', async () => {
+    await withTmpDir(async (root) => {
+      await put(root, 'board.gtl');
+      expect(await stageNamed('outputs')(root, DOCS)).toBe(false);
+    });
+  });
+
+  it('returns true when the export marker is there', async () => {
+    await withTmpDir(async (root) => {
+      await put(root, '.export-complete');
       expect(await stageNamed('outputs')(root, DOCS)).toBe(true);
     });
   });
 
-  it('returns true when outputs/ contains a .gtl (top copper) Gerber', async () => {
+  it('returns false when a second export started and was stopped, though a whole package of the first export is still there', async () => {
     await withTmpDir(async (root) => {
-      await mkdir(path.join(root, 'outputs'), { recursive: true });
-      await writeFile(path.join(root, 'outputs', 'board.gtl'), 'G04*\n', 'utf8');
-      expect(await stageNamed('outputs')(root, DOCS)).toBe(true);
+      await put(root, 'gerbers/board-F_Cu.gbr');
+      await put(root, 'gerbers/board.drl');
+      await put(root, 'outline.dxf');
+      await put(root, 'board.svg');
+      await put(root, '.export-started');
+      expect(await stageNamed('outputs')(root, DOCS)).toBe(false);
     });
   });
 
-  it('returns true when Gerber file is located in a nested subdirectory inside outputs/', async () => {
+  it('returns true without a marker when the package holds Gerbers, drill, outline and SVG (an older project)', async () => {
     await withTmpDir(async (root) => {
-      await mkdir(path.join(root, 'outputs', 'gerbers'), { recursive: true });
-      await writeFile(path.join(root, 'outputs', 'gerbers', 'board-F_Cu.gbr'), 'G04 Gerber*\n', 'utf8');
+      await put(root, 'gerbers/board-F_Cu.gbr');
+      await put(root, 'gerbers/board.drl');
+      await put(root, 'outline.dxf');
+      await put(root, 'board.svg');
       expect(await stageNamed('outputs')(root, DOCS)).toBe(true);
     });
   });
