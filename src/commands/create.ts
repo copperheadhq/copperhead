@@ -1470,7 +1470,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
             ? `the run ended as "${res.outcome}" (${res.exitPath})${res.summary ? `: ${res.summary}` : ''}`
             : routeFailure ??
               (!(await stage.isComplete(opts.repoRoot, config.docs))
-                ? await contractGapDetail(stage.name, opts.repoRoot, config)
+                ? await contractGapDetail(stage.name, opts.repoRoot, await loadConfig(opts.repoRoot))
                 : null);
         if (!failure) {
           stageDone = true;
