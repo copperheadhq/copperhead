@@ -211,6 +211,33 @@ export function pushKeys(pending: PendingKeys, chunk: string, emit: (key: string
   }
 }
 
+/** The slice of `process` that `interruptSelf` needs; injectable for tests. */
+export interface InterruptTarget {
+  pid: number;
+  kill(pid: number, signal: string): unknown;
+  emit(event: string, ...args: unknown[]): boolean;
+  exit(code?: number): never;
+}
+
+/**
+ * Deliver Ctrl+C to this process while raw mode has swallowed the terminal's
+ * own SIGINT. On POSIX a real signal reaches the handlers. On Windows
+ * `process.kill(pid, 'SIGINT')` is an unconditional TerminateProcess that
+ * raises no 'SIGINT' event, so no handler, `exit` listener or `finally` would
+ * run and the terminal would stay in the alternate screen; emit the event
+ * instead, and exit like an unhandled Ctrl+C when nobody listens.
+ */
+export function interruptSelf(
+  platform: NodeJS.Platform = process.platform,
+  proc: InterruptTarget = process as unknown as InterruptTarget,
+): void {
+  if (platform !== 'win32') {
+    proc.kill(proc.pid, 'SIGINT');
+    return;
+  }
+  if (!proc.emit('SIGINT', 'SIGINT')) proc.exit(130);
+}
+
 /**
  * Session-long key reader. Keeps the stream alive across many prompts
  * (unlike `for await` of a Readable, which destroys it on exit).
@@ -249,7 +276,7 @@ export class KeyReader {
       // so the user can interrupt the turn; swallow everything else so typed
       // keys are neither queued nor echoed.
       if (this.paused) {
-        if (String(c).includes('\x03')) process.kill(process.pid, 'SIGINT');
+        if (String(c).includes('\x03')) interruptSelf();
         return;
       }
       this.clearEscTimer();
