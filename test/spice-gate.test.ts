@@ -487,7 +487,8 @@ describe('check --spice JSON contract (AC-2.4 / AC-2.6)', () => {
     const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-check-spice-'));
     try {
       const res = await runCheck(repo, silent);
-      expect(Object.keys(res).sort()).toEqual(['constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec']);
+      expect(Object.keys(res).sort()).toEqual(['boardMissing', 'constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec']);
+      expect(res.boardMissing).toBeNull();
       expect(res.spice).toBeUndefined();
       expect(res.ok).toBe(true);
     } finally {
