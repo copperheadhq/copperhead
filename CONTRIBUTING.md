@@ -22,7 +22,7 @@ The offline test suite runs without any credentials. Integration tests that call
 
 For exercising the CLI by hand against a real repository, see [manual-tests/README.md](manual-tests/README.md). It provides two sandbox variants: `create` (full pipeline from a product brief) and `edit` (`init`, `check`, and the `do` loop on an existing KiCad project).
 
-Any change to CLI behavior, the agent loop, providers, or the KiCad layer must be exercised by hand in this sandbox before you open a PR, and the commands you ran plus their outcome go in the PR's manual-test log (see below).
+Any change under `src/` must be exercised by hand in this sandbox before you open a PR. The commands you ran plus their outcome go in the PR's manual test log, and a screenshot of the run (or, for layout and routing work, before and after renders) goes in its visual evidence section (see below).
 
 ## Making changes
 
@@ -32,20 +32,30 @@ Any change to CLI behavior, the agent loop, providers, or the KiCad layer must b
 
 ## Opening a pull request
 
-Opening a PR fills the description with [our template](.github/pull_request_template.md). Keep its sections and fill them in:
+Opening a PR fills the description with [our template](.github/pull_request_template.md). Fill in every section; you may delete only the ones marked optional, and Architecture when the PR is not a feature.
 
+- **Closes #**: the issue number, so GitHub closes it on merge. Delete the line if there is no issue.
 - **What / Why**: what the change does and the gap it closes.
-- **Design / Spec**: for non-trivial or spec-level changes, how it works and which acceptance criteria or OpenSpec artifacts move with it.
-- **Testing**: the automated status table (typecheck, build, `npm test`, live-LLM if keyed) with real results, plus the required manual-test log. Report actual outcomes, never assumed ones. Write "n/a" with a reason only for changes that cannot be exercised at runtime, such as docs-only or CI-config-only PRs.
-- **Invariant checklist**: tick the invariants your change is responsible for and mark the rest n/a. A reviewer verifies each.
+- **User-visible changes**: what a copperhead user sees differently, including breaking changes and any migration an existing project needs. These lines feed the release notes. Write "None" for an internal-only change.
+- **Architecture** (required for a `feat` PR): where the feature sits in the architecture (CLI, agent loop, tool families, routing engine): the components and their layer, the flow, and new boundaries such as dependencies, subprocesses, network calls, config keys, and agent tools.
+- **Design / Spec** (optional): for non-trivial or spec-level changes, how it works and which acceptance criteria or OpenSpec artifacts move with it.
+- **Testing**:
+  - Environment: OS, Node, and the exact KiCad version. KiCad 9 and 10 behave differently.
+  - Automated test status: a real status on every row (pass / fail / skip / n/a).
+  - Manual test log: the commands you ran and their output. Only a PR that touches nothing under `src/` may write "n/a: <reason>".
+- **Visual evidence**: required for any PR that changes `src/`. At least one image: a CLI screenshot showing the changed behavior, or, for schematic, placement, layout or routing changes, before and after renders (`kicad-cli sch export svg`, `kicad-cli pcb export svg`, or the viewer) with the numbers that moved. Drag images into the PR description to upload them. Only a PR that touches nothing under `src/` may write "n/a: <reason>".
+- **Docs**: what documentation changed, or "None".
+- **Invariant checklist**: for every line, tick it when your PR keeps the invariant and you checked, or leave it unticked and end it with "N/A: <reason>" when the PR does not touch that area. A reviewer verifies each.
 
-A `PR lint` check runs on every PR and fails if a required section or the invariant checklist is missing or empty, so do not delete them. The lint verifies presence, not truth; a reviewer still confirms the manual log is real and the ticked invariants hold. Keep prose em-dash-free (use colons, commas, or parentheses).
+A release PR (titled `chore(release): ...`) needs only What, Why, User-visible changes, and the automated test status table.
+
+The `PR lint` check ([pr-lint.mjs](.github/scripts/pr-lint.mjs)) runs on every non-draft PR, comments what is missing, and fails until it is fixed. It checks that each required section is present and filled in, not left with the template's placeholders. It verifies presence, not truth: a reviewer still confirms the manual log and screenshots are real and the ticked invariants hold. Keep prose em-dash-free (use colons, commas, or parentheses).
 
 ## Contributor License Agreement
 
 Before we can merge your first pull request, you must sign our [Contributor License Agreement](.github/cla/CLA.md) (CLA). This is automated: when you open a PR, the CLA bot checks whether you have signed and, if not, posts instructions. Signing is a one-time comment on the PR; it covers all your future contributions.
 
-Why a CLA and not just the Apache-2.0 inbound license: the CLA lets Chouhan Industries relicense the combined work in the future (for example, offering commercial licenses) while the project itself stays Apache-2.0. Your contributions remain yours; you grant us a broad license to them, as described in the agreement.
+Why a CLA and not just the Apache-2.0 inbound license: the CLA lets Copperhead Private Limited relicense the combined work in the future (for example, offering commercial licenses) while the project itself stays Apache-2.0. Your contributions remain yours; you grant us a broad license to them, as described in the agreement.
 
 ## License
 

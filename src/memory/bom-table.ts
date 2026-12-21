@@ -10,24 +10,125 @@ export interface TableRow {
   }
   
   /**
+   * Split one row into trimmed cells. The outer pipes are optional, because they
+   * are optional in GitHub-flavored markdown: `Refdes | Pin | Net` renders as a
+   * table exactly like `| Refdes | Pin | Net |` does, and a hand- or LLM-authored
+   * doc may legitimately be written either way.
+   */
+  function splitRow(line: string): string[] {
+    return line
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+  }
+
+  /** `|---|:--:|` and friends: the row separating a header from its data. */
+  function isSeparatorRow(cells: string[]): boolean {
+    return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c));
+  }
+
+  /**
    * Parses every markdown pipe-table row out of a document, across however
    * many tables the file contains, skipping separator rows (e.g. `|---|---|`).
    * Malformed lines (stray `|` outside a real table) just become a row with
    * whatever cells they split into — this function never throws.
    */
   export function parseMarkdownTables(md: string): TableRow[] {
-    const rows: TableRow[] = [];
-    for (const line of md.split('\n')) {
+    return parseMarkdownTableGroups(md).flat();
+  }
+
+  /**
+   * The same rows, kept one array per table, so a reader can tell where one
+   * table ends and the next begins (`export bom` reads only the tables that
+   * carry a Refdes header: a Substitutions or cost table under the parts is
+   * not a list of parts).
+   */
+  export function parseMarkdownTableGroups(md: string): TableRow[][] {
+    return (
+      scanTableGroups(md)
+        // A group opened by an un-piped line with no delimiter row is not a table:
+        // GFM requires the delimiter row for one to exist at all. Without this,
+        // ordinary prose such as `Second-source options: Yageo | Vishay | KOA`
+        // under a BOM table becomes a part in `export bom`, which `check` cannot
+        // catch because `parseCanonicalTables` drops the header-less group.
+        .filter((g) => g[0]!.piped || g.some((l) => l.separator))
+        .map((g) => g.filter((l) => !l.separator).map((l) => ({ cells: l.cells })))
+    );
+  }
+
+  interface ScannedLine {
+    cells: string[];
+    separator: boolean;
+    /** Whether the source line carried a leading pipe. */
+    piped: boolean;
+  }
+
+  /**
+   * Group a document's table lines, one group per table. Both readers below go
+   * through this so they cannot disagree about which documents are readable:
+   * `check` accepting a BOM.md that `export bom` reads as empty is how a clean
+   * check turns into a header-only ordering file.
+   *
+   * Lines inside a fenced code block are skipped. Docs legitimately show the
+   * table format as an example, and an example row is not a part or a pin.
+   */
+  function scanTableGroups(md: string): ScannedLine[][] {
+    const groups: ScannedLine[][] = [];
+    let current: ScannedLine[] | null = null;
+    let width = 0; // column count of the open group, set by its first line
+    // The open fence's delimiter, or null outside one. A fence closes only on the
+    // same character, at least as long (CommonMark). Toggling on any fence-like
+    // line would let a shorter or different delimiter *inside* a block end it
+    // early, and the example rows after it would be read as parts or pins.
+    let fence: { char: string; length: number } | null = null;
+    // Split on either line ending: a CRLF document would otherwise leave a
+    // trailing \r on every line, and \r is a line terminator that `.` does not
+    // match, so the fence patterns below would never fire on a CRLF file.
+    for (const line of md.split(/\r?\n/)) {
       const t = line.trim();
-      if (!t.startsWith('|')) continue;
-      const cells = t
-        .split('|')
-        .slice(1, -1)
-        .map((c) => c.trim());
-      if (cells.every((c) => /^:?-+:?$/.test(c))) continue; // separator row
-      rows.push({ cells });
+      // Matched against the raw line: CommonMark allows a fence up to three
+      // spaces of indentation, and four or more makes it content rather than a
+      // fence. Trimming first would let an indented delimiter inside a block
+      // read as a closer.
+      const delim = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (delim) {
+        const marker = delim[1]!;
+        const char = marker[0]!;
+        if (!fence) {
+          fence = { char, length: marker.length };
+          current = null;
+          continue;
+        }
+        // A closing fence carries no info string; anything else stays content.
+        if (char === fence.char && marker.length >= fence.length && !delim[2]!.trim()) {
+          fence = null;
+          current = null;
+          continue;
+        }
+      }
+      if (fence || !t.includes('|')) {
+        current = null; // a blank, prose, or fenced line terminates the table
+        continue;
+      }
+      const cells = splitRow(t);
+      // Outer pipes make a line unambiguously a table row. Without them, a
+      // pipe-bearing prose line (`Legend: A | B`) is indistinguishable from a
+      // row by shape alone, so the column count decides: matching the open
+      // table's width keeps it as a row, a mismatch ends the table there rather
+      // than reading the prose as a part/pin. The line still opens a new group,
+      // in case it is itself the header of an un-piped table.
+      if (current && !t.startsWith('|') && cells.length !== width) current = null;
+      if (!current) {
+        current = [];
+        width = cells.length;
+        groups.push(current);
+      }
+      // The separator row stays in the group so the header can be located
+      // relative to it; it is dropped by the readers above and below.
+      current.push({ cells, separator: isSeparatorRow(cells), piped: t.startsWith('|') });
     }
-    return rows;
+    return groups;
   }
   
   /** True for a table's header row. BOM.md and PINOUT.md both lead with a
@@ -67,28 +168,23 @@ export interface TableRow {
    * it loops on finish forever. Resolving by header name fixes that.
    */
   export function parseCanonicalTables(md: string): Array<{ header: TableRow; rows: TableRow[] }> {
-    const groups: TableRow[][] = [];
-    let current: TableRow[] | null = null;
-    for (const line of md.split('\n')) {
-      const t = line.trim();
-      if (!t.startsWith('|')) {
-        current = null; // a blank or prose line terminates the current table
-        continue;
-      }
-      const cells = t
-        .split('|')
-        .slice(1, -1)
-        .map((c) => c.trim());
-      if (cells.every((c) => /^:?-+:?$/.test(c))) continue; // separator row: stays within the table
-      if (!current) {
-        current = [];
-        groups.push(current);
-      }
-      current.push({ cells });
-    }
     const tables: Array<{ header: TableRow; rows: TableRow[] }> = [];
-    for (const g of groups) {
-      if (g.length && isHeader(g[0]!)) tables.push({ header: g[0]!, rows: g.slice(1) });
+    for (const g of scanTableGroups(md)) {
+      // The header is the row directly above the separator. Falling back to the
+      // first row keeps a table that omits the separator working, and anchoring
+      // on the separator means a stray pipe-bearing prose line immediately above
+      // a table no longer hides it.
+      const sep = g.findIndex((l) => l.separator);
+      const headerIdx = sep > 0 ? sep - 1 : 0;
+      const header = g[headerIdx];
+      if (!header || header.separator || !isHeader({ cells: header.cells })) continue;
+      tables.push({
+        header: { cells: header.cells },
+        rows: g
+          .slice(headerIdx + 1)
+          .filter((l) => !l.separator)
+          .map((l) => ({ cells: l.cells })),
+      });
     }
     return tables;
   }
@@ -167,6 +263,61 @@ export interface TableRow {
   }
 
   /**
+   * A BOM.md Footprint cell as a `Lib:Name` id (#314): markdown backticks and
+   * spacing dropped, and a placeholder ("-", "N/A", "TBD", "none") read as no
+   * footprint at all, so it is reported as unassigned rather than looked up.
+   */
+  export function bomFootprintId(cell: string | undefined): string {
+    if (isOffBoardCell(cell)) return '';
+    const s = normalizeFootprint((cell ?? '').replace(/`/g, ''));
+    return /^(-|—|–|n\/?a|tbd|none)?$/i.test(s) ? '' : s;
+  }
+
+  /**
+   * The Footprint cell the manifest renderer writes for a BOM line with no
+   * place on the board (a battery with leads, a cable): every reader treats
+   * it as "not a footprint" — never a miss, never drift, never a board part.
+   */
+  export const OFF_BOARD_MARKER = '(off-board)';
+
+  export function isOffBoardCell(cell: string | undefined): boolean {
+    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === OFF_BOARD_MARKER.replace(/\s/g, '');
+  }
+
+  /**
+   * The MPN cell the manifest renderer writes for a board feature with nothing
+   * to buy (a mounting hole, a fiducial, a pad test point): every reader treats
+   * it as "no part number, on purpose" — not a missing MPN, not an order line.
+   */
+  export const NO_PART_MARKER = '(no part)';
+
+  export function isNoPartCell(cell: string | undefined): boolean {
+    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === NO_PART_MARKER.replace(/\s/g, '');
+  }
+
+  /**
+   * (refdes, footprint id) for every row of a BOM.md table that HAS a
+   * Footprint column (#314). Unlike `parseBomTable` there is no positional
+   * fallback: a supporting table (pin assignments, a current budget, costs)
+   * has no footprint, and its third cell is not one. First row per refdes wins.
+   */
+  export function bomFootprintRows(md: string): { refdes: string; footprint: string; offBoard?: true }[] {
+    const out = new Map<string, { footprint: string; offBoard?: true }>();
+    for (const { header, rows } of parseCanonicalTables(md)) {
+      const refI = header.cells.findIndex((c) => /^refdes$/i.test(c));
+      const fpI = header.cells.findIndex((c) => /^footprint$/i.test(c));
+      if (refI < 0 || fpI < 0) continue;
+      for (const row of rows) {
+        const refdes = row.cells[refI]?.replace(/[`*]/g, '').trim();
+        if (!refdes || out.has(refdes)) continue;
+        const cell = row.cells[fpI];
+        out.set(refdes, { footprint: bomFootprintId(cell), ...(isOffBoardCell(cell) ? { offBoard: true as const } : {}) });
+      }
+    }
+    return [...out].map(([refdes, r]) => ({ refdes, ...r }));
+  }
+
+  /**
    * Which of the canonical pin-assignment columns PINOUT.md actually provides.
    * `checkDrift` uses this to emit ONE explicit "no Net column" message when the
    * doc omits the column entirely, instead of silently checking nothing (a
@@ -192,9 +343,9 @@ export interface TableRow {
   /**
    * A typed BOM.md data row, per the fixed column contract that `init` writes
    * (Refdes | Value | Footprint | MPN | Rationale — see scaffold.ts's
-   * `bomTable`). `flags` currently only ever contains `UNVERIFIED` (the MPN
-   * column literally says so) or `MISSING_MPN` (no MPN column value at all);
-   * more may be added as the export/fab-gate work grows.
+   * `bomTable`). `flags` holds `UNVERIFIED` (the MPN column literally says so),
+   * `MISSING_MPN` (no MPN column value at all) or `NO_PART` (the MPN cell is
+   * the no-part marker: a board feature with nothing to buy).
    */
   export interface BomRow {
     refdes: string;
@@ -202,6 +353,10 @@ export interface TableRow {
     footprint?: string;
     mpn?: string;
     flags: string[];
+    /** The Footprint cell is the off-board marker: a BOM line with no board part. */
+    offBoard?: true;
+    /** The MPN cell is the no-part marker: a board feature with nothing to buy. */
+    noPart?: true;
   }
   
   /**
@@ -234,7 +389,11 @@ export interface TableRow {
         const footprint = row.cells[fpI];
         const mpn = row.cells[mpnI];
         const flags: string[] = [];
-        if (mpn === 'UNVERIFIED') flags.push('UNVERIFIED');
+        // the flag word anywhere in the cell: the bare placeholder, the
+        // renderer's `MPN (UNVERIFIED)`, or a hand-written `UNVERIFIED MPN`
+        const noPart = isNoPartCell(mpn);
+        if (noPart) flags.push('NO_PART');
+        else if (mpn && /\bUNVERIFIED\b/i.test(mpn)) flags.push('UNVERIFIED');
         else if (!mpn) flags.push('MISSING_MPN');
         out.push({
           refdes,
@@ -242,6 +401,8 @@ export interface TableRow {
           footprint: footprint || undefined,
           mpn: mpn || undefined,
           flags,
+          ...(isOffBoardCell(footprint) ? { offBoard: true as const } : {}),
+          ...(noPart ? { noPart: true as const } : {}),
         });
       }
     }
