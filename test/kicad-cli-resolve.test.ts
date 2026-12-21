@@ -14,8 +14,11 @@ import {
   setKicadFallbackWinRoots,
   defaultFallbackBinaries,
   kicadCliVersion,
+  runDrc,
+  runErc,
   KicadCliBadOverrideError,
   KicadCliMissingError,
+  KicadCliTimeoutError,
   MIN_KICAD_MAJOR,
 } from '../src/kicad/cli.js';
 
@@ -398,5 +401,74 @@ describe('kicad-cli binary resolution', () => {
   // and matches the intended floor so a refactor cannot silently misalign it.
   it(`MIN_KICAD_MAJOR is ${MIN_KICAD_MAJOR} (the documented KiCad minimum for ERC/DRC)`, () => {
     expect(MIN_KICAD_MAJOR).toBe(8);
+  });
+});
+
+describe('kicad-cli timeouts (#524)', () => {
+  const savedBin = process.env.COPPERHEAD_KICAD_CLI;
+  const savedTimeout = process.env.COPPERHEAD_KICAD_TIMEOUT_MS;
+  let dir: string;
+
+  beforeEach(async () => {
+    resetKicadCliCache();
+    dir = await mkdtemp(path.join(tmpdir(), 'copperhead-kicad-timeout-'));
+  });
+
+  afterEach(async () => {
+    if (savedBin === undefined) delete process.env.COPPERHEAD_KICAD_CLI;
+    else process.env.COPPERHEAD_KICAD_CLI = savedBin;
+    if (savedTimeout === undefined) delete process.env.COPPERHEAD_KICAD_TIMEOUT_MS;
+    else process.env.COPPERHEAD_KICAD_TIMEOUT_MS = savedTimeout;
+    resetKicadCliCache();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('aborts a stalled kicad-cli call with a timeout error naming the command and limit', async () => {
+    const bin = path.join(dir, 'kicad-cli');
+    await writeFile(bin, '#!/bin/sh\nsleep 5\necho "late"\n', 'utf8');
+    await chmod(bin, 0o755);
+    process.env.COPPERHEAD_KICAD_CLI = bin;
+    process.env.COPPERHEAD_KICAD_TIMEOUT_MS = '150';
+
+    const t0 = Date.now();
+    const caught = await kicadCliVersion().catch((e: unknown) => e);
+    const elapsed = Date.now() - t0;
+
+    expect(caught).toBeInstanceOf(KicadCliTimeoutError);
+    expect((caught as Error).name).toBe('KicadCliTimeoutError');
+    expect((caught as Error).message).toMatch(/version/);
+    expect((caught as Error).message).toMatch(/150/);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it('surfaces KicadCliTimeoutError from runErc and runDrc instead of reporting a load failure', async () => {
+    const bin = path.join(dir, 'kicad-cli');
+    await writeFile(bin, '#!/bin/sh\nsleep 5\n', 'utf8');
+    await chmod(bin, 0o755);
+    const dummySch = path.join(dir, 'board.kicad_sch');
+    const dummyPcb = path.join(dir, 'board.kicad_pcb');
+    await writeFile(dummySch, '(kicad_sch)', 'utf8');
+    await writeFile(dummyPcb, '(kicad_pcb)', 'utf8');
+    process.env.COPPERHEAD_KICAD_CLI = bin;
+    process.env.COPPERHEAD_KICAD_TIMEOUT_MS = '150';
+
+    const ercErr = await runErc(dummySch).catch((e: unknown) => e);
+    expect(ercErr).toBeInstanceOf(KicadCliTimeoutError);
+    expect((ercErr as Error).message).toMatch(/sch erc/);
+    expect((ercErr as Error).message).not.toMatch(/fails to load/);
+
+    const drcErr = await runDrc(dummyPcb).catch((e: unknown) => e);
+    expect(drcErr).toBeInstanceOf(KicadCliTimeoutError);
+    expect((drcErr as Error).message).toMatch(/pcb drc/);
+    expect((drcErr as Error).message).not.toMatch(/fails to load/);
+  });
+
+  it('ignores non-positive or non-numeric COPPERHEAD_KICAD_TIMEOUT_MS values', async () => {
+    const bin = await writeMockExecutable(path.join(dir, 'kicad-cli'), '9.0.1');
+    process.env.COPPERHEAD_KICAD_CLI = bin;
+    for (const bad of ['0', '-50', 'not-a-number', '']) {
+      process.env.COPPERHEAD_KICAD_TIMEOUT_MS = bad;
+      expect(await kicadCliVersion()).toBe('9.0.1');
+    }
   });
 });
