@@ -43,7 +43,7 @@ import { readManifest } from '../kicad/parts/resolve.js';
 import { libraryCache } from '../kicad/cache.js';
 import { symbolSearchDirs } from '../kicad/symlib.js';
 import { draftQualitySection, isDraftQualityHeading, isFilledDraftQuality } from '../kicad/fab.js';
-import { assertDiskSpace, DEFAULT_MIN_FREE_BYTES } from '../util/preflight.js';
+import { assertDiskSpace, resolveMinFreeBytes } from '../util/preflight.js';
 import { runCheck } from './check.js';
 import { emitCreateJlcpcbBom } from './export.js';
 
@@ -1177,9 +1177,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
   // KiCad local history and can otherwise fill the disk mid-stage, failing with
   // an opaque ENOSPC only after doing expensive work. Threshold overridable via
   // COPPERHEAD_MIN_FREE_MB; an unknown reading (unsupported platform) skips it.
-  const minFreeMb = Number(process.env.COPPERHEAD_MIN_FREE_MB);
-  const minFree = Number.isFinite(minFreeMb) && minFreeMb >= 0 ? minFreeMb * 1024 * 1024 : DEFAULT_MIN_FREE_BYTES;
-  await assertDiskSpace(opts.repoRoot, minFree);
+  await assertDiskSpace(opts.repoRoot, resolveMinFreeBytes(process.env.COPPERHEAD_MIN_FREE_MB));
   // Library lookups (symbol pins, footprint pads) persist under the gitignored
   // .copperhead/cache/ across stages and across a failed attempt's rollback.
   libraryCache.attach(opts.repoRoot);
