@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { emitJlcpcbAfterOutputs } from '../src/commands/create.js';
@@ -96,5 +96,13 @@ describe('create stage 6 JLCPCB assembly BOM (design D7)', () => {
     const lines: string[] = [];
     await emitJlcpcbAfterOutputs('layout', { repoRoot: repo, log: (s) => lines.push(s) });
     expect(lines).toEqual([]);
+  });
+
+  it('with neither a manifest nor a BOM.md, writes nothing and says nothing', async () => {
+    const repo = await repoWith(PART);
+    await rm(path.join(repo, 'docs', 'parts.intent.json'));
+    await rm(path.join(repo, 'docs', 'BOM.md'), { force: true });
+    expect(await stage6(repo)).toEqual([]);
+    expect(existsSync(path.join(repo, 'outputs', 'jlcpcb-bom.csv'))).toBe(false);
   });
 });

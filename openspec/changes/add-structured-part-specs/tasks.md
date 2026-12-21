@@ -81,3 +81,12 @@ Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 11.6 D4 RKM with a leading letter (`R47`, `R047`, `n47`), a bare unit letter (`V5`) still refused; D14 `Dialog` alias; D18 a symbol field `~` is absent, not drift; D19 nested objects in fixed key order, `parts render` writes only BOM.md; `parts schema | head` exits quietly (`test/parts-units.test.ts`, `test/parts-makers.test.ts`, `test/drift.test.ts`, `test/parts-format.test.ts`)
 - [x] 11.7 SPEC.md AC-19.20, AC-19.21, AC-19.24, AC-19.26, AC-19.28 match the above; `openspec validate`; full suite green apart from the KiCad-library tests that fail the same way on `main`
 
+## 12. Fixes from the pr-review pass on #641 (2026-12-18)
+
+- [x] 12.1 D4: a Value with a comma between digits gives no reading, and is an error on a part with a primary rating; a range may use an en dash (`test/parts-review.test.ts`)
+- [x] 12.2 D16: an empty or placeholder `value` is a gap with advice that can be followed, and a `noPart` entry's `value` is not checked; a BOM.md with such cells imports and exports as before with `--allow-incomplete` (`test/parts-review.test.ts`, `test/parts-consistency.test.ts`)
+- [x] 12.3 D6: `parts import` marks a component `verified` only when it names an MPN or LCSC number; groups rows in separate MPN, LCSC and refdes key spaces, with a suffix on a taken id; writes both files or neither and names the backups on failure; `.copperhead/backups/` carries a `.gitignore` and the scaffolded `.copperhead/README.md` describes it (`test/parts-review.test.ts`, `test/parts-import.test.ts`)
+- [x] 12.4 A version 2 render's UNVERIFIED flag is read only from the MPN and LCSC cells (`test/parts-review.test.ts`)
+- [x] 12.5 The EPIPE exit is installed only for `parts schema`, so a command that reports a verdict keeps failing when its output is cut (`test/parts-cli.test.ts`)
+- [x] 12.6 Tests for branches no test reached: the import's maker and LCSC fill-in, an empty `component` id, `components` that is not an object, stage 6 with neither a manifest nor a BOM.md (`test/parts-review.test.ts`, `test/parts-stage6.test.ts`)
+- [x] 12.7 stdout and stderr write blocking when they are pipes, so `--json` output larger than the pipe buffer is not cut off by the exit that follows it; a reader that stops early still fails a command that reports a verdict (`test/parts-cli.test.ts`)

@@ -3,6 +3,10 @@ title: The parts manifest
 description: Every field of docs/parts.intent.json version 2, what each part category needs, and how to check the file.
 ---
 
+:::tip
+This page lists every field. New to the parts file? Start with [Parts and the BOM](/parts/overview/).
+:::
+
 `docs/parts.intent.json` is the source of truth for the parts on a board. `docs/BOM.md` is rendered from it, and `copperhead export bom` orders from it. Edit the manifest, never the table.
 
 Create one from an existing `BOM.md` with `copperhead parts import`, or let `copperhead create` write it. This page describes version 2. A version 1 manifest still works and exports as it always did.
@@ -50,7 +54,7 @@ A part is described once, in `components`. Each entry in `parts` says where one 
 | Missing | an entry that names no component, no manufacturer, no supplier, a spec the category needs | Refuses unless you pass `--allow-incomplete` |
 | To check | two part numbers that differ only by `O` and `0`, a component nothing uses | Prints a `CHECK` line and exports |
 
-If you don't know a value, leave the field out. A placeholder such as `TBD` or `-` is an error, because it looks like data.
+If you don't know a value, leave the field out. A placeholder such as `TBD` or `-` is an error, because it looks like data. `value` is the exception: every entry needs one, so an empty or placeholder `value` counts as missing.
 
 ## Fields of an entry
 
@@ -100,7 +104,8 @@ An automotive standard is asked only of the parts it covers: `AEC-Q100` for ICs,
 - **Give a tolerance in percent, or in the part's own unit** with its sign: `±5%` or `±0.25pF`.
 - **Keep AC ratings apart:** `250Vac` goes in `voltageAc`, not `voltage`.
 - **Copy a P-channel or PNP part's minus signs, or leave them out.** `45mΩ @ -4.5V` and `45mΩ @ 4.5V` are the same.
-- **Give both ends of a range:** `1.8V..3.6V`.
+- **Give both ends of a range:** `1.8V..3.6V`, or with an en dash, `1.8V–3.6V`.
+- **Write decimals with a point:** `4.7k` or `4k7`, never `4,7k`, which could also mean 4700.
 
 ## Agreement with the schematic
 

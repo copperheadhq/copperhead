@@ -181,6 +181,7 @@ export function parseBomRecords(md: string): BomRecord[] {
         const k = norm(h);
         if (k && !(k in cells)) cells[k] = (row.cells[i] ?? '').trim();
       });
+      const v2Render = rendered && 'alternates' in cells;
       rows.push({ cells, row: {
         refdes,
         value: at(row, 'value'),
@@ -188,11 +189,13 @@ export function parseBomRecords(md: string): BomRecord[] {
         mpn,
         manufacturer: at(row, 'manufacturer'),
         lcsc: lcscNumber(at(row, 'lcsc')),
-        unverified: row.cells.some((c) => UNVERIFIED_RE.test(c)),
+        // a version 2 render writes the flag only on the MPN or LCSC cell, so a rationale that
+        // says "unverified" does not unverify the part; any other table keeps the any-cell rule
+        unverified: (v2Render ? [mpnCell, at(row, 'lcsc')] : row.cells).some((c) => UNVERIFIED_RE.test(c)),
         hasMpn: !isPlaceholderCell(mpn),
         offBoard,
         noPart,
-        ...(rendered && 'alternates' in cells && cells.dnp === DNP_MARKER ? { dnp: true } : {}),
+        ...(v2Render && cells.dnp === DNP_MARKER ? { dnp: true } : {}),
       } });
     }
   }

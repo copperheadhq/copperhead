@@ -849,9 +849,17 @@ export const bothSides = (v: SpecValue): { plus: number; minus: number } | null 
  */
 export const ratingsInValue = (category: PartCategory, value: string): number[] => readingsInValue(category, value).map((v) => v.value!);
 
+/**
+ * A comma between digits (`4,7k`, `0,1uF`, `1,000uF`): a decimal comma or a
+ * thousands separator, which the text cannot tell apart. Splitting on it would
+ * read a different rating, and the unit parser refuses it in a spec, so a Value
+ * holding one says nothing (design D4).
+ */
+export const DIGIT_COMMA = /\d,\d/;
+
 function readingsInValue(category: PartCategory, value: string): SpecValue[] {
   const primary = REGISTRY[category].primary;
-  if (!primary) return [];
+  if (!primary || DIGIT_COMMA.test(value)) return [];
   const field = fieldOf(category, primary)!;
   const read = (s: string): SpecValue[] => {
     const r = parseField(field, s);

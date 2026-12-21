@@ -132,6 +132,15 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Parts and BOM',
+          items: [
+            { label: 'Overview', link: '/parts/overview/', attrs: { 'data-icon': 'list-format' } },
+            { label: 'Working with parts', link: '/parts/workflows/', attrs: { 'data-icon': 'pencil' } },
+            { label: 'Fixing check results', link: '/parts/checks/', attrs: { 'data-icon': 'approve-check' } },
+            { label: 'How it works', link: '/parts/how-it-works/', attrs: { 'data-icon': 'puzzle' } },
+          ],
+        },
+        {
           label: 'Reference',
           items: [
             { label: 'CLI', link: '/reference/cli/', attrs: { 'data-icon': 'forward-slash' } },

@@ -34,13 +34,14 @@ import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProvid
 // A real environment variable always beats the file.
 loadEnvFile(process.cwd());
 
-// A reader that stops early (`copperhead parts schema | head`) closes the pipe:
-// that is the reader's choice, not a failure, so exit quietly instead of
-// printing an unhandled EPIPE stack trace. Any other stdout error still throws.
-process.stdout.on('error', (err: NodeJS.ErrnoException) => {
-  if (err.code === 'EPIPE') process.exit(0);
-  throw err;
-});
+// Node writes to a pipe without blocking: what does not fit the pipe's buffer
+// (64 KiB on Linux) waits in memory, and the `process.exit` every command ends
+// with drops it, so `copperhead --json parts check | jq` read cut-off JSON.
+// Blocking writes finish before the next line runs. Files and terminals already
+// write synchronously; only a pipe's handle has setBlocking.
+for (const stream of [process.stdout, process.stderr]) {
+  (stream as unknown as { _handle?: { setBlocking?: (on: boolean) => void } })._handle?.setBlocking?.(true);
+}
 
 // Single source of truth for the version. Both src/cli.ts (via tsx) and
 // dist/cli.js sit one level below the package root, so the path holds either
@@ -846,6 +847,14 @@ partsCmd
   .command('schema')
   .description('print the JSON Schema of a version 2 manifest, for an editor to check the file as you type')
   .action(() => {
+    // A reader that stops early (`copperhead parts schema | head`) closes the pipe:
+    // for a printed schema that is the reader's choice, not a failure, so exit
+    // quietly instead of printing an EPIPE stack trace. Only here: a command that
+    // reports a verdict (`check | head`) must keep failing when its output is cut.
+    process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPIPE') process.exit(0);
+      throw err;
+    });
     process.stdout.write(manifestSchemaText());
   });
 
