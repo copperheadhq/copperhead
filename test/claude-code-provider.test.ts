@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { ClaudeCodeProvider, type QueryLike, type QueryMessage } from '../src/agent/providers/claude-code.js';
+import { CachingProvider } from '../src/agent/response-cache.js';
 import { makeProvider } from '../src/agent/loop.js';
 import { AnthropicProvider } from '../src/agent/providers/anthropic.js';
 import { isRateLimit } from '../src/util/retry.js';
@@ -586,5 +590,140 @@ describe('ClaudeCodeProvider — cached input tokens (AC-18.4, AC-18.5)', () => 
     const provider = new ClaudeCodeProvider(undefined, fakeQuery([assistant('ok'), result(900, 3)]));
     const turn = await provider.chat(messages, tools);
     expect(turn.usage).toEqual({ inputTokens: 900, outputTokens: 3 });
+  });
+});
+
+describe('ClaudeCodeProvider — SDK error results and poisoned cache healing (#533)', () => {
+  it('rejects when result has is_error: true even if the stream ends without throwing', async () => {
+    const apiErr = 'API Error: 400 Claude Code 2.1.220 does not support this model; version 2.1.280 or newer is required.';
+    const provider = new ClaudeCodeProvider(
+      'claude-opus-5-5',
+      fakeQuery([
+        { type: 'assistant', error: 'unknown', message: { content: [{ type: 'text', text: apiErr }] } },
+        { type: 'result', subtype: 'success', is_error: true, result: apiErr, usage: { input_tokens: 0, output_tokens: 0 } },
+      ]),
+    );
+    await expect(provider.chat(messages, tools)).rejects.toThrow(/API Error: 400/);
+  });
+
+  it('rejects with errors[] details on non-success error result subtypes', async () => {
+    const provider = new ClaudeCodeProvider(
+      undefined,
+      fakeQuery([
+        { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['backend crashed'] },
+      ]),
+    );
+    await expect(provider.chat(messages, tools)).rejects.toThrow(/backend crashed/);
+  });
+
+  it('marks rate_limit assistant errors with status 429 so retry logic applies', async () => {
+    const provider = new ClaudeCodeProvider(
+      undefined,
+      fakeQuery([
+        { type: 'assistant', error: 'rate_limit', message: { content: [{ type: 'text', text: 'API Error: rate limited' }] } },
+        { type: 'result', subtype: 'success', is_error: true, result: 'API Error: rate limited' },
+      ]),
+    );
+    const caught = await provider.chat(messages, tools).catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(Error);
+    expect(isRateLimit(caught)).toBe(true);
+  });
+
+  it('routes authentication_failed assistant errors through authHint', async () => {
+    const provider = new ClaudeCodeProvider(
+      undefined,
+      fakeQuery([
+        { type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in' }] } },
+        { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in' },
+      ]),
+    );
+    const caught = await provider.chat(messages, tools).catch((e: Error) => e);
+    expect(caught.message.toLowerCase()).toMatch(/setup-token|log in|authenticat/);
+    expect(isRateLimit(caught)).toBe(false);
+  });
+
+  it('keeps partial text on max_output_tokens when result is not an error', async () => {
+    const provider = new ClaudeCodeProvider(
+      undefined,
+      fakeQuery([
+        { type: 'assistant', error: 'max_output_tokens', message: { content: [{ type: 'text', text: 'partial reply' }] } },
+        { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 10, output_tokens: 5 } },
+      ]),
+    );
+    const turn = await provider.chat(messages, tools);
+    expect(turn.text).toBe('partial reply');
+  });
+
+  it('does not write a cache entry when CachingProvider wraps a rejected is_error turn', async () => {
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'copperhead-cache-533-'));
+    try {
+      const apiErr = 'API Error: 400 unsupported model';
+      const inner = new ClaudeCodeProvider(
+        'claude-opus-5-5',
+        fakeQuery([
+          { type: 'assistant', error: 'unknown', message: { content: [{ type: 'text', text: apiErr }] } },
+          { type: 'result', subtype: 'success', is_error: true, result: apiErr },
+        ]),
+      );
+      const cached = new CachingProvider(inner, cacheDir, undefined, 'claude-code:claude-opus-5-5');
+      await expect(cached.chat(messages, tools)).rejects.toThrow(/API Error: 400/);
+      const entries = existsSync(cacheDir) ? (await readdir(cacheDir)).filter((f) => f.endsWith('.json')) : [];
+      expect(entries).toEqual([]);
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips and deletes a pre-poisoned API Error cache entry while keeping normal zero-usage replies', async () => {
+    const cacheDir = await mkdtemp(path.join(tmpdir(), 'copperhead-cache-heal-'));
+    try {
+      // Seed cache by letting a valid turn write first, then replace its file with a poisoned turn
+      let calls = 0;
+      const inner = new ClaudeCodeProvider(
+        'claude-opus-5-5',
+        () =>
+          (async function* () {
+            calls++;
+            yield assistant('recovered reply');
+            yield result(12, 4);
+          })(),
+      );
+      const cached = new CachingProvider(inner, cacheDir, undefined, 'claude-code:claude-opus-5-5');
+      await cached.chat(messages, tools);
+      const [file] = (await readdir(cacheDir)).filter((f) => f.endsWith('.json'));
+      const fullPath = path.join(cacheDir, file!);
+      await writeFile(
+        fullPath,
+        JSON.stringify({ text: 'API Error: 400 old CLI', toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 } }),
+        'utf8',
+      );
+      calls = 0;
+      const replayed = await cached.chat(messages, tools);
+      expect(calls).toBe(1);
+      expect(replayed.text).toBe('recovered reply');
+      expect((await readFile(fullPath, 'utf8'))).toContain('recovered reply');
+
+      // Normal zero-usage reply with no API Error prefix still replays from cache (e.g. Cursor)
+      const cursorCacheDir = await mkdtemp(path.join(tmpdir(), 'copperhead-cache-cursor-'));
+      try {
+        let cursorCalls = 0;
+        const fakeCursor = {
+          name: 'cursor',
+          chat: async () => {
+            cursorCalls++;
+            return { text: 'valid zero-usage reply', toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 } };
+          },
+        };
+        const cursorCached = new CachingProvider(fakeCursor, cursorCacheDir, undefined, 'cursor:default');
+        await cursorCached.chat(messages, tools);
+        const second = await cursorCached.chat(messages, tools);
+        expect(cursorCalls).toBe(1);
+        expect(second.text).toBe('valid zero-usage reply');
+      } finally {
+        await rm(cursorCacheDir, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
   });
 });
