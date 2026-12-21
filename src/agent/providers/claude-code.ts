@@ -76,6 +76,14 @@ export interface QueryMessage {
   type: string;
   subtype?: string;
   session_id?: string;
+  /** On a synthetic `assistant` error message: error kind such as `rate_limit` or `authentication_failed`. */
+  error?: string;
+  /** On a `result` message: true when the SDK ended with an API or execution error. */
+  is_error?: boolean;
+  /** On a `result` message with `subtype: "success"`: final text or error detail. */
+  result?: string;
+  /** On a `result` message with a non-success error subtype: error messages. */
+  errors?: string[];
   message?: { content?: Array<{ type: string; text?: string }> };
   usage?: {
     input_tokens?: number;
@@ -166,6 +174,8 @@ export class ClaudeCodeProvider implements Provider {
     const cwd = await this.ensureCwd();
 
     let text: string | null = null;
+    let assistantError: string | undefined;
+    let errorResult: string | undefined;
     let inputTokens = 0;
     let outputTokens = 0;
     let cachedInputTokens: number | undefined;
@@ -221,8 +231,11 @@ export class ClaudeCodeProvider implements Provider {
           if (delta?.type === 'text_delta' && delta.text) streamedChars += delta.text.length;
           opts.onStream?.(streamedChars);
         } else if (msg.type === 'assistant') {
+          const skipErrorText = typeof msg.error === 'string' && msg.error !== 'max_output_tokens';
+          if (skipErrorText) assistantError = msg.error;
           for (const block of msg.message?.content ?? []) {
             if (block.type === 'text' && block.text) {
+              if (skipErrorText) continue;
               text = (text ?? '') + block.text;
               // Report progress so the loop's heartbeat shows this turn is alive
               // and streaming, not hung, during a multi-minute large-output turn.
@@ -240,6 +253,13 @@ export class ClaudeCodeProvider implements Provider {
             }
           }
         } else if (msg.type === 'result') {
+          if (msg.is_error === true) {
+            const detail =
+              msg.subtype === 'success'
+                ? msg.result
+                : msg.errors?.filter(Boolean).join('; ') || msg.result;
+            errorResult = detail?.trim() || 'Claude Code returned an error result';
+          }
           // Cache reads and writes are context the model processed, so they count as
           // input, as the Anthropic provider counts them (AC-15.15, AC-18.4). Without
           // them a cached run reports "2 in" for a 40k-token turn.
@@ -266,6 +286,18 @@ export class ClaudeCodeProvider implements Provider {
       throw err;
     } finally {
       this.inFlight.delete(aborter);
+    }
+
+    // The SDK can exit 0 after yielding an error result (#533), so honor
+    // `is_error` directly rather than leaving detection to the exit code.
+    if (errorResult !== undefined) {
+      if (assistantError === 'rate_limit') {
+        throw Object.assign(new Error(errorResult), { status: 429 });
+      }
+      if (assistantError === 'authentication_failed' || assistantError === 'invalid_api_key') {
+        throw new Error(authHint(errorResult));
+      }
+      throw new Error(errorResult);
     }
 
     // Only advance the high-water mark on a turn that completed: a thrown turn
