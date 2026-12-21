@@ -13,10 +13,20 @@ import { tempFixtureRepo } from './helpers.js';
 // completion contracts, commits, cost accounting, run report) runs for real.
 
 const mockRunAgentLoop = vi.hoisted(() => vi.fn<(opts: RunOptions) => Promise<RunResult>>());
+const mockDiagnose = vi.hoisted(() => vi.fn());
+const mockListSymbols = vi.hoisted(() => vi.fn());
 
 vi.mock('../src/agent/loop.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   runAgentLoop: mockRunAgentLoop,
+}));
+// The recovery supervisor calls a live provider in `diagnose()`. Mock it so the
+// halt tests never reach the network and the asserted halt comes from a
+// returned verdict, not from an auth failure.
+vi.mock('../src/agent/recovery.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  diagnoseStageFailure: mockDiagnose,
+  transcriptExcerpt: async () => '',
 }));
 vi.mock('../src/openspec/cli.js', () => ({
   openspecInit: async () => ({ ok: true, output: 'mocked' }),
@@ -39,7 +49,7 @@ vi.mock('../src/kicad/cli.js', async (importOriginal) => ({
 }));
 vi.mock('../src/kicad/sexp.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  listSymbols: async () => [{ refdes: 'R1', lib: 'Device:R', value: '10k', units: 1 }],
+  listSymbols: mockListSymbols,
 }));
 vi.mock('../src/kicad/legibility.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -169,6 +179,10 @@ async function satisfyStage(stage: string, repoRoot: string): Promise<void> {
 let prevKey: string | undefined;
 beforeEach(() => {
   mockRunAgentLoop.mockReset();
+  mockDiagnose.mockReset();
+  mockDiagnose.mockResolvedValue({ verdict: 'abort', reason: 'mocked' });
+  mockListSymbols.mockReset();
+  mockListSymbols.mockResolvedValue([{ refdes: 'R1', lib: 'Device:R', value: '10k', units: 1 }]);
   // The mocked loop satisfies the stage contract in-flight, like the real
   // agent would: each call completes its stage's artifact, then succeeds.
   mockRunAgentLoop.mockImplementation(async (opts) => {
@@ -187,8 +201,8 @@ afterEach(() => {
 
 describe('create pipeline end-to-end (brief → clean full run, issue #66)', () => {
   it(
-    'drives ALL 8 stages from a brief to a committed final stage: ' +
-      'every stage runs in order, completes, and the run reports ok',
+    'drives ALL 8 stages from a brief in order: every stage runs once, ' +
+      'meets its completion contract, and the run reports ok',
     async () => {
       const { repo, cleanup } = await tempFixtureRepo();
       try {
@@ -234,8 +248,8 @@ describe('create pipeline end-to-end (brief → clean full run, issue #66)', () 
   );
 
   it(
-    'a mid-pipeline stage whose contract stays unmet halts the pipeline with ' +
-      'completed stages preserved and the run still recoverable',
+    'a mid-pipeline stage whose contract stays unmet halts the pipeline after ' +
+      'outputs, with completed stages preserved',
     async () => {
       const { repo, cleanup } = await tempFixtureRepo();
       try {
@@ -261,6 +275,10 @@ describe('create pipeline end-to-end (brief → clean full run, issue #66)', () 
         });
 
         expect(res.ok).toBe(false);
+        // The halt comes from the supervisor's verdict, not from a failed
+        // network call, and it was asked about the firmware stage.
+        expect(mockDiagnose).toHaveBeenCalledTimes(1);
+        expect(mockDiagnose.mock.calls[0]?.[1]).toMatchObject({ stageName: 'firmware' });
         expect(res.completed).toEqual([
           'spec-seed',
           'architecture',
@@ -271,6 +289,37 @@ describe('create pipeline end-to-end (brief → clean full run, issue #66)', () 
         ]);
         // The devplan stage never ran: the halt happened before it.
         expect(existsSync(path.join(repo, 'docs', 'DEVPLAN.md'))).toBe(false);
+      } finally {
+        await cleanup();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    'halts at the schematic stage when the sheet has symbols: none, even though ERC reports clean',
+    async () => {
+      const { repo, cleanup } = await tempFixtureRepo();
+      try {
+        await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+        const briefPath = path.join(repo, 'brief.md');
+        await writeFile(briefPath, '# A tiny device\n', 'utf8');
+
+        // A false-green gate: ERC stays mocked clean, but the sheet carries no
+        // symbols. The completion contract must reject the stage anyway.
+        mockListSymbols.mockResolvedValue([]);
+
+        const res = await runCreate({
+          repoRoot: repo,
+          briefPath,
+          model: 'gpt-5',
+          log: () => {},
+        });
+
+        expect(res.ok).toBe(false);
+        expect(res.completed).toEqual(['spec-seed', 'architecture', 'part-selection']);
+        expect(mockDiagnose).toHaveBeenCalledTimes(1);
+        expect(mockDiagnose.mock.calls[0]?.[1]).toMatchObject({ stageName: 'schematic' });
       } finally {
         await cleanup();
       }
