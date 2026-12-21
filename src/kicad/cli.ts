@@ -218,16 +218,89 @@ function fallbackAfterMissing(): string {
   throw new KicadCliMissingError();
 }
 
-async function runKicad(args: string[], opts?: { reject?: boolean }): Promise<Awaited<ReturnType<typeof execa>>> {
+/** Raised when a kicad-cli subprocess fails to finish within its deadline (#524). */
+export class KicadCliTimeoutError extends Error {
+  constructor(
+    public readonly command: string,
+    public readonly timeoutMs: number,
+  ) {
+    super(`kicad-cli ${command} timed out after ${timeoutMs} ms`);
+    this.name = 'KicadCliTimeoutError';
+  }
+}
+
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const DEFAULT_QUICK_TIMEOUT_MS = 30_000;
+const DEFAULT_EXPORT_TIMEOUT_MS = 180_000;
+const DEFAULT_CHECK_TIMEOUT_MS = 300_000;
+
+function resolveTimeoutMs(fallbackMs: number): number {
+  const raw = process.env.COPPERHEAD_KICAD_TIMEOUT_MS?.trim();
+  const value = raw ? Number(raw) : fallbackMs;
+  const chosen = Number.isFinite(value) && value > 0 ? value : fallbackMs;
+  // Node timers hold at most 2^31 - 1 ms; a larger value fires after 1 ms.
+  return Math.min(chosen, MAX_TIMEOUT_MS);
+}
+
+function killProcessTree(pid: number | undefined, signal: NodeJS.Signals): void {
+  if (!pid) return;
+  try {
+    if (process.platform !== 'win32') process.kill(-pid, signal);
+    else process.kill(pid, signal);
+  } catch {
+    // Process already exited.
+  }
+}
+
+async function execKicadOnce(
+  bin: string,
+  args: string[],
+  timeoutMs: number,
+) {
+  const sub = execa(bin, args, {
+    reject: false,
+    cleanup: true,
+    // Dedicated process group on POSIX so timing out kills spawned children too.
+    detached: process.platform !== 'win32',
+    forceKillAfterDelay: 2000,
+    timeout: timeoutMs,
+  });
+  let timedOut = false;
+  let forceTimer: NodeJS.Timeout | undefined;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killProcessTree(sub.pid, 'SIGTERM');
+    forceTimer = setTimeout(() => killProcessTree(sub.pid, 'SIGKILL'), 2000);
+    forceTimer.unref();
+  }, timeoutMs);
+  timer.unref();
+  try {
+    const res = await sub;
+    return { res, timedOut: timedOut || res.timedOut };
+  } finally {
+    clearTimeout(timer);
+    if (forceTimer) clearTimeout(forceTimer);
+  }
+}
+
+async function runKicad(
+  args: string[],
+  opts?: { reject?: boolean; timeoutMs?: number },
+) {
+  const timeoutMs = resolveTimeoutMs(opts?.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS);
   let bin = resolveKicadCli();
-  let res = await execa(bin, args, { reject: false });
-  if (res.failed && isNotFoundError(res)) {
+  let { res, timedOut } = await execKicadOnce(bin, args, timeoutMs);
+  if (!timedOut && res.failed && isNotFoundError(res)) {
     if (bin === 'kicad-cli') {
       bin = fallbackAfterMissing();
-      res = await execa(bin, args, { reject: false });
+      ({ res, timedOut } = await execKicadOnce(bin, args, timeoutMs));
     } else {
       throw new KicadCliMissingError();
     }
+  }
+  if (timedOut) {
+    const label = args.slice(0, 2).filter((a) => !a.startsWith('-')).join(' ') || args[0] || 'command';
+    throw new KicadCliTimeoutError(label, timeoutMs);
   }
   if (res.failed && isNotFoundError(res)) {
     throw new KicadCliMissingError();
@@ -267,7 +340,7 @@ export function setKicadFallbackWinRoots(roots?: readonly string[]): void {
 }
 
 export async function kicadCliVersion(): Promise<string> {
-  const res = await runKicad(['version']);
+  const res = await runKicad(['version'], { timeoutMs: DEFAULT_QUICK_TIMEOUT_MS });
   return String(res.stdout ?? '').trim();
 }
 
@@ -359,7 +432,7 @@ export async function kicadLoadError(filePath: string): Promise<string | null> {
     ? ['sch', 'export', 'netlist', '--output', path.join(dir, 'probe.net'), filePath]
     : ['pcb', 'export', 'pos', '--output', path.join(dir, 'probe.pos'), filePath];
   try {
-    const res = await runKicad(args, { reject: false });
+    const res = await runKicad(args, { reject: false, timeoutMs: DEFAULT_QUICK_TIMEOUT_MS });
     if (res.exitCode === 0) return null;
     return [res.stderr, res.stdout].filter(Boolean).join('\n').trim() || `kicad-cli exited ${res.exitCode}`;
   } finally {
@@ -384,7 +457,7 @@ export function hasZoneRefillFlags(helpText: string): boolean {
  * callers keep plain DRC. Cached per process; `resetKicadCliCache` clears it.
  */
 export function zoneRefillSupported(): Promise<boolean> {
-  cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false }).then(
+  cachedRefill ??= runKicad(['pcb', 'drc', '--help'], { reject: false, timeoutMs: DEFAULT_QUICK_TIMEOUT_MS }).then(
     (res) => hasZoneRefillFlags(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
     () => false,
   );
@@ -417,7 +490,7 @@ export function hasBoardResaveFlag(helpText: string): boolean {
  * (`pcb upgrade --force`). Cached per process; `resetKicadCliCache` clears it.
  */
 export function boardResaveSupported(): Promise<boolean> {
-  cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false }).then(
+  cachedResave ??= runKicad(['pcb', 'upgrade', '--help'], { reject: false, timeoutMs: DEFAULT_QUICK_TIMEOUT_MS }).then(
     (res) => hasBoardResaveFlag(`${String(res.stdout ?? '')}\n${String(res.stderr ?? '')}`),
     () => false,
   );
@@ -460,7 +533,7 @@ export async function exportNetlist(schPath: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'copperhead-netlist-'));
   const out = path.join(dir, 'board.net');
   try {
-    const res = await runKicad(['sch', 'export', 'netlist', '--output', out, schPath], { reject: false });
+    const res = await runKicad(['sch', 'export', 'netlist', '--output', out, schPath], { reject: false, timeoutMs: DEFAULT_EXPORT_TIMEOUT_MS });
     if (res.exitCode !== 0 || !existsSync(out)) {
       const detail = [res.stderr, res.stdout].filter(Boolean).join('\n').trim();
       throw new Error(`kicad-cli could not export the schematic netlist: ${detail || `exit ${res.exitCode}`}`);
@@ -495,7 +568,7 @@ export async function exportFab(pcbPath: string, schPath: string | null, outDir:
   }
   for (const job of jobs) {
     try {
-      await runKicad(job.args);
+      await runKicad(job.args, { timeoutMs: DEFAULT_EXPORT_TIMEOUT_MS });
       result.produced.push(job.artifact);
     } catch (err) {
       if (err instanceof KicadCliMissingError) throw err;
@@ -512,7 +585,7 @@ export async function exportSvg(kind: 'sch' | 'pcb', filePath: string, outDir: s
       ? ['sch', 'export', 'svg', '--output', outDir, filePath]
       : ['pcb', 'export', 'svg', '--output', path.join(outDir, 'board.svg'), '--layers', 'F.Cu,B.Cu,Edge.Cuts', filePath];
   try {
-    await runKicad(args);
+    await runKicad(args, { timeoutMs: DEFAULT_EXPORT_TIMEOUT_MS });
   } catch (err) {
     if (err instanceof KicadCliMissingError) throw err;
     throw err;
