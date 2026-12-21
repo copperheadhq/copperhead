@@ -57,7 +57,7 @@ Five headings do the work:
 
 Anything you leave out, the agent picks a default and flags it `ASSUMED` in `docs/SPEC.md`. Read those flags early: correcting an assumption before the schematic stage is much cheaper than after layout.
 
-Six ready-made briefs ship in [`examples/`](https://github.com/chouhanindustries/copperhead/tree/main/examples), graded by how much the agent has to hold in its head at once.
+Six ready-made briefs ship in [`examples/`](https://github.com/copperheadhq/copperhead/tree/main/examples), graded by how much the agent has to hold in its head at once.
 
 ## 2. Run the pipeline
 
@@ -77,16 +77,18 @@ Eight stages, each one a full `do` loop with its own prompt and gate. A stage th
 | --- | --- |
 | 1. Spec | `docs/SPEC.md`, every budget also recorded as a constraint |
 | 2. Architecture | `docs/SUBSYSTEMS.md`, one section per subsystem with reasoning |
-| 3. Parts | `docs/BOM.md`, MPNs flagged `UNVERIFIED` with justification |
+| 3. Parts | `docs/parts.intent.json` (the parts manifest: one entry per refdes with its verified symbol, footprint and MPN) and `docs/BOM.md`, rendered from it by `draft_bom`; MPNs flagged `UNVERIFIED` until verified; off-board lines, board features with nothing to buy (`noPart`) and library-forced substitutions recorded explicitly |
 | 4. Schematic | The `.kicad_sch`, sheet by sheet, ERC clean after each |
 | 5. Layout | First-draft placement and critical routing, DRC clean |
 | 6. Outputs | `outputs/`: gerbers, drill, DXF, STEP, SVG, `BOM.csv` |
-| 7. Firmware | `firmware/` scaffold with `pins.h` generated from `PINOUT.md` |
+| 7. Firmware | `firmware/` scaffold with `pins.h` generated from `PINOUT.md`; on a board with nothing programmable, a `firmware/README.md` that opens `# No firmware` and says why |
 | 8. Dev plan | `docs/DEVPLAN.md`: bring-up order, test points, risks |
 
 The pipeline is resumable. Stage completion is inferred from repo state, so if a stage fails, fix what it complained about and rerun the same command: it skips past what is already done and picks up at the first incomplete stage.
 
 Stage 5 writes a `## Draft quality` section into `LAYOUT.md` saying exactly what is fine and what a human or a specialist tool should redo. Non-optimal is acceptable; unlabeled non-optimal is not.
+
+Copper pours are filled by KiCad's own zone filler, never written by the model. Whenever the agent checks a board it has changed, it refills every pour with the project's design rules and writes back only the fill data, so the rest of the board file stays byte-for-byte as it was. Stage 6 refuses to export gerbers while a pour is unfilled or out of date.
 
 ## 4. Read the output
 

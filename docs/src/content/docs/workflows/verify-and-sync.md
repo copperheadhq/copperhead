@@ -19,6 +19,15 @@ It exits 0 when everything agrees and 1 when it does not. Drift is reported in t
 
 `init` installs a pre-commit hook that runs it, so hand edits that desync the docs, the constraint registry, or the schematic fail at commit time. In CI, add the same command as a step; with `--json` it prints a result object with per-check detail.
 
+The hook runs `copperhead` from the PATH. When the PATH git gives hooks has none (an `npx` run, a source checkout, a Node version manager your git client does not load), it runs the copperhead that ran `init`. If it finds neither, it refuses the commit and says how to fix that: install copperhead on the PATH, or re-run `init` with the copperhead you use now to point the hook at it.
+
+To inspect a single part, net, or pin without running the whole gate, use [`copperhead explain`](/reference/cli/#copperhead-explain):
+
+```bash
+copperhead explain U1
+copperhead explain KEY_DAH
+```
+
 ## `sync`: resolve, under truth precedence
 
 `sync` has two phases: a deterministic verify phase, then an LLM resolve phase. It reconciles the design state under a fixed notion of which source wins:

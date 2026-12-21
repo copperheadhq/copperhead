@@ -71,6 +71,13 @@ describe('CursorProvider — tool protocol', () => {
     expect(turn.usage.inputTokens).toBe(10);
   });
 
+  it('forwards the calls a mixed reply left undispatched (#306)', async () => {
+    const text = '{"tool":"read_file","args":{"path":"docs/SPEC.md"}}\n{"tool":"write_file","args":{"path":"a.md","content":"x"}}';
+    const turn = await new CursorProvider(undefined, fakeRun({ text })).chat(messages, tools);
+    expect(turn.toolCalls.map((c) => c.name)).toEqual(['read_file']);
+    expect(turn.undispatched).toEqual({ unavailable: ['write_file'], malformed: [] });
+  });
+
   it('does not resume by default (mutually exclusive with response cache)', async () => {
     const resumes: Array<string | undefined> = [];
     const runFn: CursorRunLike = async (args) => {
@@ -111,6 +118,19 @@ describe('CursorProvider — tool protocol', () => {
     expect(resumes).toEqual([undefined, 'sess-1']);
     expect(prompts[1]).toContain('[user]\nnext');
     expect(prompts[1]).not.toContain('You are copperhead');
+  });
+
+  it('starts a new session after close(), so a retried turn cannot duplicate a torn-down turn', async () => {
+    const resumes: Array<string | undefined> = [];
+    const runFn: CursorRunLike = async (args) => {
+      resumes.push(args.resume);
+      return { text: 'ok', sessionId: 'sess-1', usage: { inputTokens: 1, outputTokens: 1 } };
+    };
+    const provider = new CursorProvider(undefined, runFn, true);
+    await provider.chat(messages, tools);
+    await provider.close();
+    await provider.chat([...messages, { role: 'assistant', content: 'ok', toolCalls: [] }, { role: 'user', content: 'next' }], tools);
+    expect(resumes).toEqual([undefined, undefined]);
   });
 
   it('with cache on, a replayed turn does not leave a later real call mid-session', async () => {
@@ -264,19 +284,27 @@ describe('CursorProvider — env and lifecycle', () => {
 describe('CursorProvider — defaultCursorRun subprocess', () => {
   it('feeds the prompt on stdin (not argv) and keeps the flag vector', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'copperhead-cursor-stub-'));
-    const stub = path.join(dir, 'stub-agent.sh');
     const argvFile = path.join(dir, 'argv.txt');
     const stdinFile = path.join(dir, 'stdin.txt');
+    const stubJs = path.join(dir, 'stub-agent.mjs');
     await writeFile(
-      stub,
-      `#!/bin/sh
-printf '%s\\n' "$@" > "${argvFile}"
-cat > "${stdinFile}"
-echo '{"type":"result","result":"from-stub","session_id":"s1"}'
+      stubJs,
+      `import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(argvFile)}, process.argv.slice(2).join('\\n'), 'utf8');
+fs.writeFileSync(${JSON.stringify(stdinFile)}, fs.readFileSync(0, 'utf8'), 'utf8');
+console.log('{"type":"result","result":"from-stub","session_id":"s1"}');
 `,
       'utf8',
     );
-    await chmod(stub, 0o755);
+
+    const isWin = process.platform === 'win32';
+    const stub = path.join(dir, isWin ? 'stub-agent.bat' : 'stub-agent.sh');
+    if (isWin) {
+      await writeFile(stub, `@echo off\nnode "${stubJs}" %*\n`, 'utf8');
+    } else {
+      await writeFile(stub, `#!/bin/sh\nnode "${stubJs}" "$@"\n`, 'utf8');
+      await chmod(stub, 0o755);
+    }
 
     const prev = process.env.COPPERHEAD_CURSOR_PATH;
     process.env.COPPERHEAD_CURSOR_PATH = stub;

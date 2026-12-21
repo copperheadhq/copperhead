@@ -5,6 +5,16 @@ import path from 'node:path';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn } from './types.js';
 
 /**
+ * Providers that speak the text tool protocol (`renderConversation` / `parseToolCalls`).
+ * Their cache entries carry the protocol's parser version: a turn cached before the
+ * fabricated-result cut (#320) can hold tool calls the model planned after a result it
+ * invented, and replaying it would dispatch them again. Bumping the version orphans only
+ * these providers' entries; keyed and codex caches are untouched.
+ */
+const TEXT_PROTOCOL_PROVIDERS = new Set(['claude-code', 'cursor']);
+const TEXT_PROTOCOL_VERSION = 2;
+
+/**
  * Wraps a provider so each turn's `(messages, tools) -> Turn` is written to disk
  * and replayed on an identical later call. This makes the pipeline cheap and
  * fast to recover: a stage that is retried after a transient failure (a timed-out
@@ -36,13 +46,30 @@ export class CachingProvider implements Provider {
      *  in the cache key so switching model on the same repo does not replay the
      *  other model's cached turns (F6). Falls back to the provider family name. */
     private readonly modelId?: string,
+    /** The compat endpoint's base URL, if any. A model id like `compat:llama-3.1-8b-instant`
+     *  is not unique across hosts (Groq, OpenRouter, etc. all serve overlapping model
+     *  ids), so the endpoint must be part of the key too, or two different hosts
+     *  serving "the same" model id would share cached turns. */
+    private readonly baseURL?: string,
   ) {
     this.name = inner.name;
   }
 
   private keyFor(messages: Msg[], tools: ToolSchema[]): string {
     return createHash('sha256')
-      .update(JSON.stringify({ model: this.modelId ?? this.name, messages, tools: tools.map((t) => t.name) }))
+      .update(
+        JSON.stringify({
+          model: this.modelId ?? this.name,
+          // Omitted rather than `?? null` when unset: a non-compat run's key
+          // must stay byte-identical to what it hashed before baseURL existed
+          // (F6/D2), or every pre-existing cache entry — not just compat ones —
+          // is orphaned on the first run after upgrade.
+          ...(this.baseURL ? { baseURL: this.baseURL } : {}),
+          ...(TEXT_PROTOCOL_PROVIDERS.has(this.name) ? { toolProtocol: TEXT_PROTOCOL_VERSION } : {}),
+          messages,
+          tools: tools.map((t) => t.name),
+        }),
+      )
       .digest('hex');
   }
 
