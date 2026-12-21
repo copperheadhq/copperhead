@@ -2,17 +2,55 @@ import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { execa } from 'execa';
 import type { Msg, Provider, Turn } from './types.js';
-import { availableTools, dispatchTool, type RunContext } from './tools.js';
+import { availableTools, dispatchToolResult, type RunContext } from './tools.js';
+import type { RefusalBlocker } from './context.js';
+export type { RefusalBlocker } from './context.js';
+import { flatten } from './envelope.js';
 import { CachingProvider } from './response-cache.js';
-import { withTimeout, TurnTimeoutError } from './recovery.js';
+import { withWatchdog, TurnTimeoutError, MAX_TURN_TIMEOUTS } from './recovery.js';
 import { buildSystemPrompt } from './prompts.js';
-import { loadConstraints, reopenDeferredAffects } from '../memory/constraints.js';
-import { loadConfig, CONFIG_DIR, type CopperheadConfig } from '../config.js';
+import { appendChangelog } from '../memory/changelog.js';
+import { loadConstraints, reopenDeferredAffects, type ConstraintRegistry } from '../memory/constraints.js';
+
+const constraintsRel = '.copperhead/constraints.json';
+
+/** Constraints the registry on disk holds beyond HEAD's, with the affects items that are not deferred. */
+async function inheritedConstraints(repoRoot: string): Promise<Array<{ key: string; openNow: string[] }>> {
+  const headText = await fileAtCommit(repoRoot, 'HEAD', constraintsRel).catch(() => null);
+  let base: ConstraintRegistry = {};
+  try {
+    base = headText ? (JSON.parse(headText) as ConstraintRegistry) : {};
+  } catch {
+    base = {};
+  }
+  const now = await loadConstraints(repoRoot);
+  const out: Array<{ key: string; openNow: string[] }> = [];
+  for (const [key, c] of Object.entries(now)) {
+    const same = Object.hasOwn(base, key) && JSON.stringify(base[key]) === JSON.stringify(c);
+    if (same) continue;
+    const deferred = new Set(c.deferred ?? []);
+    out.push({ key, openNow: (c.affects ?? []).filter((a) => !deferred.has(a)) });
+  }
+  return out;
+}
+import { isCreateProducedRepo, isEngineAuthoredSchematic } from '../kicad/fab.js';
+import {
+  loadConfig,
+  CONFIG_DIR,
+  DEFAULT_API_KEY_ENV,
+  resolveCompatSettings,
+  unknownCompatApiError,
+  isCompatModel,
+  type CompatSettings,
+  type CopperheadConfig,
+} from '../config.js';
 import { Transcript, type ExitPath, type RunStats } from './transcript.js';
 import { collectRunMeta, renderCliHeader, type RunMeta, type RunMetaInput } from './runmeta.js';
 import { plainRenderer, fmtDuration, fmtTokens, type ProgressRenderer } from './render.js';
+import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
-import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun } from '../util/git.js';
+import { markTouched } from '../capabilities/helpers.js';
+import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
 import { openspecArchive } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
@@ -21,7 +59,7 @@ import { AnthropicProvider } from './providers/anthropic.js';
 import { CodexProvider } from './providers/codex.js';
 import { ClaudeCodeProvider } from './providers/claude-code.js';
 import { CursorProvider } from './providers/cursor.js';
-import { openSynapMemory, type RunRecord, type SynapMemory } from '../memory/synap.js';
+import { renderUndispatched } from './providers/tool-protocol.js';
 
 /** What the user sees at the moment they decide whether to keep going. */
 export interface BudgetExhaustedStats {
@@ -57,6 +95,19 @@ export interface RunOptions {
   renderer?: ProgressRenderer;
   /** Caller-known run identity for the metadata block (design D2). */
   meta?: RunMetaInput;
+  /**
+   * Repo-relative files a caller changed just before the run (the create
+   * pipeline's board populate). They count as touched by the run, so its
+   * verification and sync obligations apply to them too.
+   */
+  preTouched?: string[];
+  /**
+   * The caller's own completion check for this run (a `create` stage's contract).
+   * `finish` consults it before answering "all gates satisfied", so a run is never
+   * told it is done by the tool and not done by the gate (#310). Returns null when
+   * met, else what is missing.
+   */
+  stageGate?: () => Promise<string | null>;
 }
 
 export interface RunResult {
@@ -71,9 +122,60 @@ export interface RunResult {
   stats: RunStats;
   /** Number of turns served from the on-disk response cache (5.2). */
   cacheHits: number;
+  /** A refusal's verified constraint-conflict blockers (AC-18.1); empty or absent otherwise. */
+  blockers?: RefusalBlocker[];
 }
 
-export async function makeProvider(model: string, sessionResume = false): Promise<Provider> {
+/**
+ * The endpoint part of a run's response-cache key. Only a compat run varies
+ * with its base URL (D2/AC-3.16), and its Responses API is keyed apart from
+ * Chat Completions at the same base URL (AC-3.24): a different endpoint with a
+ * different reply shape. A Chat Completions key stays byte-identical.
+ */
+export function cacheEndpointKey(model: string, compat: CompatSettings): string | undefined {
+  if (!isCompatModel(model) || !compat.baseURL) return undefined;
+  return `${compat.baseURL}${compat.api === 'responses' ? ' (responses)' : ''}`;
+}
+
+export async function makeProvider(
+  model: string,
+  sessionResume = false,
+  compat?: CompatSettings | undefined,
+): Promise<Provider> {
+  // OpenAI-compatible endpoint (Groq, OpenRouter, Gemini compat, local
+  // Ollama). An explicit `compat` prefix is the opt-in: nothing else
+  // consults baseURL, so a stray COPPERHEAD_BASE_URL cannot redirect a keyed
+  // `gpt-5` run to a third party (design D2).
+  if (isCompatModel(model)) {
+    const compatModel = model.startsWith('compat:') ? model.slice('compat:'.length) : undefined;
+    if (compatModel === '') {
+      throw new Error('compat model override cannot be empty; use "compat:<model-id>"');
+    }
+    const settings = compat ?? { apiKeyEnv: DEFAULT_API_KEY_ENV };
+    // Bare `compat` (no id) has no valid default: unlike gpt-5/claude, a
+    // compatible endpoint serves whatever models its host chooses, so there is
+    // no id that is ever correct to assume. Falling through here would build a
+    // provider that silently sends the literal string "gpt-5" (OpenAIProvider's
+    // own default) to a host that almost certainly does not serve it.
+    if (!compatModel) {
+      throw new Error(
+        settings.baseURL
+          ? `compat requires a model id; use "compat:<model-id>" (endpoint ${settings.baseURL} is configured, but has no default model)`
+          : 'compat requires a model id and an endpoint; use "compat:<model-id>" and set baseURL (COPPERHEAD_BASE_URL or .copperhead/config.json)',
+      );
+    }
+    if (!settings.baseURL) {
+      throw new Error(
+        `compat:${compatModel} requires an endpoint; set baseURL (COPPERHEAD_BASE_URL or "baseURL" in .copperhead/config.json) — without one this would silently fall back to the real OpenAI API.`,
+      );
+    }
+    if (settings.unknownApi) throw new Error(unknownCompatApiError(settings.unknownApi));
+    return new OpenAIProvider(compatModel, {
+      baseURL: settings.baseURL,
+      apiKeyEnv: settings.apiKeyEnv,
+      ...(settings.api ? { api: settings.api } : {}),
+    });
+  }
   if (model === 'codex' || model.startsWith('codex:')) {
     const codexModel = model.startsWith('codex:') ? model.slice('codex:'.length) : undefined;
     if (codexModel === '') throw new Error('codex model override cannot be empty; use "codex" or "codex:<model-id>"');
@@ -123,50 +225,19 @@ function otherProvider(current: Provider): Provider | null {
   return null;
 }
 
-async function appendChangelog(
-  repoRoot: string,
-  config: CopperheadConfig,
-  entry: { changeId: string | null; request: string; files: string[]; verification: string },
-): Promise<void> {
-  const p = path.join(repoRoot, config.docs, 'CHANGELOG.md');
-  const date = new Date().toISOString().slice(0, 10);
-  const block = [
-    ``,
-    `## ${date} — ${entry.request}`,
-    ``,
-    `- Change: ${entry.changeId ?? 'n/a'}`,
-    `- Files: ${entry.files.join(', ') || '(none)'}`,
-    `- Verification: ${entry.verification}`,
-  ].join('\n');
-  let text: string;
-  try {
-    text = await readFile(p, 'utf8');
-  } catch {
-    text = '# Design changelog\n\nAppend-only, newest first. One entry per committed copperhead run.\n';
-  }
-  // newest first: insert right after the header block (first blank line after content start)
-  const lines = text.split('\n');
-  let insertAt = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.startsWith('## ')) {
-      insertAt = i;
-      break;
-    }
-  }
-  lines.splice(insertAt, 0, ...block.split('\n').slice(1), '');
-  await writeFile(p, lines.join('\n'), 'utf8');
+/**
+ * True once `max` repairs have failed. A cycle is counted only for a failed repair
+ * (`countRepairCycle`), so the limit is reached on the `max`-th failure, not one
+ * after it; a limit of 0 allows no failed repair at all.
+ */
+export function repairBudgetExhausted(used: number, max: number): boolean {
+  return used >= Math.max(max, 1);
 }
 
-/**
- * Owns the Synap session for one run. The bridge is a subprocess, so the
- * shutdown in `finally` is what lets the CLI exit; without it the process
- * hangs after a successful run.
- */
 export async function runAgentLoop(opts: RunOptions): Promise<RunResult> {
-  const memory = await openSynapMemory({ repoRoot: opts.repoRoot, log: opts.log });
   const providers = new Set<Provider>();
   try {
-    return await runWithMemory(opts, memory, providers);
+    return await runWithProviders(opts, providers);
   } finally {
     for (const provider of providers) {
       try {
@@ -175,15 +246,10 @@ export async function runAgentLoop(opts: RunOptions): Promise<RunResult> {
         opts.log?.(`warning: ${provider.name} provider cleanup failed (${(err as Error).message})`);
       }
     }
-    await memory?.close();
   }
 }
 
-async function runWithMemory(
-  opts: RunOptions,
-  memory: SynapMemory | null,
-  providers: Set<Provider>,
-): Promise<RunResult> {
+async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Promise<RunResult> {
   const r = opts.renderer ?? plainRenderer(opts.log ?? ((l: string) => console.log(l)));
   const log = (l: string): void => r.log(l);
   const repoRoot = opts.repoRoot;
@@ -195,11 +261,28 @@ async function runWithMemory(
 
   const transcript = new Transcript(repoRoot);
   await transcript.init();
+  // Legibility gates finish only where copperhead authored the sheet; a
+  // hand-drawn repo gets findings as information, never as a wedge (C6).
+  // Both conditions matter: the create-origin marker scopes the gate to repos
+  // this tool produced, and the generator stamp scopes it to sheets copperhead
+  // still owns. A human taking the sheet over in KiCad re-saves it under
+  // KiCad's generator, and from then on the gate must not defend a drawing
+  // the engine can no longer regenerate. A create repo whose schematic is not
+  // yet scaffolded keeps the gate: the sheet stage 4 will produce is
+  // copperhead-authored by construction.
+  let gateLegibility = isCreateProducedRepo(config);
+  if (gateLegibility && config.schematic) {
+    try {
+      gateLegibility = isEngineAuthoredSchematic(await readFile(path.join(repoRoot, config.schematic), 'utf8'));
+    } catch {
+      // schematic configured but absent (pre-scaffold): keep the gate
+    }
+  }
   const ctx: RunContext = {
     repoRoot,
     config,
     transcript,
-    ledger: new ObligationsLedger(),
+    ledger: new ObligationsLedger(gateLegibility),
     runId: path.basename(transcript.dir),
     interactive: opts.interactive ?? false,
     confirm: opts.confirm ?? (async () => true),
@@ -209,22 +292,61 @@ async function runWithMemory(
     filesTouched: new Set(),
     decisions: [],
     lastErc: null,
+    lastLegibility: null,
+    lastScore: null,
     lastDrc: null,
+    boardAtStart: null,
     repairCycles: 0,
     finishRequest: null,
+    ...(opts.stageGate ? { stageGate: opts.stageGate } : {}),
   };
+  if (config.board) {
+    try {
+      ctx.boardAtStart = await readFile(path.join(repoRoot, config.board), 'utf8');
+    } catch {
+      // no board yet: nothing to compare unrouted connections against
+    }
+  }
+  for (const f of opts.preTouched ?? []) markTouched(ctx, f);
+  // A restored constraint registry (a create retry resuming a draft, AC-18.14)
+  // holds constraints an earlier attempt recorded, whose revisit obligations died
+  // with that attempt's ledger. Reopen them from the registry's diff against HEAD,
+  // as record_constraint would have, so finish cannot pass over them unchecked.
+  if ((opts.preTouched ?? []).includes(constraintsRel)) {
+    const inherited = await inheritedConstraints(repoRoot);
+    for (const { key, openNow } of inherited) {
+      ctx.ledger.onConstraintChange(key, openNow);
+      ctx.ledger.clear('constraint-dual-write', key);
+    }
+    if (inherited.length) {
+      await transcript.event('inherited-constraints', { keys: inherited.map((c) => c.key) });
+      log(`re-opened revisit obligations for ${inherited.length} inherited constraint(s): ${inherited.map((c) => c.key).join(', ')}`);
+    }
+  }
 
   // Session resume for claude-code / cursor is only correct when the response
   // cache is off: the cache replays turns a resumed session never saw. So enable
   // it only when the env flag is set AND config.llmCache is disabled — the same
   // condition under which we skip the CachingProvider wrap below.
   const sessionResume = process.env.COPPERHEAD_CC_SESSION_RESUME === '1' && !config.llmCache;
-  let provider = opts.provider ?? (await makeProvider(opts.model, sessionResume));
+  const compatSettings = resolveCompatSettings(config);
+  let provider = opts.provider ?? (await makeProvider(opts.model, sessionResume, compatSettings));
   // Cache every turn's response so a retried/restarted stage replays what it
   // already paid for instead of re-calling the model (repo-scoped, cross-run).
   // Skip an injected provider (tests drive scripted providers directly).
   if (config.llmCache && !opts.provider) {
-    provider = new CachingProvider(provider, path.join(repoRoot, CONFIG_DIR, 'llm-cache'), log, opts.model);
+    // Mirrors makeProvider's own gate above (D2/AC-3.16): COPPERHEAD_BASE_URL
+    // is consulted only for the explicit `compat:` route, so a gpt-5/claude
+    // run's cache key must not vary with a variable that run never reads —
+    // otherwise every non-compat cache entry gets orphaned each time the
+    // endpoint used for compat testing changes.
+    provider = new CachingProvider(
+      provider,
+      path.join(repoRoot, CONFIG_DIR, 'llm-cache'),
+      log,
+      opts.model,
+      cacheEndpointKey(opts.model, compatSettings),
+    );
   }
   providers.add(provider);
   // Held separately from `provider` (which is reassigned on failover) so the
@@ -247,7 +369,7 @@ async function runWithMemory(
     interactive: opts.interactive ?? false,
     input: opts.meta,
   });
-  for (const line of renderCliHeader(meta)) log(line);
+  for (const line of styleHeaderLines(renderCliHeader(meta))) log(line);
   // Revisit obligations deferred while their artifact didn't exist re-open now
   // if it does (must run before loadConstraints so the prompt sees the updated
   // registry). They land in this run's fresh ledger, so finish gates on them.
@@ -271,54 +393,36 @@ async function runWithMemory(
       ...reopened.map((r) => `- ${r.key} affects ${r.item}`),
     ].join('\n');
   }
-  // Cross-run memory is appended after the repo's own docs and constraints so
-  // that the in-repo sources of truth are what the model reads first.
-  const recalled = memory ? await memory.recall(opts.request) : null;
-  if (recalled) {
-    await transcript.event('synap-recall', { chars: recalled.length });
-    log('recalled prior context from Synap memory');
-  }
-  const system = recalled ? `${basePrompt}\n\n${recalled}` : basePrompt;
   const messages: Msg[] = [
-    { role: 'system', content: system },
+    { role: 'system', content: basePrompt },
     { role: 'user', content: opts.stagePrompt ? `${opts.stagePrompt}\n\nRequest: ${opts.request}` : opts.request },
   ];
   await transcript.event('run-start', meta);
 
-  /**
-   * A memory write that fails is reported rather than swallowed, but it does
-   * not change the run's outcome: discarding a verified commit because a
-   * third-party write failed would be the worse trade.
-   */
-  const remember = async (run: RunRecord): Promise<void> => {
-    if (!memory) return;
-    try {
-      await memory.record(run);
-      await transcript.event('synap-record', { outcome: run.outcome });
-    } catch (err) {
-      const message = (err as Error).message;
-      log(`warning: Synap memory write failed (${message}); this run was not recorded`);
-      await transcript.event('synap-record-failed', { error: message });
-    }
-  };
-
   let tokensIn = 0;
   let tokensOut = 0;
+  // Undefined until a provider reports its cache use; see RunStats.
+  let cachedTokensIn: number | undefined;
+  let cacheWriteTokensIn: number | undefined;
   let turnsUsed = 0;
-  const perTurn: { turn: number; in: number; out: number }[] = [];
+  const perTurn: RunStats['perTurn'] = [];
   let plan: string | null = null;
   let nudges = 0;
   let turnTimeouts = 0;
-  const maxTurnTimeouts = 3;
+  const maxTurnTimeouts = MAX_TURN_TIMEOUTS;
 
+  let budget = maxTurns;
   const stats = (exitPath: ExitPath): RunStats => ({
     exitPath,
     turnsUsed,
     maxTurns,
+    budget,
     repairCyclesUsed: ctx.repairCycles,
     maxRepairCycles: config.maxRepairCycles,
     tokensIn,
     tokensOut,
+    ...(cachedTokensIn !== undefined ? { cachedTokensIn } : {}),
+    ...(cacheWriteTokensIn !== undefined ? { cacheWriteTokensIn } : {}),
     perTurn,
     durationMs: Date.now() - startMs,
   });
@@ -359,6 +463,8 @@ async function runWithMemory(
       filesTouched: [...ctx.filesTouched],
       ercResult: ctx.lastErc ? (ctx.lastErc.ok ? 'clean' : `${ctx.lastErc.violations.length} violations`) : null,
       drcResult: ctx.lastDrc ? (ctx.lastDrc.ok ? 'clean' : `${ctx.lastDrc.violations.length} violations`) : null,
+      legibilityResult: ctx.lastLegibility ? `${ctx.lastLegibility.error} error, ${ctx.lastLegibility.advisory} advisory` : null,
+      scoreResult: ctx.lastScore !== null ? `${ctx.lastScore}/100` : null,
       decisions: ctx.decisions,
       tokensIn,
       tokensOut,
@@ -394,7 +500,6 @@ async function runWithMemory(
     };
   };
 
-  let budget = maxTurns;
   for (let turn = 0; ; turn++) {
     if (turn >= budget) {
       // Budget exhausted. In an attended run this is a user decision made with
@@ -423,13 +528,6 @@ async function runWithMemory(
       await transcript.event('budget-extended', { extraTurns: extra, budget, ...exhaustStats });
       log(`turn budget extended by ${extra} (now ${budget})`);
     }
-    // Advertise EVERY tool each turn; dispatchTool enforces the edit-unlock gate
-    // live at call time. Hiding locked edit tools from the turn catalog meant a
-    // model that unlocked (validate_change) and edited in the SAME reply had its
-    // edit silently dropped in parsing — the call named a tool the turn had not
-    // advertised, so it was treated as prose, executed nothing, and returned no
-    // error. The model then "verified" against an unchanged file (an empty
-    // schematic even passes ERC) and finished believing it had succeeded.
     // Structural lock (SPEC.md §1.3 invariant 1): the edit tools stay OUT of the
     // advertised list until a proposal validates (`editsUnlocked`), so the model
     // is gated by omission, not by prompt text. `dispatchTool` re-checks the same
@@ -438,6 +536,11 @@ async function runWithMemory(
     // the edit tools. (Earlier this advertised every tool to let a same-turn
     // propose→validate→edit batch through, but that traded the spec's structural
     // guarantee for one saved turn — not worth it.)
+    // The cost lands on the text-protocol providers: the catalog is fixed for the
+    // whole reply, so a write after validate_change in that reply cannot parse as a
+    // call. It is not silent: the reply's undispatched calls are named to the model
+    // after the results (#306), and a finish in that reply is held back (#296), so a
+    // run cannot finish on a write that never happened.
     const tools = availableTools(ctx).map((t) => t.schema);
     r.turnStart(turn + 1, maxTurns, tokensIn, tokensOut);
     r.status('thinking');
@@ -458,28 +561,56 @@ async function runWithMemory(
         : null;
     heartbeat?.unref?.();
     try {
+      // Inactivity watchdog plus hard cap: every onStream call is progress and
+      // restarts the idle deadline, so a turn that legitimately runs past
+      // turnTimeoutMs survives while it keeps producing output. A provider that
+      // never streams gets turnTimeoutMs as a whole-turn deadline, as before.
       res = await withRetry(
         () =>
-          withTimeout(
-            () => provider.chat(messages, tools, { onStream: (chars) => (streamedChars = chars) }),
-            config.turnTimeoutMs,
-            () => provider.close?.(),
+          withWatchdog(
+            (activity) =>
+              provider.chat(messages, tools, {
+                onStream: (chars) => {
+                  streamedChars = chars;
+                  activity();
+                },
+              }),
+            { idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.() },
           ),
-        { onRetry: (attempt) => log(`rate limited; retry ${attempt}`) },
+        // A 429's retry-after is honoured here, between watched attempts, so
+        // the wait never counts against turnTimeoutMs (AC-3.25).
+        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
       );
     } catch (err) {
+      if (err instanceof TurnTimeoutError && err.kind === 'max') {
+        // Still producing output at the hard cap: the turn is too large, not
+        // hung. Resending the identical request would stream just as long and
+        // hit the cap again, so fail now with a reason that says so; the create
+        // pipeline hands it to the diagnosis, which can split the work.
+        await transcript.event('turn-timeout', { kind: 'max', ms: err.ms, streamedChars });
+        return fail(
+          `a single provider turn was still producing output after ${fmtDuration(err.ms)} (turnMaxMs) and was stopped — ` +
+            'the turn is too large, not hung; split the work into smaller steps, or raise turnMaxMs',
+          'provider-error',
+        );
+      }
       if (err instanceof TurnTimeoutError) {
-        // A hung provider turn: the watchdog aborted the in-flight call and tore
-        // down its subprocess. Retry the same turn a bounded number of times
-        // before giving up, so a transient hang self-heals instead of stalling
-        // the run forever.
+        // A hung provider turn: no response or progress for turnTimeoutMs. The
+        // watchdog aborted the in-flight call and tore down its subprocess.
+        // Retry the same turn a bounded number of times before giving up, so a
+        // transient hang self-heals instead of stalling the run forever.
         if (turnTimeouts++ < maxTurnTimeouts) {
-          log(`turn exceeded ${config.turnTimeoutMs}ms; aborted the hung call and retrying (${turnTimeouts}/${maxTurnTimeouts})`);
-          await transcript.event('turn-timeout', { ms: config.turnTimeoutMs, attempt: turnTimeouts });
+          log(
+            `turn went ${fmtDuration(err.ms)} without a response or progress (turnTimeoutMs); aborted the hung call and retrying (${turnTimeouts}/${maxTurnTimeouts})`,
+          );
+          await transcript.event('turn-timeout', { kind: 'idle', ms: err.ms, attempt: turnTimeouts });
           turn--;
           continue;
         }
-        return fail(`provider turns timed out ${turnTimeouts}× (>${config.turnTimeoutMs}ms each)`, 'provider-error');
+        return fail(
+          `provider turns timed out ${turnTimeouts}× (no response or progress for ${fmtDuration(err.ms)} each)`,
+          'provider-error',
+        );
       }
       if (isRateLimit(err)) {
         const fallback = otherProvider(provider);
@@ -522,8 +653,20 @@ async function runWithMemory(
     turnTimeouts = 0;
     tokensIn += res.usage.inputTokens;
     tokensOut += res.usage.outputTokens;
-    perTurn.push({ turn: turn + 1, in: res.usage.inputTokens, out: res.usage.outputTokens });
+    const { cachedInputTokens: cached, cacheWriteTokens: written } = res.usage;
+    if (cached !== undefined) cachedTokensIn = (cachedTokensIn ?? 0) + cached;
+    if (written !== undefined) cacheWriteTokensIn = (cacheWriteTokensIn ?? 0) + written;
+    perTurn.push({
+      turn: turn + 1,
+      in: res.usage.inputTokens,
+      out: res.usage.outputTokens,
+      ...(cached !== undefined ? { cached } : {}),
+      ...(written !== undefined ? { written } : {}),
+    });
     await transcript.event('assistant', { text: res.text, toolCalls: res.toolCalls });
+    // #320: the provider cut a reply that invented its own tool results. Keep the cut
+    // text: it is the evidence a reader needs to see what the model believed.
+    if (res.notice) await transcript.event('fabricated-results', { notice: res.notice, discarded: res.discarded ?? null });
 
     if (res.text) {
       if (!plan) plan = res.text;
@@ -548,13 +691,82 @@ async function runWithMemory(
     nudges = 0;
 
     for (const call of res.toolCalls) {
-      const result = await dispatchTool(ctx, call.name, call.args);
-      await transcript.event('tool', { name: call.name, args: call.args, result });
-      r.toolResult(call.name, result.split('\n')[0] ?? '');
+      // An accepted finish ends the run on the checks it just passed: a call
+      // after it in the same reply would change the board or sheet those checks
+      // saw, and nothing re-checks before the commit, so it is answered, not run.
+      if (ctx.finishRequest) {
+        const result = 'not run: finish was already accepted earlier in this reply, so the run ended there';
+        await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+        messages.push({ role: 'tool', toolCallId: call.id, content: result });
+        continue;
+      }
+      // #296: a finish in a reply that left calls undispatched (a write_file still
+      // locked when the turn began, a call a brace short, a call an output cap cut
+      // off) would end the run on work
+      // that never happened: the gates pass vacuously over an unchanged tree and the
+      // run commits "done", while the note naming those calls would only reach a
+      // model that has already stopped. So that finish is answered, not run, and
+      // the model reads the note first. Nothing new is dispatched; the lock stands.
+      if (call.name === 'finish' && res.undispatched) {
+        const u = res.undispatched;
+        const names = [...new Set([...u.unavailable, ...u.malformed, ...(u.truncated ?? [])])];
+        if (names.length) {
+          const result =
+            `not run: finish was held back because ${names.map((n) => `"${n}"`).join(', ')} in this reply did not run, ` +
+            'so the run would have ended on work that never happened. Read the note after these results, send those calls ' +
+            'again if they are still needed, then call finish in a later reply.';
+          await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+          r.toolResult(call.name, `held back: ${names.join(', ')} did not run in this reply`, false);
+          messages.push({ role: 'tool', toolCallId: call.id, content: result });
+          continue;
+        }
+      }
+      // #606: a refusal after a validate_change in this same reply unlocked tools
+      // was written against the tool list the reply began with, which lacked them
+      // (the gated tools: export_outputs, the drafts, the edits). "The catalog has
+      // no export tool" is then stale, not a blocker. So it is answered, not run,
+      // naming the tools that appeared, and the model looks again in a later reply.
+      // A done is not held: its own gates check the work it claims.
+      if (call.name === 'finish' && call.args.outcome === 'refuse') {
+        const advertised = new Set(tools.map((t) => t.name));
+        const appeared = availableTools(ctx)
+          .map((t) => t.name)
+          .filter((name) => !advertised.has(name));
+        if (appeared.length) {
+          const result =
+            `not run: this refusal was written before validate_change in this reply unlocked ${appeared.map((n) => `"${n}"`).join(', ')}, ` +
+            'which were not among your tools when you wrote it. Look at the tools you have now, and refuse again in a later reply ' +
+            'if the change still cannot be done.';
+          await transcript.event('tool-not-run', { name: call.name, args: call.args, result });
+          r.toolResult(call.name, `held back: written before ${appeared.join(', ')} unlocked`, false);
+          messages.push({ role: 'tool', toolCallId: call.id, content: result });
+          continue;
+        }
+      }
+      const envelope = await dispatchToolResult(ctx, call.name, call.args, { provider });
+      const result = flatten(envelope);
+      await transcript.event('tool', { name: call.name, args: call.args, result, envelope });
+      r.toolResult(call.name, envelope.summary, envelope.ok, envelope.viewHint);
       messages.push({ role: 'tool', toolCallId: call.id, content: result });
     }
+    // After the real results, so the model reads them first and then learns which
+    // of its own "results" to disregard (a tool-less turn got this as its nudge).
+    if (res.notice) messages.push({ role: 'user', content: res.notice });
+    // #306: calls written next to the ones that ran but never dispatched (a locked
+    // edit tool, a brace short). Checked against the catalog as it is NOW, since a
+    // validate_change in this same reply may have just unlocked them.
+    if (res.undispatched) {
+      const available = new Set(availableTools(ctx).map((t) => t.name));
+      await transcript.event('undispatched-calls', { ...res.undispatched });
+      messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
+    }
 
-    if (ctx.repairCycles > config.maxRepairCycles) {
+    // Not when this same turn went on to finish: a finish done is approved only
+    // after the checks passed, and nothing after it in the turn runs, so its
+    // violations do not persist, whatever the count reached on the way (a
+    // batched turn: a failed repair, a fix, a clean check, finish). A refusal
+    // restores the snapshot either way, and keeps the budget it cites (AC-3.4).
+    if (!ctx.finishRequest && repairBudgetExhausted(ctx.repairCycles, config.maxRepairCycles)) {
       return fail(`repair cycles exhausted (${config.maxRepairCycles}); violations persist`, 'repair-cycles-exhausted');
     }
 
@@ -568,14 +780,28 @@ async function runWithMemory(
     }
 
     if (ctx.finishRequest) {
-      const { outcome, summary } = ctx.finishRequest;
+      const { outcome, summary, blockers = [], unverifiedBlockers = [] } = ctx.finishRequest;
       const files = [...ctx.filesTouched];
       if (outcome === 'refuse') {
+        const listed = [
+          ...blockers.map((b) => ({ ...b, verified: true })),
+          ...unverifiedBlockers.map((b) => ({ ...b, verified: false })),
+        ];
+        await transcript.event('run-refused', { summary, blockers: listed });
+        // A refusal that already drafted something (a BOM, a spec) keeps that work
+        // exactly as a failed run does (AC-18.3), so a retry can continue the draft
+        // instead of re-deriving it; a run that touched nothing leaves no entry.
+        // Keyed on what this run touched, not on a dirty tree: a clean refusal on a
+        // tree that was already dirty must not stash the user's own changes.
+        const preserved = ctx.filesTouched.size ? await preserveFailedRun(repoRoot, ctx.runId) : null;
+        if (preserved) await transcript.event('work-preserved', { stash: preserved });
         await restore(repoRoot, snap);
-        await transcript.event('run-refused', { summary });
         const runStats = stats('refused');
         await transcript.event('run-end', runStats);
-        await transcript.writeSummary({
+        const blockerLines = listed.map(
+          (b) => `- [${b.verified ? 'verified' : 'unverified claim'}] ${b.kind} \`${b.constraint}\`: required ${b.required}; found ${b.found}`,
+        );
+        const summaryPath = await transcript.writeSummary({
           request: opts.request,
           changeId: ctx.changeId,
           plan,
@@ -587,22 +813,18 @@ async function runWithMemory(
           tokensOut,
           outcome: 'aborted',
           openObligations: null,
-          detail: `REFUSED: ${summary}`,
+          detail: blockerLines.length ? `REFUSED: ${summary}\n\nBlockers:\n${blockerLines.join('\n')}` : `REFUSED: ${summary}`,
           env: meta,
           stats: runStats,
         });
-        // Refusals are the most valuable thing to remember: they encode a budget
-        // or constraint that this user's designs keep running into.
-        await remember({
-          request: opts.request,
-          outcome: 'refused',
-          summary,
-          changeId: ctx.changeId,
-          filesTouched: [],
-          decisions: ctx.decisions,
-          verification: 'n/a (refused before verification)',
-        });
         log(`refused: ${summary}`);
+        if (preserved) {
+          log(
+            `refused work preserved: git stash entry "copperhead failed run ${ctx.runId}" (${preserved.slice(0, 10)}); recover with \`git stash apply\`, discard with \`git stash drop\``,
+          );
+        }
+        log(`transcript: ${transcript.jsonlPath}`);
+        log(`summary: ${summaryPath}`);
         r.finish(outcomeLine(runStats));
         return {
           outcome: 'refused',
@@ -613,6 +835,7 @@ async function runWithMemory(
           commit: null,
           stats: runStats,
           cacheHits: cacheHits(),
+          blockers,
         };
       }
 
@@ -720,6 +943,8 @@ async function runWithMemory(
         filesTouched: files,
         ercResult: ctx.lastErc ? (ctx.lastErc.ok ? 'clean' : 'FAILING') : 'not run',
         drcResult: ctx.lastDrc ? (ctx.lastDrc.ok ? 'clean' : 'FAILING') : 'not run',
+        legibilityResult: ctx.lastLegibility ? `${ctx.lastLegibility.error} error, ${ctx.lastLegibility.advisory} advisory` : null,
+        scoreResult: ctx.lastScore !== null ? `${ctx.lastScore}/100` : null,
         decisions: ctx.decisions,
         tokensIn,
         tokensOut,
@@ -727,15 +952,6 @@ async function runWithMemory(
         openObligations: null,
         env: meta,
         stats: runStats,
-      });
-      await remember({
-        request: opts.request,
-        outcome: 'success',
-        summary,
-        changeId: ctx.changeId,
-        filesTouched: files,
-        decisions: ctx.decisions,
-        verification,
       });
       log(`committed ${commit.slice(0, 10)} (${files.length} file(s))`);
       r.finish(outcomeLine(runStats, `committed ${commit.slice(0, 10)}`));

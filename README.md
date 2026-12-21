@@ -1,14 +1,18 @@
 <p align="center">
-  <a href="https://copperhead.sh"><img src="https://raw.githubusercontent.com/chouhanindustries/copperhead/main/docs/branding/lockup-transparent.png" alt="copperhead" width="440"></a>
+  <a href="https://copperhead.sh"><img src="https://raw.githubusercontent.com/copperheadhq/copperhead/main/docs/branding/lockup-transparent.png" alt="copperhead" width="440"></a>
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/copperhead"><img src="https://img.shields.io/npm/v/copperhead?color=b87333" alt="npm"></a>
-  <a href="https://github.com/chouhanindustries/copperhead/actions/workflows/ci.yml"><img src="https://github.com/chouhanindustries/copperhead/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/copperheadhq/copperhead/actions/workflows/ci.yml"><img src="https://github.com/copperheadhq/copperhead/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/npm/l/copperhead?color=15181c" alt="license"></a>
 </p>
 
 **Cursor for circuit boards.** An AI agent that designs, documents, and validates real PCBs from a prompt, working directly on existing KiCad repositories.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/copperheadhq/copperhead/main/assets/copperhead.gif" alt="copperhead agent shell demo" width="720">
+</p>
 
 > **Status: early.** Phase 1 is implemented and the CLI runs. The [technical specification](openspec/specs/SPEC.md) is the source of truth; expect the surface to move before 1.0.
 
@@ -25,23 +29,65 @@ It reads and edits real `.kicad_sch` / `.kicad_pcb` files (s-expression text), m
 
 ## Install
 
+> [!TIP]
+> **Most users should not install copperhead by hand.** If you are working inside an AI coding assistant (like Claude Code, Cursor, or Codex), you can install and configure copperhead automatically for your repository by pasting this single line:
+> ```text
+> Install copperhead for this repo using https://raw.githubusercontent.com/copperheadhq/copperhead/main/agent-install-prompt.md
+> ```
+
+If you prefer to install manually:
+
 ```bash
 npm install -g copperhead   # or: npx copperhead check
 ```
 
+### Bootstrap script (macOS and Linux)
+
+Prefer a one-command setup? [`install.sh`](install.sh) checks the prerequisites below, installs copperhead (globally via npm, or built from source when run inside a checkout), and verifies the result with `copperhead doctor`:
+
+```bash
+./install.sh                # interactive: asks before installing anything
+./install.sh --yes          # assume yes to the install prompts
+./install.sh --check-only   # report what is missing, install nothing
+```
+
+The script is conservative by design: it never runs `sudo` and never edits shell config; whenever it cannot act safely on its own it prints the exact command for you to run instead. Rerunning is safe: on a ready machine it installs nothing and exits 0.
+
 ### Requirements
 
 - Node.js ≥ 20
-- [KiCad](https://www.kicad.org/) ≥ 8 with `kicad-cli` on PATH
+- [KiCad](https://www.kicad.org/) ≥ 8 with `kicad-cli` on PATH (on Windows and macOS, copperhead also searches standard installation directories automatically; override with `COPPERHEAD_KICAD_CLI`)
 - One model backend: a locally installed, ChatGPT-authenticated [Codex CLI](https://learn.chatgpt.com/docs/codex/cli), a logged-in [Cursor Agent CLI](#saved-login-cursor-agent) (`agent login`), logged-in Claude Code (see [Saved login](#saved-login-claude-code)), or `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` in the environment. `check` never calls an LLM.
+- Optional, for routing the boards `create` drafts: KiCad 9 or later (its bundled Python carries the `pcbnew` the router exports and imports through), a Java runtime (25 or later for Freerouting 2.6) and the [Freerouting](https://github.com/freerouting/freerouting/releases) jar. See [Board routing](#board-routing-optional).
+
+### Board routing (optional)
+
+`create` places the parts, then hands routing to an external autorouter: copperhead never routes by itself and never has the model hand-write tracks. It exports the placed board through KiCad's own `pcbnew` (the Python that ships with KiCad), runs Freerouting headless on a scratch copy, and splices only the new tracks and vias into your board, after DRC passes. In a `do` run, the agent can call `auto_route` after moving parts.
+
+1. Use KiCad 9 or later. Routing runs KiCad's own Python, found beside `kicad-cli` (set `COPPERHEAD_KICAD_PYTHON` to point at it elsewhere; on Linux, also install your distribution's `python3-pcbnew` package). Its `pcbnew` must be the same KiCad release as `kicad-cli`. On KiCad 9, whose `kicad-cli` cannot refill copper pours, copperhead refills them through the same Python.
+2. Install the Java runtime your Freerouting release needs: Java 25 or later for Freerouting 2.6 (for example [Eclipse Temurin](https://adoptium.net/)). Put it on PATH or set `JAVA_HOME`; `copperhead doctor` says if the Java it finds is too old for your jar.
+3. Download a Freerouting release jar and point copperhead at it, in `.copperhead/config.json`:
+
+   ```json
+   { "router": { "freeroutingJar": "/path/to/freerouting-2.6.0.jar" } }
+   ```
+
+   or with `COPPERHEAD_FREEROUTING_JAR`. A leading `~` is your home directory. Optional keys: `threads` (default 1), `maxPasses` (20), `timeoutSec` (1800), `groundVias` (true), `groundViaPitchMm` (from the board's area), `powerWidths` (true).
+4. Run `copperhead doctor`: the `router` line says whether KiCad's pcbnew, Java and the jar were found.
+
+Routing is optional. Without a router, `create` still finishes the layout draft, leaves the connections as ratsnest, and says so in `docs/LAYOUT.md` under Draft quality. Freerouting is GPL-3.0: copperhead runs it as a separate program you install and never downloads, bundles or links it. Freerouting sends usage analytics by default; copperhead turns its telemetry and analytics off on every run, and routing works with no network. Track widths and clearances come from your project's net classes, and a width budget recorded for named nets must be met by their net class before the router runs. Differential pairs are routed but not length-tuned.
 
 ## Quick start
 
 In an existing KiCad repository:
 
 ```bash
-export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY; optional: with no key, `copperhead` offers a model picker
 copperhead init                # scaffold docs/ from the schematic; idempotent
+copperhead                     # interactive agent shell (Claude Code–style REPL)
+copperhead demo --tour          # what the agent does (no LLM)
+copperhead demo --model cursor # full USB-C breakout create pipeline
+# or one-shot:
 copperhead do "add reverse-polarity protection on VIN"
 copperhead check               # ERC + DRC + doc drift; no LLM, CI-safe
 ```
@@ -87,15 +133,22 @@ Spec-gated in, verification-gated out: the design can't drift from its requireme
 ```text
 copperhead init [--path hardware/]   # scaffold docs/ from an existing schematic; idempotent
 copperhead do "<change request>"     # the core loop: propose, edit, verify, propagate, commit
+copperhead skill list                # registered skills (no LLM)
+copperhead skill run generate-report # read-only design report (needs a model)
 copperhead check                     # ERC + DRC + doc-drift + spec validation; no LLM calls (alias: verify)
+copperhead explain U1                # look up a refdes, net, or pin from the schematic and docs; no LLM
+copperhead doctor                    # env preflight: node, kicad-cli, git, openspec, provider credential, router (optional); no LLM/network
 copperhead sync [--dry-run]          # verify the whole design state, resolve drift
 copperhead create --brief brief.md   # brief → full output package
 copperhead export bom --supplier jlcpcb   # supplier-ready ordering file from docs/BOM.md
+copperhead mcp                       # EXPERIMENTAL: serve the gated pipeline to MCP hosts over stdio
 ```
 
-Global flags: `--repo <path>` (default: cwd) and `--json` for machine-readable output. `do` and `create` take `--model` and `--interactive`; `do` also takes `--dry-run`, `--max-turns`, and `--allow-dirty`.
+Global flags: `--repo <path>` (default: cwd) and `--json` for machine-readable output. `--model` is available on `do`, `sync`, `create`, `skill run`, and `doctor`; `--interactive` only on `do` and `create`; `do` also takes `--dry-run`, `--max-turns`, and `--allow-dirty`.
 
-`--model` accepts `gpt-5` (OpenAI), `claude` / `claude-<id>` (Anthropic API), `claude-code` / `claude-code:<id>` (Claude Code, saved login), `cursor` / `cursor:<id>` (Cursor Agent CLI, saved login), and `codex` / `codex:<id>` (Codex CLI, saved login). Routing is by prefix; `claude-code` is matched before the `claude` prefix.
+`copperhead create` still uses its own hardcoded stages; those are not yet skills.
+
+`--model` accepts `gpt-5` (OpenAI), `claude` / `claude-<id>` (Anthropic API), `claude-code` / `claude-code:<id>` (Claude Code, saved login), `cursor` / `cursor:<id>` (Cursor Agent CLI, saved login), and `codex` / `codex:<id>` (Codex CLI, saved login). Routing is by prefix; `claude-code` is matched before the `claude` prefix. `compat:<id>` targets any OpenAI-compatible endpoint (Groq, OpenRouter, Gemini, or a local Ollama) via `COPPERHEAD_BASE_URL` and `COPPERHEAD_API_KEY_ENV` - worked examples for each in [`.env.example`](.env.example) and the [configuration reference](https://docs.copperhead.sh/reference/configuration/#model-selection).
 
 ### Saved login (Cursor Agent)
 
@@ -140,9 +193,42 @@ copperhead export bom --supplier mouser --spares 15     # Mouser cart CSV, 15% s
 
 Nothing is a black box: decisions land in an append-only `docs/DECISIONS.md`, every run writes a human-readable summary next to its transcript, and a per-run `docs/CHANGELOG.md` narrates the design history.
 
+## MCP server (experimental)
+
+Coding agents are already pointed at KiCad repos through generic file tools, which
+means a host agent can rewrite a `.kicad_sch` with no spec gate, no verification,
+and no rollback. `copperhead mcp` closes that: it serves the gated pipeline to any
+MCP host as five opaque, outcome-level tools — `copperhead_check`, `copperhead_do`,
+`copperhead_sync`, `copperhead_init`, `copperhead_doctor` — and nothing finer. There is no file-edit
+tool, no raw KiCad tool, and no partial-loop tool to reach around, so a host agent
+cannot skip spec-gating or verification by any sequence of calls.
+
+```jsonc
+// .mcp.json
+{
+  "mcpServers": {
+    "copperhead": {
+      "command": "copperhead",
+      "args": ["mcp", "--repo", "/absolute/path/to/your/kicad/project"]
+    }
+  }
+}
+```
+
+> **The surface is experimental and unstable.** It declares a `0.` protocol major:
+> tool names, inputs, and result shapes may change in any release, and there is no
+> registry listing until the stabilization criteria are met. Host configuration for
+> Claude Code and generic stdio hosts, the companion skill, the Codex gap, and those
+> criteria are all in [`integrations/`](integrations/README.md).
+
+`copperhead_check`, `copperhead_init` and `copperhead_doctor` need no credential; `copperhead_do` and
+`copperhead_sync` with `resolve: true` refuse with a typed error naming the missing
+environment variable. The server opens no network transport of its own — stdio only,
+and LLM calls happen exactly where the CLI already makes them.
+
 ## What it is not
 
-- **Not an autorouter.** Routing stays human or delegated; copperhead produces the DRC-clean draft that layout tools optimize from.
+- **Not an autorouter.** Routing stays human or delegated: `create` delegates it to an external router you install (see [Board routing](#board-routing-optional)), and copperhead produces the DRC-clean draft that layout tools optimize from.
 - **Not a new editor.** No walled garden; your KiCad install remains the editor.
 - **Not the engineer of record.** A human signs off; the agent never claims a design is fab-ready beyond "ERC/DRC clean".
 
@@ -175,7 +261,7 @@ Honest read of where the current release stands, so you can calibrate before poi
 
 ## Open source
 
-The entire tool (agent core, prompts, tools) is public under Apache-2.0, built on an open stack (KiCad, kicad-cli, [OpenSpec](https://github.com/Fission-AI/OpenSpec)). Everything it produces is plain markdown and JSON in your own repo: no proprietary formats, no lock-in. This is a Chouhan Industries project, and the same commitment that puts every hardware schematic in public applies to the tool that designs them.
+The entire tool (agent core, prompts, tools) is public under Apache-2.0, built on an open stack (KiCad, kicad-cli, [OpenSpec](https://github.com/Fission-AI/OpenSpec)). Everything it produces is plain markdown and JSON in your own repo: no proprietary formats, no lock-in. The same commitment that puts every copperhead hardware schematic in public applies to the tool that designs them.
 
 ## Contributing
 
@@ -184,7 +270,8 @@ Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and 
 ## Project layout
 
 - [`AGENTS.md`](AGENTS.md): repository instructions loaded automatically by Codex and compatible coding agents; [`CLAUDE.md`](CLAUDE.md) provides the corresponding Claude Code guidance
-- [`src/`](src/): CLI ([`cli.ts`](src/cli.ts), [`commands/`](src/commands/)), the provider-agnostic agent loop ([`agent/`](src/agent/)), the `kicad-cli` wrapper and s-expression reader ([`kicad/`](src/kicad/)), and doc/constraint memory ([`memory/`](src/memory/))
+- [`src/`](src/): CLI ([`cli.ts`](src/cli.ts), [`commands/`](src/commands/)), the provider-agnostic agent loop ([`agent/`](src/agent/)), the `kicad-cli` wrapper and s-expression reader ([`kicad/`](src/kicad/)), the board routing engine behind one public API ([`routing-engine/`](src/routing-engine/)), and doc/constraint memory ([`memory/`](src/memory/))
+- [`integrations/`](integrations/README.md): MCP host configuration and the companion Claude Code skill
 - [`test/`](test/): offline suite plus [`fixtures/`](test/fixtures/), a tiny known-good KiCad project
 - [`openspec/specs/SPEC.md`](openspec/specs/SPEC.md): the full technical specification, including binary acceptance criteria
 - [`openspec/changes/build-copperhead-phase-1/`](openspec/changes/build-copperhead-phase-1/): the implementation plan with proposal, design decisions, capability specs, and task checklist

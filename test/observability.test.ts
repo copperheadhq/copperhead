@@ -3,9 +3,12 @@ import { mkdir, readFile, writeFile, chmod, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { runAgentLoop, type RunOptions } from '../src/agent/loop.js';
-import type { ChatOpts, Provider, Turn } from '../src/agent/types.js';
+import type { ChatOpts, Msg, Provider, Turn } from '../src/agent/types.js';
 import { InteractiveRenderer, makeRenderer, plainRenderer } from '../src/agent/render.js';
+import { isColorEnabled, setColorEnabled, stageLine, toolLine } from '../src/agent/theme.js';
 import { tempFixtureRepo } from './helpers.js';
+import { parseToolCalls } from '../src/agent/providers/tool-protocol.js';
+import { fromResponsesOutput } from '../src/agent/providers/openai.js';
 
 /** Replays a fixed script of turns; the last turn repeats forever. */
 class ScriptedProvider implements Provider {
@@ -120,6 +123,43 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
     }
   });
 
+  it('run-end totals the cached share of input when the provider reports it (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // Turn 1 writes the prompt to the cache; turn 2 reads it back.
+      const cold: Turn = { ...spin('a'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 0, cacheWriteTokens: 950 } };
+      const warm: Turn = { ...spin('b'), usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 800 } };
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([cold, warm]), [], { maxTurns: 2 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end.tokensIn).toBe(2000);
+      expect(end.cachedTokensIn).toBe(800);
+      expect(end.cacheWriteTokensIn).toBe(950);
+      expect(end.perTurn).toEqual([
+        { turn: 1, in: 1000, out: 200, cached: 0, written: 950 },
+        { turn: 2, in: 1000, out: 200, cached: 800 },
+      ]);
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      // The summary carries the same breakdown as run-end: totals and every turn.
+      expect(summary).toMatch(/in \(800 cached, 950 written\) \//);
+      expect(summary).toContain('1: 1000/200 (0 cached, 950 written)');
+      expect(summary).toContain('2: 1000/200 (800 cached)');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('run-end carries no cache figures when the provider never reports them (AC-8.5)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const res = await runAgentLoop(loopOpts(repo, new ScriptedProvider([spin('a')]), [], { maxTurns: 1 }));
+      const end = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'run-end')!.data;
+      expect(end).not.toHaveProperty('cachedTokensIn');
+      expect(end).not.toHaveProperty('cacheWriteTokensIn');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('a refusal records exitPath refused (AC-8.5)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
@@ -194,6 +234,288 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       await cleanup();
     }
   });
+});
+
+describe('a turn cut for fabricated tool results (#320)', () => {
+  it('sends the notice after the real results and records the cut in the transcript', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const notice = 'Your last reply went on past its tool call and wrote 1 "[result of …]" block itself.';
+      const seen: Msg[][] = [];
+      const turns: Turn[] = [
+        { ...spin('a'), notice, discarded: '[result of bogus_tool]\ninvented' },
+        finishTurn('refuse', 'stop after one turn'),
+      ];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      expect(res.outcome).toBe('refused');
+
+      const second = seen[1]!;
+      const toolAt = second.findIndex((m) => m.role === 'tool' && m.toolCallId === 'a');
+      const noticeAt = second.findIndex((m) => m.role === 'user' && m.content === notice);
+      expect(toolAt).toBeGreaterThanOrEqual(0);
+      expect(noticeAt).toBeGreaterThan(toolAt);
+
+      const events = await transcriptEvents(res.transcriptDir);
+      const cut = events.find((e) => e.type === 'fabricated-results')?.data;
+      expect(cut?.notice).toBe(notice);
+      expect(cut?.discarded).toBe('[result of bogus_tool]\ninvented');
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('a call after an accepted finish in the same reply', () => {
+  it('is answered, not run: the run ends on the checks finish passed', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const provider = new ScriptedProvider([
+        {
+          text: null,
+          toolCalls: [
+            { id: 'fin', name: 'finish', args: { outcome: 'done', summary: 'nothing to change' } },
+            { id: 'late', name: 'check_drift', args: {} },
+          ],
+          usage: { inputTokens: 1, outputTokens: 1 },
+        },
+      ]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 2 }));
+      expect(res.outcome).toBe('success');
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name)).toEqual(['finish']);
+      expect(events.find((e) => e.type === 'tool-not-run')?.data).toMatchObject({ name: 'check_drift' });
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('a turn that left tool calls undispatched (#306)', () => {
+  it('names them after the real results and records them in the transcript', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const turns: Turn[] = [
+        { ...spin('a'), undispatched: { unavailable: ['write_file'], malformed: [] } },
+        finishTurn('refuse', 'stop after one turn'),
+      ];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      expect(res.outcome).toBe('refused');
+
+      const second = seen[1]!;
+      const toolAt = second.findIndex((m) => m.role === 'tool' && m.toolCallId === 'a');
+      const steerAt = second.findIndex((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('did not run'));
+      expect(toolAt).toBeGreaterThanOrEqual(0);
+      expect(steerAt).toBeGreaterThan(toolAt);
+      // No proposal validated in this run, so write_file is still locked.
+      expect(second[steerAt]!.content).toMatch(/"write_file": not in the tool catalog\. .*propose_change, then validate_change/);
+
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.find((e) => e.type === 'undispatched-calls')?.data).toEqual({ unavailable: ['write_file'], malformed: [] });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('follows the edit lock: re-send after a same-reply unlock, unknown name after that', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const usage = { inputTokens: 100, outputTokens: 10 };
+      const turns: Turn[] = [
+        {
+          // The #306 reply: propose, validate and the write in one go. The write
+          // was not in the turn's catalog, so the provider left it undispatched.
+          text: null,
+          toolCalls: [
+            { id: 'p', name: 'propose_change', args: { id: 'c1', why: 'w', what_changes: '- x', tasks: '- [ ] t' } },
+            { id: 'v', name: 'validate_change', args: {} },
+          ],
+          usage,
+          undispatched: { unavailable: ['write_file'], malformed: [] },
+        },
+        { ...spin('b'), undispatched: { unavailable: ['edit_files'], malformed: [] } },
+        finishTurn('refuse', 'stop here'),
+      ];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 4 }));
+      expect(res.outcome).toBe('refused');
+
+      const steers = (msgs: Msg[]) =>
+        msgs.filter((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('did not run')).map((m) => m.content as string);
+
+      // validate_change ran in that same reply, so write_file is in the catalog now.
+      expect(steers(seen[1]!)).toHaveLength(1);
+      expect(steers(seen[1]!)[0]).toMatch(/"write_file": not in the tool catalog when you replied\. It is available now/);
+      expect(steers(seen[1]!)[0]).not.toMatch(/propose_change/);
+
+      // Edits are unlocked, so a name still absent is unknown, not locked.
+      const later = steers(seen[2]!);
+      expect(later).toHaveLength(2);
+      expect(later[1]).toMatch(/"edit_files": not a tool in the catalog\. Use one of the available tools: .*write_file/);
+      expect(later[1]).not.toMatch(/withheld until a proposal validates/);
+    } finally {
+      await cleanup();
+    }
+  }, 60_000);
+});
+
+describe('a finish in a reply that left calls undispatched (#296)', () => {
+  it('is held back when an output-capped Responses reply dropped a call after it (AC-3.24)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const lines: string[] = [];
+      const cut = fromResponsesOutput({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [
+          { type: 'function_call', status: 'completed', call_id: 'early', name: 'finish', arguments: '{"outcome":"done","summary":"wrote the spec"}' },
+          { type: 'function_call', status: 'incomplete', call_id: 'w', name: 'write_file', arguments: '{"path":"docs/SPEC.md","content":"# Sp' },
+        ],
+      });
+      const turns: Turn[] = [cut, finishTurn('done', 'nothing to change after all')];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 3 }));
+      expect(res.outcome).toBe('success');
+      expect(seen).toHaveLength(2);
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.find((e) => e.type === 'tool-not-run')?.data.result).toMatch(
+        /^not run: finish was held back because "write_file" in this reply did not run/,
+      );
+      expect(events.find((e) => e.type === 'undispatched-calls')?.data).toMatchObject({ truncated: ['write_file'] });
+      const note = seen[1]!.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('cut off at the output token limit'));
+      expect(note?.content).toMatch(/"write_file": the reply was cut off at the output token limit before this call was complete/);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('is answered, not run, and the note names the calls; a later finish ends the run', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const seen: Msg[][] = [];
+      const lines: string[] = [];
+      const turns: Turn[] = [
+        {
+          text: null,
+          toolCalls: [{ id: 'early', name: 'finish', args: { outcome: 'done', summary: 'wrote the spec' } }],
+          usage: { inputTokens: 1, outputTokens: 1 },
+          undispatched: { unavailable: ['write_file', 'write_file'], malformed: ['edit_file'] },
+        },
+        finishTurn('done', 'nothing to change after all'),
+      ];
+      const provider: Provider = {
+        name: 'scripted',
+        chat: async (messages) => {
+          seen.push([...messages]);
+          return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 3 }));
+      expect(res.outcome).toBe('success');
+      expect(seen).toHaveLength(2);
+
+      const events = await transcriptEvents(res.transcriptDir);
+      const held = events.find((e) => e.type === 'tool-not-run');
+      expect(held?.data).toMatchObject({ name: 'finish' });
+      expect(held?.data.result).toMatch(/^not run: finish was held back because "write_file", "edit_file" in this reply did not run/);
+      // Only the second reply's finish ran.
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name)).toEqual(['finish']);
+
+      // The model reads the held-back result, then the #306 note naming the calls.
+      const second = seen[1]!;
+      const resultAt = second.findIndex((m) => m.role === 'tool' && m.toolCallId === 'early');
+      const noteAt = second.findIndex((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('did not run'));
+      expect(second[resultAt]!.content).toMatch(/held back/);
+      expect(noteAt).toBeGreaterThan(resultAt);
+      expect(lines.some((l) => l.includes('held back: write_file, edit_file did not run in this reply'))).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('holds back a refusal the same way', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const provider = new ScriptedProvider([
+        { ...finishTurn('refuse', 'cannot do it'), undispatched: { unavailable: [], malformed: ['record_constraint'] } },
+        finishTurn('refuse', 'cannot do it'),
+      ]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      expect(res.outcome).toBe('refused');
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.filter((e) => e.type === 'tool-not-run').map((e) => e.data.name)).toEqual(['finish']);
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name)).toEqual(['finish']);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('the #296 reply through the real parser: the write is not lost to a same-reply finish', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const call = (tool: string, args: Record<string, unknown>) => '```json\n' + JSON.stringify({ tool, args }) + '\n```';
+      const write = call('write_file', { path: 'docs/NOTES.md', content: '# Notes\n\nSeeded by the spec stage.\n' });
+      const replies = [
+        // propose, validate, write and finish in one reply: write_file is not in the
+        // catalog this turn was given, so the parser cannot dispatch it.
+        [
+          call('propose_change', { id: 'seed-notes', why: 'w', what_changes: '- docs/NOTES.md', tasks: '- [ ] write it' }),
+          call('validate_change', {}),
+          write,
+          call('finish', { outcome: 'done', summary: 'notes written' }),
+        ].join('\n'),
+        [write, call('check_drift', {}), call('finish', { outcome: 'done', summary: 'notes written' })].join('\n'),
+      ];
+      let turn = 0;
+      let seq = 0;
+      const provider: Provider = {
+        name: 'scripted-text-protocol',
+        chat: async (_messages, tools) => {
+          const catalog = new Set(tools.map((t) => t.name));
+          const parsed = parseToolCalls(replies[Math.min(turn++, replies.length - 1)]!, () => `cc-${++seq}`, catalog);
+          return { ...parsed, usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+      };
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 4 }));
+      expect(res.outcome).toBe('success');
+      expect(turn).toBe(2);
+      const committed = (await execa('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: repo })).stdout.split('\n');
+      expect(committed).toContain('docs/NOTES.md');
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.find((e) => e.type === 'undispatched-calls')?.data).toEqual({ unavailable: ['write_file'], malformed: [] });
+      expect(events.find((e) => e.type === 'tool-not-run')?.data).toMatchObject({ name: 'finish' });
+    } finally {
+      await cleanup();
+    }
+  }, 60_000);
 });
 
 describe('redaction of metadata surfaces (task 6.1)', () => {
@@ -333,6 +655,84 @@ describe('liveness heartbeat distinguishes slow from hung (5.1)', () => {
   });
 });
 
+describe('turn watchdog: inactivity deadline + hard cap', () => {
+  /** Reports progress every 20ms (unless `silent`) and finishes after `runMs`,
+   *  or keeps going until closed when `runMs` is null. */
+  class StreamingProvider implements Provider {
+    readonly name = 'scripted';
+    calls = 0;
+    private stops: Array<() => void> = [];
+    constructor(private readonly plan: (call: number) => { runMs: number | null; silent?: boolean }) {}
+    async chat(_m: unknown, _t: unknown, opts?: ChatOpts): Promise<Turn> {
+      const { runMs, silent } = this.plan(++this.calls);
+      return new Promise<Turn>((resolve, reject) => {
+        let chars = 0;
+        const tick = silent ? undefined : setInterval(() => opts?.onStream?.((chars += 100)), 20);
+        const timer =
+          runMs === null
+            ? undefined
+            : setTimeout(() => {
+                clearInterval(tick);
+                resolve(spin('a'));
+              }, runMs);
+        this.stops.push(() => {
+          clearInterval(tick);
+          clearTimeout(timer);
+          reject(new Error('closed'));
+        });
+      });
+    }
+    async close(): Promise<void> {
+      for (const stop of this.stops.splice(0)) stop();
+    }
+  }
+
+  async function runWithConfig(provider: Provider, config: Record<string, number>) {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ heartbeatMs: 0, ...config }), 'utf8');
+      const lines: string[] = [];
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 1, allowDirty: true }));
+      return { res, lines };
+    } finally {
+      await cleanup();
+    }
+  }
+
+  it('lets a turn run past turnTimeoutMs while it keeps streaming progress', async () => {
+    const provider = new StreamingProvider(() => ({ runMs: 300 }));
+    const { lines } = await runWithConfig(provider, { turnTimeoutMs: 100, turnMaxMs: 5000 });
+    expect(provider.calls).toBe(1);
+    expect(lines.some((l) => l.includes('turnTimeoutMs'))).toBe(false);
+  });
+
+  it('still aborts and retries a turn that reports no progress for turnTimeoutMs', async () => {
+    const provider = new StreamingProvider((call) => (call === 1 ? { runMs: null, silent: true } : { runMs: 10 }));
+    const { lines } = await runWithConfig(provider, { turnTimeoutMs: 100, turnMaxMs: 5000 });
+    expect(provider.calls).toBe(2);
+    expect(lines.some((l) => l.includes('retrying (1/3)'))).toBe(true);
+  });
+
+  it('stops a turn still streaming at turnMaxMs and fails without resending it', async () => {
+    const provider = new StreamingProvider(() => ({ runMs: null }));
+    const { res } = await runWithConfig(provider, { turnTimeoutMs: 100, turnMaxMs: 300 });
+    expect(provider.calls).toBe(1);
+    expect(res.outcome).toBe('failure');
+    expect(res.exitPath).toBe('provider-error');
+    expect(res.summary).toContain('too large, not hung');
+  });
+
+  it('fails as provider-error once a silent turn has timed out on every retry', async () => {
+    const provider = new StreamingProvider(() => ({ runMs: null, silent: true }));
+    const { res } = await runWithConfig(provider, { turnTimeoutMs: 50, turnMaxMs: 5000 });
+    expect(provider.calls).toBe(4); // the turn, then MAX_TURN_TIMEOUTS (3) retries
+    expect(res.outcome).toBe('failure');
+    expect(res.exitPath).toBe('provider-error');
+    expect(res.summary).toContain('timed out 4×');
+  });
+});
+
 describe('--json routes progress to stderr (AC-2.4/8.9)', () => {
   it('a --json renderer never writes progress to stdout', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -348,6 +748,145 @@ describe('--json routes progress to stderr (AC-2.4/8.9)', () => {
     } finally {
       err.mockRestore();
       log.mockRestore();
+    }
+  });
+});
+
+describe('interactive chrome theme (AC-8.8/8.9)', () => {
+  it('plain helpers emit zero SGR when color is off', () => {
+    setColorEnabled(false);
+    expect(toolLine('run_erc', 'clean', true)).toBe('  ✓ run_erc  clean');
+    expect(toolLine('edit_file', 'replaced 1 region', false)).toBe('  ▸ edit_file  replaced 1 region');
+    expect(stageLine('spec-seed', 'running')).toBe('stage spec-seed: running');
+    expect(toolLine('run_erc', 'clean', true)).not.toContain('\x1b');
+  });
+
+  it('interactive tool lines pick ✓ for clean results when color is on', () => {
+    setColorEnabled(true);
+    try {
+      const line = toolLine('run_erc', 'ERC clean', true);
+      expect(line).toContain('run_erc');
+      expect(line).toContain('✓');
+      expect(line).toContain('\x1b');
+    } finally {
+      setColorEnabled(false);
+    }
+  });
+
+  it('viewHint styles the tool name: mutation reads differently from query (issue #246 Phase 0)', () => {
+    setColorEnabled(true);
+    try {
+      const mutation = toolLine('edit_file', 'replaced 1 region', true, 'mutation');
+      const query = toolLine('edit_file', 'replaced 1 region', true, 'query');
+      expect(mutation).not.toBe(query);
+      expect(mutation).toContain('edit_file');
+    } finally {
+      setColorEnabled(false);
+    }
+    // plain mode: hint changes nothing, the string contract stays byte-stable
+    expect(toolLine('edit_file', 'replaced 1 region', true, 'mutation')).toBe(
+      toolLine('edit_file', 'replaced 1 region', true, 'query'),
+    );
+  });
+
+  it('makeRenderer(--plain) disables color so later stage lines stay zero-ANSI', () => {
+    setColorEnabled(true);
+    makeRenderer({ json: false, plain: true });
+    expect(isColorEnabled()).toBe(false);
+    expect(stageLine('layout', 'running')).toBe('stage layout: running');
+  });
+
+  it('interactive renderer toolResult uses the glyph form', () => {
+    setColorEnabled(false);
+    let written = '';
+    const fake = { write: (c: string) => (written += c), columns: 120 };
+    const r = new InteractiveRenderer(fake);
+    r.turnStart(1, 10, 0, 0);
+    r.toolResult('edit_file', 'replaced 1 region');
+    expect(written).toContain('▸ edit_file');
+    expect(written).not.toContain('[edit_file]');
+    r.finish('done');
+  });
+});
+
+describe('a refusal in the reply that unlocked the tools it lacked (#606)', () => {
+  const usage = { inputTokens: 100, outputTokens: 10 };
+  const propose = { id: 'p', name: 'propose_change', args: { id: 'outputs', why: 'w', what_changes: '- outputs/', tasks: '- [ ] export' } };
+  const validate = { id: 'v', name: 'validate_change', args: {} };
+  const refuse = (id: string) => ({ id, name: 'finish', args: { outcome: 'refuse', summary: 'the catalog has no Gerber export tool' } });
+  /** Records each turn's messages and tool list, replaying `turns` (the last repeats). */
+  const recording = (turns: Turn[]) => {
+    const seen: { messages: Msg[]; tools: string[] }[] = [];
+    const provider: Provider = {
+      name: 'scripted',
+      chat: async (messages, tools) => {
+        seen.push({ messages: [...messages], tools: tools.map((t) => t.name) });
+        return turns[Math.min(seen.length - 1, turns.length - 1)]!;
+      },
+    };
+    return { seen, provider };
+  };
+
+  it('is answered, not run, naming the tools that appeared; a refusal in a later reply ends the run', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // the live stage 6 reply: propose, validate, then refuse for want of export_outputs
+      const { seen, provider } = recording([
+        { text: 'The catalog lacks Gerber export tools.', toolCalls: [propose, validate, refuse('early')], usage },
+        { text: null, toolCalls: [refuse('later')], usage },
+      ]);
+      const lines: string[] = [];
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { maxTurns: 4 }));
+      expect(res.outcome).toBe('refused');
+      expect(seen).toHaveLength(2);
+      expect(seen[0]!.tools).not.toContain('export_outputs');
+      expect(seen[1]!.tools).toContain('export_outputs');
+      // the prompt says the gated tools appear only after validation
+      const system = String(seen[0]!.messages.find((m) => m.role === 'system')?.content);
+      expect(system).toMatch(/export_outputs[^\n]*is absent from your tool list until validation passes/);
+      expect(system).toContain('never refuse for want of a tool before validate_change has passed');
+
+      const events = await transcriptEvents(res.transcriptDir);
+      const held = events.find((e) => e.type === 'tool-not-run');
+      expect(held?.data).toMatchObject({ name: 'finish' });
+      expect(held?.data.result).toMatch(/^not run: this refusal was written before validate_change in this reply unlocked .*"export_outputs"/);
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name)).toEqual(['propose_change', 'validate_change', 'finish']);
+      const result = seen[1]!.messages.find((m) => m.role === 'tool' && m.toolCallId === 'early');
+      expect(result?.content).toMatch(/Look at the tools you have now/);
+      expect(lines.some((l) => /held back: written before .*export_outputs.* unlocked/.test(l))).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('ends the run when the reply unlocked nothing', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      // validate_change with no proposal fails, so the catalog is unchanged
+      const { seen, provider } = recording([{ text: null, toolCalls: [validate, refuse('fin')], usage }]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      expect(res.outcome).toBe('refused');
+      expect(seen).toHaveLength(1);
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'tool-not-run')).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not hold back a done in the reply that unlocked tools', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const done = { id: 'fin', name: 'finish', args: { outcome: 'done', summary: 'nothing to change' } };
+      const { seen, provider } = recording([{ text: null, toolCalls: [propose, validate, done], usage }, finishTurn('done', 'again')]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { maxTurns: 3 }));
+      const events = await transcriptEvents(res.transcriptDir);
+      expect(events.some((e) => e.type === 'tool-not-run')).toBe(false);
+      // the first reply's finish was dispatched, whatever its own gates then said
+      expect(events.filter((e) => e.type === 'tool').map((e) => e.data.name).slice(0, 3)).toEqual(['propose_change', 'validate_change', 'finish']);
+      expect(seen[0]!.tools).not.toContain('export_outputs');
+    } finally {
+      await cleanup();
     }
   });
 });
