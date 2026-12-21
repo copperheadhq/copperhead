@@ -148,6 +148,32 @@ describe('import makes components', () => {
     expect(r.notes.filter((n) => n.includes('TP1'))).toHaveLength(1);
   });
 
+  it('a test point with only a DigiKey or Mouser number is a part to buy, and keeps the number', () => {
+    const cols = `${COLS} | DigiKey | Mouser`;
+    const r = importBom(
+      table(
+        cols,
+        'TP1 | TestPoint | TestPoint:TestPoint_Keystone_5000-5004_Miniature | - | | | 36-5000-ND | 534-5000',
+        'TP2 | TestPoint | TestPoint:TestPoint_Keystone_5000-5004_Miniature | | | | | 534-5001',
+        'TP3 | TestPoint | TestPoint:TestPoint_Pad_D1.0mm | | | | |',
+      ),
+    );
+    expect(r.errors).toEqual([]);
+    const tp1 = r.manifest!.parts.find((p) => p.ref === 'TP1')!;
+    const tp2 = r.manifest!.parts.find((p) => p.ref === 'TP2')!;
+    expect(tp1.noPart).toBeUndefined();
+    expect(tp2.noPart).toBeUndefined();
+    const numbers = (ref: string) => r.manifest!.components?.[r.manifest!.parts.find((p) => p.ref === ref)!.component!]?.suppliers;
+    expect(numbers('TP1')).toEqual([
+      { supplier: 'digikey', partNumber: '36-5000-ND' },
+      { supplier: 'mouser', partNumber: '534-5000' },
+    ]);
+    expect(numbers('TP2')).toEqual([{ supplier: 'mouser', partNumber: '534-5001' }]);
+    // a test point with no number at all is still a pad
+    expect(r.manifest!.parts.find((p) => p.ref === 'TP3')).toMatchObject({ noPart: true });
+    expect(r.notes.filter((n) => n.includes('read as a pad'))).toEqual(['TP3: a test point with no part number is read as a pad, with nothing to buy ("noPart")']);
+  });
+
   it('takes each symbol id from the schematic', () => {
     const r = importBom(table(COLS, 'R1 | 1k | L:F | M | TI |'), new Map([['R1', 'Device:R_Small']]));
     expect(r.manifest!.parts[0]!.libId).toBe('Device:R_Small');

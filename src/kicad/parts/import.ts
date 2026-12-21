@@ -381,7 +381,9 @@ export function importBom(md: string, libIds: ReadonlyMap<string, string> = new 
   const expected: BomRow[] = [];
 
   for (const { row: read, cells } of records) {
-    const row = isTestPad(markdownText(read.refdes).trim(), read.hasMpn || !!read.lcsc) && !read.noPart ? { ...read, noPart: true } : read;
+    // any supplier number is something to buy, so a test point that names one is a part, not a pad
+    const orderable = read.hasMpn || !!read.lcsc || !!cellOf(cells, COLUMNS.digikey) || !!cellOf(cells, COLUMNS.mouser);
+    const row = isTestPad(markdownText(read.refdes).trim(), orderable) && !read.noPart ? { ...read, noPart: true } : read;
     if (row !== read) notes.push(`${row.refdes}: a test point with no part number is read as a pad, with nothing to buy ("noPart")`);
     const expanded = expandRefs(row.refdes);
     if ('error' in expanded) {
