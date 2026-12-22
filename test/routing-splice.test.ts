@@ -105,6 +105,28 @@ describe('spliceRoutedCopper (AC-24.3, AC-24.4)', () => {
     expect(() => spliceRoutedCopper(placed, typed)).toThrow(/placed a blind via/);
   });
 
+  it('does not equate a buried or typed via with a through via at the same geometry', () => {
+    const throughBoard = spliceRoutedCopper(placed, importedRouted).text;
+    const at = throughBoard.indexOf('\t(via');
+    const buriedBare =
+      throughBoard.slice(0, at) +
+      throughBoard.slice(at).replace('\t(via\n', '\t(via buried\n');
+    expect(buriedBare).not.toBe(throughBoard);
+    expect(() => spliceRoutedCopper(buriedBare, importedRouted)).toThrow(/changed copper that was fixed.*via/);
+
+    const blindTyped =
+      throughBoard.slice(0, at) +
+      throughBoard.slice(at).replace(/\(at ([^)]+)\)/, '(type blind)\n\t\t(at $1)');
+    expect(blindTyped).not.toBe(throughBoard);
+    expect(() => spliceRoutedCopper(blindTyped, importedRouted)).toThrow(/changed copper that was fixed.*via/);
+
+    const buriedTyped =
+      throughBoard.slice(0, at) +
+      throughBoard.slice(at).replace(/\(at ([^)]+)\)/, '(type buried)\n\t\t(at $1)');
+    expect(buriedTyped).not.toBe(throughBoard);
+    expect(() => spliceRoutedCopper(buriedTyped, importedRouted)).toThrow(/changed copper that was fixed.*via/);
+  });
+
   it('refuses a board older than KiCad 8', () => {
     expect(() => spliceRoutedCopper(placed.replace('(version 20240108)', '(version 20221018)'), importedRouted)).toThrow(/older than KiCad 8/);
   });

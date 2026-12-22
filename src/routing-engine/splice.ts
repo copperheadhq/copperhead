@@ -98,8 +98,8 @@ function keyOf(kind: CopperItem['kind'], item: Item, net: string): string {
   const layer = atom(child(item, 'layer'), 1) ?? '';
   if (kind === 'via') {
     const layers = (child(item, 'layers') ?? []).slice(1).filter((x): x is string => typeof x === 'string').sort();
-    const flags = item.filter((x): x is string => typeof x === 'string' && (x === 'blind' || x === 'micro'));
-    return ['via', pt(child(item, 'at')), num(atom(child(item, 'size'), 1)), num(atom(child(item, 'drill'), 1)), layers.join('+'), flags.join('+'), net].join('|');
+    const type = viaType(item);
+    return ['via', pt(child(item, 'at')), num(atom(child(item, 'size'), 1)), num(atom(child(item, 'drill'), 1)), layers.join('+'), type === 'through' ? '' : type, net].join('|');
   }
   const ends = [pt(child(item, 'start')), pt(child(item, 'end'))].sort();
   const mid = kind === 'arc' ? pt(child(item, 'mid')) : '';
