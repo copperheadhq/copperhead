@@ -10,7 +10,7 @@ name: PR lint
 # Uses pull_request_target so the job holds a writable token and can post its result as a
 # comment on fork PRs (a plain pull_request run gets a read-only token on forks). This is safe
 # here only because the workflow never checks out or runs PR code: the lint script comes from
-# the base commit, the PR body and title arrive as env vars, and the changed-file list is read
+# the base branch, the PR body and title arrive as env vars, and the changed-file list is read
 # from the API as data. Do not check out the PR head.
 on:
   pull_request_target:
@@ -26,10 +26,14 @@ jobs:
     # Drafts are works in progress; Dependabot does not use our template.
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
     steps:
-      - name: Check out the lint script from the base commit
+      # The base branch's current tip, not pull_request.base.sha: for a PR branched before the
+      # script existed, base.sha is that older commit, which has no .github/scripts/pr-lint.mjs,
+      # so the job failed with MODULE_NOT_FOUND whatever the description said. The base branch
+      # is trusted code in this repository, like the workflow file itself.
+      - name: Check out the lint script from the base branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
