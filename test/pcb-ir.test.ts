@@ -249,6 +249,19 @@ describe('copperhead pcb diff', () => {
       pcbDiff(path.join(HERE, 'fixtures/pcb-ir/ldo.kicad_pcb'), path.join(RFC11, 'candidate.ldo-board.json')),
     ).rejects.toThrow(DiffInputError);
   });
+
+  it('ignores derived fill state added on a pour first fill when the zone uuid is unchanged (#522)', async () => {
+    const { importKicadBoard } = await import('../src/pcb-ir/import-kicad.js');
+    const unfilled = readFileSync(path.join(HERE, 'fixtures/zones/unfilled.kicad_pcb'), 'utf8');
+    const fresh = readFileSync(path.join(HERE, 'fixtures/zones/fresh.kicad_pcb'), 'utf8');
+    const before = importKicadBoard(unfilled, { projectId: 'zones', path: 'unfilled.kicad_pcb' });
+    const after = importKicadBoard(fresh, { projectId: 'zones', path: 'fresh.kicad_pcb' });
+    const diff = placementDiff(before, { input: after });
+    // F.Cu zone has a uuid in both files; only fill yes, filled_areas_thickness, and filled_polygon were added.
+    const fcuId = Object.values(before.routing.zones).find((z) => z.identity.external_id === '3c3c3c3c-0000-4000-8000-000000000001')!.id;
+    expect(diff.copper?.added ?? []).not.toContain(fcuId);
+    expect(diff.copper?.removed ?? []).not.toContain(fcuId);
+  });
 });
 
 describe('the board text (RFC 11 Section 14.4)', () => {
