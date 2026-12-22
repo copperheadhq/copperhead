@@ -213,7 +213,11 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
   const strKeys = version === 2 ? (['group', 'libId', 'footprint', 'package', 'rationale'] as const) : (['group', 'libId', 'footprint', 'package', 'mpn', 'rationale'] as const);
   const boolKeys = version === 2 ? (['dnp', 'offBoard', 'noPart'] as const) : (['verified', 'offBoard', 'noPart'] as const);
   const parts: PartEntry[] = [];
-  const seen = new Set<string>();
+  // A version 2 manifest compares refs case-insensitively: `R1` and `r1` would
+  // otherwise both pass and share one order line ("r1,R1"), which no assembler
+  // can place. Version 1 keeps its exact comparison, so its exports do not change.
+  const seen = new Map<string, string>();
+  const refKey = (ref: string): string => (version === 2 ? ref.toUpperCase() : ref);
   o.parts.forEach((p, i) => {
     const label = (p as { ref?: unknown })?.ref;
     const where = isStr(label) && label ? label : `parts[${i}]`;
@@ -235,8 +239,9 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
       findings.push({ ref, detail: `${ref}: not a refdes (letters then digits, e.g. U1, R12, BT1)` });
       return;
     }
-    if (seen.has(ref)) {
-      findings.push({ ref, detail: `duplicate refdes ${ref}` });
+    const first = seen.get(refKey(ref));
+    if (first !== undefined) {
+      findings.push({ ref, detail: first === ref ? `duplicate refdes ${ref}` : `duplicate refdes ${ref} (also written ${first}; refs differ only in case)` });
       return;
     }
     if (!isStr(e.value)) {
@@ -259,7 +264,7 @@ export function parseManifest(json: string): { manifest: PartsManifest | null; f
       findings.push({ ref, detail: `${ref}: "component" must be the id of an entry in "components", got ${JSON.stringify(e.component)}` });
       return;
     }
-    seen.add(ref);
+    seen.set(refKey(ref), ref);
     const entry: PartEntry = { ref, value: e.value.trim() };
     if (components) {
       if (isStr(e.component)) entry.component = e.component;
