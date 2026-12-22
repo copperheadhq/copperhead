@@ -26,6 +26,11 @@ const FIXTURE_BOM = `# Bill of Materials
 | U1 | ESP32-S3-MINI | RF_Module:ESP32-S3-MINI-1 | ESP32-S3-MINI-1-N8 | Espressif | C2913202 | UNVERIFIED: datasheet not yet checked |
 `;
 
+const HEAD = '| Refdes | Value | Footprint | MPN | LCSC |\n|---|---|---|---|---|\n';
+const OPTS = { boards: 1, spares: 10, includeUnverified: false };
+const jlc = (body: string) => buildExport(parseBom(HEAD + body), 'jlcpcb', OPTS);
+const CSV_HEAD = 'Comment,Designator,Footprint,LCSC Part #\n';
+
 describe('BOM parsing (supplier-bom-export)', () => {
   it('maps columns by header, tolerating extra and reordered columns', () => {
     const rows = parseBom(FIXTURE_BOM);
@@ -262,5 +267,266 @@ describe('export command end-to-end (supplier-bom-export)', () => {
       globalThis.fetch = originalFetch;
     }
     expect(fetched).toBe(false);
+  });
+});
+
+// #535 / #547: on a JLCPCB line the LCSC number is the part, so a row without
+// one must not be grouped by Comment+Footprint alone, a placeholder in the LCSC
+// column must never pass as a part number, and BOM.md rows whose MPN and LCSC
+// columns disagree are reported rather than silently merged or split.
+describe('JLCPCB part identity when the LCSC number is missing or inconsistent', () => {
+  it('keeps different MPNs with a blank LCSC on separate lines, and names each MPN in the note', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | PART-50V |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,Capacitor_SMD:C_0805,\n' + '10uF,C2,Capacitor_SMD:C_0805,\n');
+    expect(res.warnings.join('\n')).toMatch(/no LCSC part # for C1 \(PART-6V3\), C2 \(PART-50V\)/);
+  });
+
+  it('still groups one MPN with a blank LCSC onto one line', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",Capacitor_SMD:C_0805,\n');
+  });
+
+  it.each(['-', '—', '–', 'TBD', 'TODO', 'N/A', 'na', 'none', '?', '`TBD`', '--', '—–', '??', 'TBA', 'n.a.', 'N/A.'])(
+    'reads LCSC placeholder %j as blank: no part number, no merge, a missing-LCSC note',
+    (placeholder) => {
+      const res = jlc(
+        `| C1 | 10uF | C_0805 | PART-6V3 | ${placeholder} |\n` + `| C2 | 10uF | C_0805 | PART-50V | ${placeholder} |\n`,
+      );
+      expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,\n' + '10uF,C2,C_0805,\n');
+      expect(res.warnings.join('\n')).toMatch(/no LCSC part # for C1 \(PART-6V3\), C2 \(PART-50V\)/);
+    },
+  );
+
+  it('treats MPNs that differ only in case as one part on a blank-LCSC line', () => {
+    const res = jlc(
+      '| C1 | 10uF | Capacitor_SMD:C_0805 | PART-6V3 |  |\n' + '| C2 | 10uF | Capacitor_SMD:C_0805 | part-6v3 |  |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",Capacitor_SMD:C_0805,\n');
+  });
+
+  it('warns when one LCSC number is given for different MPNs (one row names the wrong part)', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-50V | C111 |\n');
+    // The CSV follows the LCSC number, which is what JLCPCB places.
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",C_0805,C111\n');
+    expect(res.warnings.join('\n')).toMatch(
+      /WARNING: LCSC C111 is given for different MPNs: C1 \(PART-6V3\), C2 \(PART-50V\)/,
+    );
+  });
+
+  it('warns when one MPN has different LCSC numbers', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | part-6v3 | C222 |\n');
+    expect(res.warnings.join('\n')).toMatch(/WARNING: MPN PART-6V3 has different LCSC numbers: C1 \(C111\), C2 \(C222\)/);
+  });
+
+  it('points at the LCSC number BOM.md already has for the same MPN, without filling it in', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 |  |\n');
+    // BOM.md is the source of truth: the export reports the gap, it does not repair it.
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,C111\n' + '10uF,C2,C_0805,\n');
+    expect(res.warnings.join('\n')).toMatch(
+      /NOTE: C2 has the same MPN as C1 \(PART-6V3\), which has LCSC C111 — add it to BOM\.md/,
+    );
+  });
+
+  it('adds no consistency warning when MPN and LCSC agree', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | C111 |\n');
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('writes the LCSC number as JLCPCB matches it: no backticks, no emphasis, uppercase', () => {
+    const res = jlc('| R1 | 10k | R_0603 | RC0603FR-0710KL | `C25804` |\n' + '| R2 | 4k7 | R_0603 | RC0603FR-074K7L | **c23162** |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C25804\n' + '4k7,R2,R_0603,C23162\n');
+  });
+
+  it('treats one LCSC number written differently as one number: one line, no warning', () => {
+    const res = jlc(
+      '| C1 | 10uF | C_0805 | PART-6V3 | C111 |\n' +
+        '| C2 | 10uF | C_0805 | PART-6V3 | c111 |\n' +
+        '| C3 | 10uF | C_0805 | PART-6V3 | `C111` |\n',
+    );
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2,C3",C_0805,C111\n');
+    expect(res.warnings).toEqual([]);
+  });
+
+  it.each(['N/A', '–', '-', 'TBD'])(
+    'keeps a row with an LCSC number and MPN %j on the JLCPCB BOM, placed by that number',
+    (placeholder) => {
+      const res = jlc(`| J1 | USB-C | Connector_USB:USB_C | ${placeholder} | C165948 |\n`);
+      expect(res.csv).toBe(CSV_HEAD + 'USB-C,J1,Connector_USB:USB_C,C165948\n');
+      expect(res.excluded).toEqual([]);
+      expect(res.warnings).toEqual([
+        'NOTE: no MPN for J1 (LCSC C165948) — placed by LCSC number; the digikey and mouser exports exclude it until BOM.md names an MPN',
+      ]);
+    },
+  );
+
+  it('leaves LCSC-only rows out of the MPN/LCSC consistency checks', () => {
+    const res = jlc('| J1 | USB-C | USB_C | N/A | C165948 |\n' + '| J2 | USB-C | USB_C | PART-USB | C165948 |\n');
+    expect(res.csv).toBe(CSV_HEAD + 'USB-C,"J1,J2",USB_C,C165948\n');
+    expect(res.warnings.join('\n')).not.toMatch(/WARNING/);
+  });
+
+  it('still excludes a row with neither an MPN nor an LCSC number', () => {
+    const res = jlc('| J1 | USB-C | USB_C | N/A | -- |\n');
+    expect(res.csv).toBe(CSV_HEAD);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+  });
+
+  it('keeps an LCSC-only row off a distributor cart', () => {
+    const res = buildExport(parseBom(HEAD + '| J1 | USB-C | USB_C | N/A | C165948 |\n'), 'digikey', OPTS);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+  });
+});
+
+describe('distributor carts group MPNs case-insensitively', () => {
+  it('puts MPNs that differ only in case on one cart line', () => {
+    const res = buildExport(
+      parseBom(
+        '| Refdes | Value | Footprint | MPN | Manufacturer |\n|---|---|---|---|---|\n' +
+          '| C1 | 10uF | C_0805 | PART-6V3 | Acme |\n' +
+          '| C2 | 10uF | C_0805 | part-6v3 | Acme |\n',
+      ),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+    expect(res.csv).toBe(
+      'Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n' + 'PART-6V3,Acme,4,"C1,C2"\n',
+    );
+  });
+
+  const cart = (body: string) =>
+    buildExport(
+      parseBom('| Refdes | Value | Footprint | MPN | Manufacturer |\n|---|---|---|---|---|\n' + body),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+
+  it('takes the Manufacturer from a later row when the first row leaves it blank', () => {
+    const res = cart('| C1 | 10uF | C_0805 | part-6v3 |  |\n' + '| C2 | 10uF | C_0805 | PART-6V3 | Acme |\n');
+    expect(res.csv).toBe(
+      'Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n' + 'part-6v3,Acme,4,"C1,C2"\n',
+    );
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('warns when rows merged on one MPN name different manufacturers', () => {
+    const res = cart('| C1 | 10uF | C_0805 | PART-6V3 | Acme |\n' + '| C2 | 10uF | C_0805 | part-6v3 | Globex |\n');
+    expect(res.warnings).toEqual([
+      'WARNING: MPN PART-6V3 has different manufacturers: C1 (Acme), C2 (Globex) — the cart line carries one; check BOM.md',
+    ]);
+  });
+});
+
+describe('placeholder MPNs never reach a distributor cart', () => {
+  it.each(['N/A', '–', 'TBC', '?'])('excludes MPN %j as no MPN', (placeholder) => {
+    const res = buildExport(
+      parseBom(`| Refdes | Value | Footprint | MPN |\n|---|---|---|---|\n| C1 | 10uF | C_0805 | ${placeholder} |\n`),
+      'digikey',
+      { boards: 1, spares: 10, includeUnverified: false },
+    );
+    expect(res.csv).toBe('Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\n');
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['C1', 'no MPN']]);
+  });
+});
+
+describe('markdown-decorated cells are the same part', () => {
+  it.each(['`RC0603FR-0710KL`', '**RC0603FR-0710KL**', '*RC0603FR-0710KL*', '__RC0603FR-0710KL__', '[RC0603FR-0710KL](https://example.com/p)'])(
+    'reads MPN %j as the plain MPN: one JLCPCB line, no "different MPNs" warning',
+    (decorated) => {
+      const res = jlc(`| R1 | 10k | R_0603 | ${decorated} | C98220 |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+      expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+      expect(res.warnings).toEqual([]);
+    },
+  );
+
+  it('keeps one part on one blank-LCSC line when one row bolds its MPN', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | **CL21A106KAYNNNE** |  |\n' + '| C2 | 10uF | C_0805 | CL21A106KAYNNNE |  |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10uF,"C1,C2",C_0805,\n');
+  });
+
+  it('orders the plain MPN on a distributor cart, one line', () => {
+    const res = buildExport(
+      parseBom(HEAD + '| R1 | 10k | R_0603 | `RC0603FR-0710KL` |  |\n' + '| R2 | 10k | R_0603 | RC0603FR-0710KL |  |\n'),
+      'digikey',
+      OPTS,
+    );
+    expect(res.csv).toBe('Manufacturer Part Number,Manufacturer,Quantity,Customer Reference\nRC0603FR-0710KL,,4,"R1,R2"\n');
+  });
+
+  it('writes the footprint without backticks, grouping it with the plain spelling', () => {
+    const res = jlc('| R1 | 10k | `R_0603` | RC0603FR-0710KL | C98220 |\n' + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+  });
+
+  it.each([
+    ['[C98220](https://jlcpcb.com/partdetail/C98220)', 'a markdown link'],
+    ['C98220 (basic)', 'a basic/extended note'],
+    ['**c98220** (UNVERIFIED)', 'emphasis and an annotation'],
+  ])('takes the LCSC number out of %j (%s)', (cell) => {
+    const res = jlc(`| R1 | 10k | R_0603 | RC0603FR-0710KL | ${cell} |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + (cell.includes('UNVERIFIED') ? '10k,R2,R_0603,C98220\n' : '10k,"R1,R2",R_0603,C98220\n'));
+    expect(res.warnings.join('\n')).not.toMatch(/different LCSC numbers/);
+  });
+
+  it('keeps an LCSC cell with two numbers as written, rather than guessing', () => {
+    const res = jlc('| R1 | 10k | R_0603 | RC0603FR-0710KL | C98220 or C25804 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,R1,R_0603,C98220 or C25804\n');
+    expect(res.warnings).toEqual([expect.stringContaining('no LCSC part # for R1 (RC0603FR-0710KL; its LCSC cell says "C98220 or C25804")')]);
+  });
+
+  it.each([
+    ['https://www.lcsc.com/product-detail/Chip-Resistor_C98220.html', 'a product URL'],
+    ['C98220 (same as C3)', 'a note naming a refdes'],
+    ['(C98220)', 'a number in parentheses'],
+  ])('reads the one LCSC number in %j (%s)', (cell) => {
+    const res = jlc(`| R1 | 10k | R_0603 | RC0603FR-0710KL | ${cell} |\n` + '| R2 | 10k | R_0603 | RC0603FR-0710KL | C98220 |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10k,"R1,R2",R_0603,C98220\n');
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('does not read an LCSC number out of a longer part number', () => {
+    expect(jlc('| C1 | 1nF | C_0805 | C0805C102K5RACTU | C0805C102K5RACTU |\n').csv).toBe(CSV_HEAD + '1nF,C1,C_0805,C0805C102K5RACTU\n');
+  });
+});
+
+describe('an LCSC cell that holds a note is not a part number', () => {
+  it.each(['pending', 'ask JLC', 'see notes', 'C98220 or C25804'])('keeps a row with no MPN and LCSC %j off the JLCPCB BOM', (cell) => {
+    const res = jlc(`| J1 | USB-C | USB_C | - | ${cell} |\n`);
+    expect(res.csv).toBe(CSV_HEAD);
+    expect(res.excluded.map((e) => [e.row.refdes, e.reason])).toEqual([['J1', 'no MPN']]);
+    expect(res.warnings).toEqual([expect.stringContaining('EXCLUDED (no MPN): J1')]);
+  });
+
+  it('keeps different parts with one note on separate lines, names both, and warns of no conflict', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | PART-6V3 | pending |\n' + '| C2 | 10uF | C_0805 | PART-50V | pending |\n');
+    expect(res.csv).toBe(CSV_HEAD + '10uF,C1,C_0805,pending\n10uF,C2,C_0805,pending\n');
+    expect(res.warnings).toEqual([expect.stringMatching(/^NOTE: no LCSC part # for C1 \(PART-6V3; .*"pending"\), C2 \(PART-50V; .*"pending"\)/)]);
+  });
+
+  it('points a row with a note at the number another row has for its MPN', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | CL21 | C15850 |\n' + '| C2 | 10uF | C_0805 | CL21 | pending |\n');
+    expect(res.warnings).toContainEqual(expect.stringMatching(/^NOTE: C2 has the same MPN as C1 \(CL21\), which has LCSC C15850/));
+    expect(res.warnings.join('\n')).not.toMatch(/different LCSC numbers/);
+  });
+});
+
+describe('notices about several rows, and unverified LCSC-only rows', () => {
+  it('includes an UNVERIFIED LCSC-only row on request, naming it by its LCSC number', () => {
+    const res = buildExport(parseBom(HEAD + '| J1 | USB-C | USB_C | UNVERIFIED | C165948 |\n'), 'jlcpcb', { ...OPTS, includeUnverified: true });
+    expect(res.csv).toBe(CSV_HEAD + 'USB-C,J1,USB_C,C165948\n');
+    expect(res.warnings).toContainEqual(expect.stringContaining('INCLUDED but UNVERIFIED (--include-unverified): J1 (LCSC C165948)'));
+  });
+
+  it('says "them" for two LCSC-only rows', () => {
+    const res = jlc('| J1 | USB-C | USB_C | - | C165948 |\n' + '| J2 | JST | JST_PH | - | C131337 |\n');
+    expect(res.warnings).toEqual([expect.stringMatching(/^NOTE: no MPN for J1 \(LCSC C165948\), J2 \(LCSC C131337\) .* exclude them until BOM\.md names an MPN$/)]);
+  });
+
+  it('says "have" for two rows missing a number a third has', () => {
+    const res = jlc('| C1 | 10uF | C_0805 | CL21 | C15850 |\n' + '| C2 | 10uF | C_0805 | CL21 |  |\n' + '| C3 | 10uF | C_0805 | CL21 |  |\n');
+    expect(res.warnings).toContainEqual(expect.stringContaining('NOTE: C2, C3 have the same MPN as C1 (CL21), which has LCSC C15850'));
   });
 });
