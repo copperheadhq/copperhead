@@ -16,7 +16,7 @@ The byte contract is enforced in CI by `test/draft-reference-boards.test.ts`. Th
 npm run refboards          # re-draft into manual-tests/runs/reference-boards, diff, render
 ```
 
-The script materializes the board under `manual-tests/runs/reference-boards/` (gitignored, per this directory's convention), drafts it, byte-compares against the reference, and renders a PNG next to it for side-by-side comparison.
+The script materializes the board under `manual-tests/runs/reference-boards/` (gitignored, per this directory's convention), drafts it, byte-compares against the reference, and renders a PNG next to it for side-by-side comparison. The preview needs both `kicad-cli` and ImageMagick `convert` with SVG support. A missing preview warns and the script still compares the remaining schematics.
 
 ## Regenerating a reference
 
@@ -25,6 +25,8 @@ After a deliberate engine change:
 ```bash
 npm run refboards -- --update  # copies the fresh draft and render over reference/
 ```
+
+An update needs a new PNG for each board. If rendering fails, both reference files for that board stay unchanged. Other boards still run and the command exits with status 1.
 
 Commit the resulting diff and treat the render change as part of review.
 
