@@ -90,3 +90,10 @@ Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 12.5 The EPIPE exit is installed only for `parts schema`, so a command that reports a verdict keeps failing when its output is cut (`test/parts-cli.test.ts`)
 - [x] 12.6 Tests for branches no test reached: the import's maker and LCSC fill-in, an empty `component` id, `components` that is not an object, stage 6 with neither a manifest nor a BOM.md (`test/parts-review.test.ts`, `test/parts-stage6.test.ts`)
 - [x] 12.7 stdout and stderr write blocking when they are pipes, so `--json` output larger than the pipe buffer is not cut off by the exit that follows it; a reader that stops early still fails a command that reports a verdict (`test/parts-cli.test.ts`)
+
+## 13. Fixes from the pre-merge review of #641 (2026-12-22)
+
+- [x] 13.1 D4, D6: `parts import` reads no spec from a Value with a comma between digits (`4,7uF 6,3V` no longer records `voltage: "3V"`), and says why in a note (`test/parts-merge-review.test.ts`)
+- [x] 13.2 D21: a thermistor's B-value in its Value cell (`NTC 3950K`: four or more digits and a capital K) is never read as its resistance, in `parts check` or in `parts import` (`test/parts-merge-review.test.ts`)
+- [x] 13.3 D1: a version 2 manifest compares refs case-insensitively, so `R1` and `r1` are a duplicate refdes; a version 1 manifest keeps its exact comparison, so its exports do not change (`test/parts-merge-review.test.ts`)
+- [x] 13.4 Pipe writes block for every command but `copperhead mcp`, a long-lived server that a host which stops reading its stderr log would otherwise freeze (`src/util/pipes.ts`, `test/parts-merge-review.test.ts`)
