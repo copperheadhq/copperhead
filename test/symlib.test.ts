@@ -143,6 +143,43 @@ describe('symlib (I9: verify symbols against the installed KiCad library)', () =
   });
 });
 
+describe('symbol discovery uses top-level library entries', () => {
+  let libDir: string;
+
+  beforeAll(async () => {
+    libDir = await mkdtemp(path.join(tmpdir(), 'copperhead-compact-discovery-'));
+    await writeFile(path.join(libDir, 'Compact.kicad_sym'), DEVICE_LIB.replace(/\n\s*/g, ' '), 'utf8');
+  });
+
+  afterAll(async () => {
+    await rm(libDir, { recursive: true, force: true });
+  });
+
+  it('finds an exact symbol in a compact library with searchInstalledSymbols', async () => {
+    expect(await searchInstalledSymbols('R_Small', [libDir])).toEqual(['Compact:R_Small']);
+  });
+
+  it('finds the same compact symbol across libraries', async () => {
+    expect(await findSymbolAcrossLibraries('R_Small', [libDir])).toContainEqual({
+      lib: 'Compact', name: 'R_Small', exact: true,
+    });
+    expect(await resolveLibrarySymbol('Wrong:R_Small', [libDir])).toEqual({
+      status: 'found-elsewhere', libIds: ['Compact:R_Small'],
+    });
+  });
+
+  it('does not report a nested unit as an exact placeable symbol', async () => {
+    const formattedDir = await mkdtemp(path.join(tmpdir(), 'copperhead-formatted-discovery-'));
+    try {
+      await writeFile(path.join(formattedDir, 'Formatted.kicad_sym'), DEVICE_LIB, 'utf8');
+      const matches = await findSymbolAcrossLibraries('R_1_1', [formattedDir]);
+      expect(matches.some((hit) => hit.name === 'R_1_1')).toBe(false);
+    } finally {
+      await rm(formattedDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('cross-library resolution (review findings on #186)', () => {
   let libDir: string;
 
