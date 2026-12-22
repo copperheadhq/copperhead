@@ -9,8 +9,8 @@
  *   npm run scoresheets -- path/a.kicad_sch dir/   any sheets or project directories
  *   COPPERHEAD_CORPUS_DIR=... npm run scoresheets
  *
- * A directory scores `<dir>/<dir>.kicad_sch` when it exists, else its first
- * `.kicad_sch`. No LLM, no network, no subprocess.
+ * A project file identifies the root sheet. Without one, use the directory's
+ * namesake or its only sheet. Pass a file to disambiguate. No LLM or network.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -20,33 +20,44 @@ import { readSheetGeometry } from '../src/kicad/sexp.js';
 const CORPUS = process.env.COPPERHEAD_CORPUS_DIR ?? '/usr/share/kicad/demos';
 const REFERENCES = path.join('manual-tests', 'reference-boards');
 
-function sheetOf(p: string): string | null {
-  if (statSync(p).isFile()) return p;
+function sheetOf(p: string): string {
+  if (statSync(p).isFile()) {
+    if (!p.endsWith('.kicad_sch')) throw new Error('expected a .kicad_sch file');
+    return p;
+  }
+  const files = readdirSync(p, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
+  const projects = files.filter((f) => f.endsWith('.kicad_pro'));
+  const sheets = files.filter((f) => f.endsWith('.kicad_sch'));
   const name = path.basename(p);
-  const own = path.join(p, `${name}.kicad_sch`);
-  if (existsSync(own)) return own;
-  const first = readdirSync(p).find((f) => f.endsWith('.kicad_sch'));
-  return first ? path.join(p, first) : null;
+  if (projects.length) {
+    const project = projects.includes(name + '.kicad_pro') ? name + '.kicad_pro' : projects[0]!;
+    if (projects.length > 1 && project !== name + '.kicad_pro') {
+      throw new Error('multiple projects, pass a schematic file');
+    }
+    const root = path.basename(project, '.kicad_pro') + '.kicad_sch';
+    if (!sheets.includes(root)) throw new Error('missing root ' + root);
+    return path.join(p, root);
+  }
+  const own = name + '.kicad_sch';
+  if (sheets.includes(own)) return path.join(p, own);
+  if (!sheets.length) throw new Error('no schematic found');
+  if (sheets.length > 1) throw new Error('multiple sheets, pass a schematic file');
+  return path.join(p, sheets[0]!);
 }
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
-const targets: { name: string; sheet: string }[] = [];
-if (args.length) {
-  for (const a of args) {
-    const s = sheetOf(a);
-    if (s) targets.push({ name: path.basename(a, '.kicad_sch'), sheet: s });
-  }
-} else {
+const targets = args.map((p) => ({ name: path.basename(p, '.kicad_sch'), input: p }));
+if (!args.length) {
   if (existsSync(CORPUS)) {
     for (const d of readdirSync(CORPUS).sort()) {
-      const s = sheetOf(path.join(CORPUS, d));
-      if (s) targets.push({ name: `demo:${d}`, sheet: s });
+      const input = path.join(CORPUS, d);
+      if (d.endsWith('.kicad_sch') || statSync(input).isDirectory()) targets.push({ name: `demo:${d}`, input });
     }
   }
   if (existsSync(REFERENCES)) {
     for (const d of readdirSync(REFERENCES).sort()) {
-      const s = path.join(REFERENCES, d, 'reference', `${d}.kicad_sch`);
-      if (existsSync(s)) targets.push({ name: `ref:${d}`, sheet: s });
+      const input = path.join(REFERENCES, d, 'reference', `${d}.kicad_sch`);
+      if (existsSync(input)) targets.push({ name: `ref:${d}`, input });
     }
   }
 }
@@ -55,9 +66,10 @@ const f2 = (n: number): string => n.toFixed(2);
 const rows: string[][] = [['sheet', 'parts', '2-pin attached', 'islands', 'power/part', 'labels/part', 'crossings', 'style', 'composite']];
 for (const t of targets) {
   try {
-    const sheets = await readSheetGeometry(t.sheet);
+    const sheet = sheetOf(t.input);
+    const sheets = await readSheetGeometry(sheet);
     const ws = measureWiringStyle(sheets);
-    const r = await scoreSchematic(t.sheet, { docsDir: null });
+    const r = await scoreSchematic(sheet, { docsDir: null });
     const m = (name: string): number => r.metrics.find((x) => x.name === name)?.raw ?? Number.NaN;
     rows.push([
       t.name,
@@ -71,6 +83,7 @@ for (const t of targets) {
       `${f2(r.composite)}${r.cap ? ' (cap)' : ''}`,
     ]);
   } catch (err) {
+    process.exitCode = 1;
     rows.push([t.name, 'error', (err as Error).message.slice(0, 60), '', '', '', '', '', '']);
   }
 }
