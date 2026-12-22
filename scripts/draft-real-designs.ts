@@ -59,7 +59,7 @@ const OUT_ROOT = path.join('manual-tests', 'runs', 'real-designs');
 const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 
 async function rootSchOf(dir: string): Promise<string | null> {
-  const files = await readdir(dir).catch(() => []);
+  const files = await readdir(dir);
   const pro = files.find((f) => f.endsWith('.kicad_pro'));
   if (pro) {
     const base = pro.replace(/\.kicad_pro$/, '.kicad_sch');
@@ -143,10 +143,15 @@ async function which(bin: string): Promise<boolean> {
   }
 }
 
-async function run(project: string): Promise<string> {
+interface Outcome {
+  line: string;
+  status: 'ok' | 'skipped' | 'mismatch';
+}
+
+async function run(project: string): Promise<Outcome> {
   const dir = path.join(CORPUS, project);
   const sch = await rootSchOf(dir);
-  if (!sch) return `${project}: no root schematic`;
+  if (!sch) return { line: `${project}: no root schematic`, status: 'skipped' };
   const out = path.join(OUT_ROOT, project);
   await rm(out, { recursive: true, force: true });
   await mkdir(path.join(out, 'drawn'), { recursive: true });
@@ -190,7 +195,10 @@ async function run(project: string): Promise<string> {
         `\n\n### Original drawing\n\n${originals.map((p) => `- \`${p}\``).join('\n') || '- (not rendered)'}\n`,
       'utf8',
     );
-    return `${project}: REFUSED  parts=${intent.parts.length} nets=${intent.nets.length}  ${why}`;
+    return {
+      line: `${project}: REFUSED  parts=${intent.parts.length} nets=${intent.nets.length}  ${why}`,
+      status: 'ok',
+    };
   }
 
   await writeFile(path.join(out, 'drawn', 'board.kicad_sch'), res.text, 'utf8');
@@ -215,10 +223,11 @@ async function run(project: string): Promise<string> {
       `Drawn by the engine:\n\n${drawn.map((p) => `- \`${p}\``).join('\n') || '- (not rendered)'}\n`,
     'utf8',
   );
-  return (
-    `${project}: DRAFTED  parts=${intent.parts.length} nets=${intent.nets.length} paper=${res.report.paper} ` +
-    `lost=${lost.length} gained=${gained.length}`
-  );
+  return {
+    status: lost.length || gained.length ? 'mismatch' : 'ok',
+    line: `${project}: DRAFTED  parts=${intent.parts.length} nets=${intent.nets.length} paper=${res.report.paper} ` +
+      `lost=${lost.length} gained=${gained.length}`,
+  };
 }
 
 if (!existsSync(CORPUS)) {
@@ -226,22 +235,32 @@ if (!existsSync(CORPUS)) {
   process.exit(1);
 }
 const all = (await readdir(CORPUS, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
-const projects = (only.length ? all.filter((p) => only.includes(p)) : all).sort();
-if (!projects.length) {
-  console.error(`no matching projects in ${CORPUS}`);
-  process.exit(1);
-}
+const projects = only.length ? [...new Set(only)].sort() : all.sort();
+await mkdir(OUT_ROOT, { recursive: true });
 const lines: string[] = [];
+let checked = 0;
 for (const p of projects) {
-  try {
-    const line = await run(p);
-    console.log(line);
-    lines.push(line);
-  } catch (e) {
-    const line = `${p}: ERROR ${(e as Error).message.split('\n')[0]}`;
-    console.log(line);
-    lines.push(line);
+  let line: string;
+  if (!all.includes(p)) {
+    line = `${p}: no matching project`;
+    process.exitCode = 1;
+  } else {
+    try {
+      const result = await run(p);
+      line = result.line;
+      if (result.status !== 'skipped') checked++;
+      if (result.status === 'mismatch' || (result.status === 'skipped' && only.length)) process.exitCode = 1;
+    } catch (e) {
+      line = `${p}: ERROR ${(e as Error).message.split('\n')[0]}`;
+      process.exitCode = 1;
+    }
   }
+  console.log(line);
+  lines.push(line);
+}
+if (!checked) {
+  console.error(`no projects checked in ${CORPUS}`);
+  process.exitCode = 1;
 }
 await writeFile(path.join(OUT_ROOT, 'SUMMARY.md'), `# Real-design draft run\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`, 'utf8');
 console.log(`\nwrote ${path.join(OUT_ROOT, 'SUMMARY.md')}`);

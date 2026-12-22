@@ -23,6 +23,8 @@ The corpus defaults to `/usr/share/kicad/demos`, which ships with KiCad and hold
 
 Requires `kicad-cli`. PNG rendering additionally needs ImageMagick `convert` and is best effort: some of the larger sheets defeat its default resource limits, and when that happens the schematic and netlists are still written, with a note in the output.
 
+The sweep writes `manual-tests/runs/real-designs/SUMMARY.md` after trying every selected project. A failed export, a lost or gained pin group, a missing named project or a run that checks nothing sets exit status 1. In a full sweep, directories without a root sheet are skipped. Asking for one by name makes that a failure. An explicit drafting refusal is a valid result, as in the corpus test. A skipped PNG render is still best effort.
+
 ## What each project leaves behind
 
 ```
