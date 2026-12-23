@@ -1,0 +1,107 @@
+{
+  "_comment": "Tuning knobs for scripts/rank.mjs. score = (impact + urgency) * readiness * costFactor. Edit freely; the script reads this file on every run.",
+  "impact": {
+    "base": 1,
+    "security": 6,
+    "bug": 3,
+    "feature": 1,
+    "docsOrChore": -0.5,
+    "docsOnly": -1,
+    "criticalPath": 1.5,
+    "priorityArea": 1,
+    "bounty": 2,
+    "issueEngagementPer5": 0.5,
+    "issueEngagementMax": 1.5,
+    "blocksPrEach": 2,
+    "blocksPrMax": 4,
+    "approved": 1
+  },
+  "readiness": {
+    "ciSuccess": 1.0,
+    "ciNone": 0.9,
+    "ciAwaitingApproval": 0.9,
+    "ciPending": 0.8,
+    "ciFailing": 0.4,
+    "conflicting": 0.4,
+    "changesRequested": 0.5,
+    "draft": 0.2
+  },
+  "cost": {
+    "_comment": "costFactor = 1 / (1 + ln(1 + srcLines / scaleLines) * strength)",
+    "scaleLines": 100,
+    "strength": 0.5
+  },
+  "urgency": {
+    "_comment": "Only while the PR waits on a maintainer: +perWeek for every 7 days waiting, capped at max.",
+    "perWeek": 0.5,
+    "max": 3
+  },
+  "thresholds": {
+    "staleDays": 30,
+    "quickWinLines": 80,
+    "doNowImpact": 5.5
+  },
+  "labels": {
+    "security": [
+      "security"
+    ],
+    "bug": [
+      "bug"
+    ],
+    "feature": [
+      "enhancement"
+    ],
+    "docsOrChore": [
+      "documentation",
+      "chore"
+    ],
+    "priorityArea": [
+      "area:fab-gate",
+      "area:bom-export",
+      "area:pipeline"
+    ],
+    "bounty": [
+      "bounty"
+    ],
+    "park": [
+      "wontfix",
+      "duplicate",
+      "invalid",
+      "stale"
+    ]
+  },
+  "_maintainersComment": "Logins whose comments and reviews count as maintainer attention. GitHub reports private org members as NONE or CONTRIBUTOR, so authorAssociation alone misses the team; OWNER/MEMBER/COLLABORATOR still count too.",
+  "maintainers": [
+    "animesh-chouhan",
+    "shashank-copperhead",
+    "abhijeet-copperhead",
+    "rewant-copperhead"
+  ],
+  "_srcPrefixComment": "A bug or feature title earns its points only when the PR changes a file under this prefix.",
+  "srcPrefix": "src/",
+  "securityTitle": "\\b(security|vuln|cve|redact|secret|leak|xss|injection)\\b",
+  "securityPaths": [
+    "src/util/redact.ts",
+    "SECURITY.md"
+  ],
+  "criticalPaths": [
+    "src/agent/loop.ts",
+    "src/agent/tools.ts",
+    "src/agent/filetools.ts",
+    "src/agent/ledger.ts",
+    "src/commands/check",
+    "src/kicad/spans.ts",
+    "src/kicad/sexp.ts",
+    "src/kicad/cli.ts",
+    "src/kicad/report.ts",
+    "src/openspec/"
+  ],
+  "ignoreForSize": [
+    "package-lock.json",
+    "dist/",
+    "test/fixtures/",
+    ".snap",
+    "docs/",
+    ".md"
+  ]
+}
