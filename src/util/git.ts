@@ -364,7 +364,7 @@ export async function preserveFailedRun(repo: string, runId: string): Promise<st
     // then unstaging (rather than an exclude pathspec) because `git add`
     // errors outright when a pathspec touches gitignored paths, and runs/ is
     // gitignored in some target repos but tracked in others.
-    await git(repo, ['add', '-A']);
+    await git(repo, ['add', '-A', '--', '.']);
     await git(repo, ['reset', '-q', '--', '.copperhead/runs']);
     const sha = await git(repo, ['stash', 'create']);
     if (!sha) return null;
@@ -436,11 +436,11 @@ export async function applyFailedRun(repo: string, runId: string): Promise<Appli
     // not reported as restored; the index is emptied again at the end, and the
     // audit trail stays out of it, as in preservation.
     await ensureIgnored(repo, GIT_ADD_EXCLUDES);
-    await git(repo, ['add', '-A']);
+    await git(repo, ['add', '-A', '--', '.']);
     await git(repo, ['reset', '-q', '--', '.copperhead/runs']);
-    files = (await git(repo, ['diff', '--name-only', ref])).split('\n').filter(Boolean);
+    files = (await git(repo, ['diff', '--name-only', '--relative', '-z', ref])).split('\0').filter(Boolean);
     if (files.length) {
-      const inEntry = new Set((await git(repo, ['ls-tree', '-r', '--name-only', ref])).split('\n').filter(Boolean));
+      const inEntry = new Set((await git(repo, ['ls-tree', '-r', '--name-only', '-z', ref])).split('\0').filter(Boolean));
       const take = files.filter((f) => inEntry.has(f));
       const drop = files.filter((f) => !inEntry.has(f));
       if (take.length) await git(repo, ['checkout', ref, '--', ...take]);
@@ -474,7 +474,7 @@ export async function headCommit(repo: string): Promise<string> {
 
 /** A file's exact bytes at a commit (no trimming), or null when it is not there. */
 export async function fileAtCommit(repo: string, commit: string, rel: string): Promise<string | null> {
-  const res = await execa('git', ['show', `${commit}:${rel.split(path.sep).join('/')}`], { cwd: repo, reject: false, stripFinalNewline: false });
+  const res = await execa('git', ['show', `${commit}:./${rel.split(path.sep).join('/')}`], { cwd: repo, reject: false, stripFinalNewline: false });
   return res.exitCode === 0 ? String(res.stdout) : null;
 }
 
@@ -507,7 +507,7 @@ export async function commitAll(repo: string, message: string): Promise<string> 
 }
 
 export async function changedFiles(repo: string, sinceHead: string): Promise<string[]> {
-  const tracked = await git(repo, ['diff', '--name-only', sinceHead]);
-  const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard']);
-  return [...new Set([...tracked.split('\n'), ...untracked.split('\n')])].filter(Boolean);
+  const tracked = await git(repo, ['diff', '--name-only', '--relative', '-z', sinceHead]);
+  const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard', '-z']);
+  return [...new Set([...tracked.split('\0'), ...untracked.split('\0')])].filter(Boolean);
 }
