@@ -561,9 +561,9 @@ describe('create pipeline end to end (brief -> committed final stage)', () => {
       const scripted = makeScripted(
         fullScript({
           1: [
-            { tool: 'no-tool', text: 'looking at the brief' },
-            { tool: 'no-tool', text: 'still looking at the brief' },
-            { tool: 'no-tool', text: 'thinking about the brief' },
+            { tool: 'no-tool', args: {}, text: 'looking at the brief' },
+            { tool: 'no-tool', args: {}, text: 'still looking at the brief' },
+            { tool: 'no-tool', args: {}, text: 'thinking about the brief' },
           ],
         }),
       );
