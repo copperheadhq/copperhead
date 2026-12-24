@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Deterministic PR priority ranking for the pr-triage skill. Fetches every open
 // PR in a few paged GraphQL calls, scores each one with weights.json, and sorts
-// them into action buckets. No LLM and no writes: it only reads from GitHub.
+// them into action buckets, with a priority (P0 critical to P3 low) and a
+// status each. No LLM and no writes: it only reads from GitHub; apply.mjs is
+// the one script that writes, and only for PRs a maintainer confirmed.
 //
 // Usage:
 //   node .claude/skills/pr-triage/scripts/rank.mjs [flags]
@@ -54,13 +56,9 @@ function parseArgs(argv) {
 }
 
 // ---------- fetch ----------
-const QUERY = `
-query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 25, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title url isDraft createdAt updatedAt
+/** The fields scorePr reads, shared with apply.mjs's single-PR query. */
+export const PR_FIELDS = `
+        number title url state isDraft createdAt updatedAt
         author { login }
         authorAssociation
         baseRefName headRefName isCrossRepository
@@ -73,18 +71,25 @@ query($owner: String!, $name: String!, $cursor: String) {
         }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } checkSuites(first: 20) { nodes { conclusion } } } } }
         reviews(last: 10) { nodes { author { login } authorAssociation state submittedAt } }
-        comments(last: 10) { nodes { author { login __typename } authorAssociation createdAt } }
+        comments(last: 10) { nodes { author { login __typename } authorAssociation createdAt } }`;
+
+const QUERY = `
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 25, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {${PR_FIELDS}
       }
     }
   }
 }`;
 
-function gh(args) {
+export function gh(args) {
   return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 5 * 60 * 1000 });
 }
 
 // GitHub's GraphQL endpoint answers a heavy page with a 502 or 504 now and then; retry those.
-function ghRetry(args, tries = 4) {
+export function ghRetry(args, tries = 4) {
   for (let i = 1; ; i++) {
     try {
       return gh(args);
@@ -131,7 +136,7 @@ function srcLines(files, ignore) {
 }
 
 export function scorePr(pr, ctx) {
-  const { W, now, blocksCount } = ctx;
+  const { W, now, blocksCount, stackedOn = new Map() } = ctx;
   const I = W.impact, R = W.readiness;
   const labels = new Set(pr.labels.nodes.map((l) => lc(l.name)));
   const files = pr.files.nodes;
@@ -236,6 +241,32 @@ export function scorePr(pr, ctx) {
 
   const score = Math.max(0, (impact + urgency) * readiness * costFactor);
 
+  // --- priority: impact and flags only, never readiness or size ---
+  const onPath = (paths) => files.filter((f) => (paths || []).some((p) => f.path === p || f.path.startsWith(p))).map((f) => f.path);
+  const railFiles = onPath(W.safetyRailPaths);
+  // a security label is a maintainer's word; a title or path match only counts on a fix, not on a feature that touches redact.ts
+  const securityFix = hasAny(labels, W.labels.security) || (security && bug);
+  const flags = { securityFix, safetyRailFix: bug && railFiles.length > 0 };
+  const levels = W.priority.levels;
+  const level =
+    levels.find((L, i) => (L.when || []).some((w) => flags[w]) || (L.minImpact !== undefined && impact >= L.minImpact) || (i === levels.length - 1)) ?? levels.at(-1);
+  const priorityWhy = (level.when || []).some((w) => flags[w])
+    ? flags.securityFix && (level.when || []).includes('securityFix')
+      ? 'security fix'
+      : `bug fix in a safety rail (${railFiles[0]})`
+    : level.minImpact !== undefined
+      ? `impact ${round(impact)} ≥ ${level.minImpact}`
+      : `impact ${round(impact)} below every other level`;
+  const priority = { id: level.id, name: level.name, label: level.label, target: level.target, why: priorityWhy };
+  const labelled = [...labels].filter((l) => l.startsWith(lc(W.priority.labelPrefix)));
+
+  // --- status: what it waits on, only what GitHub does not show ---
+  const blockedBy = stackedOn.get(pr.baseRefName) ?? null;
+  let status = null;
+  if (blockers.some((b) => b !== 'draft')) status = 'needs-author';
+  else if (blockedBy) status = 'blocked';
+  else if (approved && ci === 'SUCCESS' && pr.mergeable === 'MERGEABLE' && !pr.isDraft) status = 'ready-to-merge';
+
   // --- bucket ---
   // the stale bot cannot tell who the PR waits on: its label only parks PRs whose author went quiet
   const parkList = W.labels.park.filter((l) => !(l === 'stale' && waitingOn === 'maintainer'));
@@ -271,6 +302,11 @@ export function scorePr(pr, ctx) {
     reviewDecision: pr.reviewDecision,
     isDraft: pr.isDraft,
     security,
+    priority,
+    /** Priority labels the PR carries now (lower-cased), whoever set them. */
+    priorityLabels: labelled,
+    status,
+    blockedBy,
     waitingOn,
     waitingDays: Math.floor(waitingDays),
     idleDays: Math.floor(idleDays),
@@ -337,6 +373,7 @@ function nextAction(r) {
 }
 
 function esc(s) { return String(s).replace(/\|/g, '\\|'); }
+let W_PREFIX = 'priority:';
 
 function markdown(result, args) {
   const { repo, fetchedAt, ranked, excludedDrafts, totalOpen } = result;
@@ -344,6 +381,10 @@ function markdown(result, args) {
   lines.push(`# PR triage: ${repo}`);
   lines.push('');
   lines.push(`Fetched ${fetchedAt}. ${totalOpen} open PRs; ${ranked.length} ranked${excludedDrafts ? `, ${excludedDrafts} drafts excluded (--include-drafts to rank them)` : ''}${args.area ? `, filtered to area "${args.area}"` : ''}.`);
+  lines.push('');
+  const byPriority = new Map();
+  for (const r of ranked) byPriority.set(r.priority.id, (byPriority.get(r.priority.id) || 0) + 1);
+  lines.push(`Priority: ${[...byPriority.entries()].sort().map(([k, n]) => `${k} ${n}`).join(' · ')}. Priority is how much a PR matters; the bucket is what to do with it now.`);
   lines.push('');
   lines.push('| Bucket | Count |');
   lines.push('|---|---|');
@@ -357,8 +398,8 @@ function markdown(result, args) {
     const rows = ranked.filter((r) => r.bucket === k);
     if (!rows.length || shown >= args.top) continue;
     lines.push('', `## ${name} (${rows.length})`, '', `_${blurb}_`, '');
-    lines.push('| # | PR | Score | Why | Size | CI | Next |');
-    lines.push('|---|---|---|---|---|---|---|');
+    lines.push('| # | PR | Priority | Score | Why | Size | CI | Next |');
+    lines.push('|---|---|---|---|---|---|---|---|');
     for (const r of rows) {
       if (shown >= args.top) break;
       rank++; shown++;
@@ -366,12 +407,27 @@ function markdown(result, args) {
       const comp = r.competesWith.length ? `; ⚠ same issue as #${[...new Set(r.competesWith.map((c) => c.pr))].join(', #')}` : '';
       const ov = r.overlapsWith.length ? `; overlaps #${r.overlapsWith.map((o) => o.pr).join(', #')}` : '';
       const ciCell = r.ci === 'AWAITING_APPROVAL' ? 'not run (needs approval)' : r.ci.toLowerCase();
-      lines.push(`| ${rank} | [#${r.number}](${r.url}) ${esc(r.title.slice(0, 70))} | ${r.score} | ${esc(why + comp + ov)} | ${r.srcLines} | ${ciCell} | ${esc(nextAction(r))} |`);
+      const pri = `${r.priority.id} ${r.priority.name}${r.priorityLabels.length && !r.priorityLabels.includes(lc(r.priority.label)) ? ` (labelled ${r.priorityLabels.map((l) => l.slice(W_PREFIX.length)).join(', ')})` : ''}`;
+      lines.push(`| ${rank} | [#${r.number}](${r.url}) ${esc(r.title.slice(0, 70))} | ${esc(pri)} | ${r.score} | ${esc(why + comp + ov)} | ${r.srcLines} | ${ciCell} | ${esc(nextAction(r))} |`);
     }
   }
   if (shown < ranked.length) lines.push('', `_${ranked.length - shown} more not shown (--top ${args.top})._`);
-  lines.push('', '_Score = (impact + urgency) × readiness × cost factor. Size = changed src lines (lock files, fixtures, docs excluded). Weights: `.claude/skills/pr-triage/weights.json`._');
+  lines.push('', '_Priority = impact and the security and safety-rail flags only (P0 critical, P1 high, P2 medium, P3 low); "labelled" shows a PR whose label differs. Score = (impact + urgency) × readiness × cost factor. Size = changed src lines (lock files, fixtures, docs excluded). Weights: `.claude/skills/pr-triage/weights.json`._');
   return lines.join('\n');
+}
+
+/**
+ * Stacked PRs: a PR whose base is another open PR's head branch is blocked by
+ * it. `blocksCount`: head branch → how many PRs stack on it; `stackedOn`: head
+ * branch → the PR number that owns it. Takes nodes with at least number,
+ * headRefName, baseRefName and isCrossRepository.
+ */
+export function stackContext(prs) {
+  const owners = new Map();
+  for (const p of prs) if (!p.isCrossRepository && p.headRefName !== p.baseRefName && !['main', 'master'].includes(p.headRefName)) owners.set(p.headRefName, p.number);
+  const blocksCount = new Map();
+  for (const p of prs) if (!['main', 'master'].includes(p.baseRefName) && owners.has(p.baseRefName)) blocksCount.set(p.baseRefName, (blocksCount.get(p.baseRefName) || 0) + 1);
+  return { blocksCount, stackedOn: owners };
 }
 
 // ---------- main ----------
@@ -382,10 +438,8 @@ function main() {
   if (args.save) writeFileSync(args.save, JSON.stringify(dump));
   const now = args.input ? Date.parse(dump.fetchedAt) : Date.now();
 
-  // stacked PRs: a PR whose base is another open PR's head branch is blocked by it
-  const heads = new Set(dump.prs.filter((p) => !p.isCrossRepository && p.headRefName !== p.baseRefName && !['main', 'master'].includes(p.headRefName)).map((p) => p.headRefName));
-  const blocksCount = new Map();
-  for (const p of dump.prs) if (!['main', 'master'].includes(p.baseRefName) && heads.has(p.baseRefName)) blocksCount.set(p.baseRefName, (blocksCount.get(p.baseRefName) || 0) + 1);
+  const { blocksCount, stackedOn } = stackContext(dump.prs);
+  W_PREFIX = W.priority.labelPrefix;
 
   let prs = dump.prs;
   const excludedDrafts = args.drafts ? 0 : prs.filter((p) => p.isDraft).length;
@@ -395,7 +449,7 @@ function main() {
     prs = prs.filter((p) => p.labels.nodes.some((l) => want.has(lc(l.name))));
   }
 
-  const ranked = prs.map((p) => scorePr(p, { W, now, blocksCount }));
+  const ranked = prs.map((p) => scorePr(p, { W, now, blocksCount, stackedOn }));
   ranked.sort((a, b) => ORDER[a.bucket] - ORDER[b.bucket] || b.score - a.score || a.number - b.number);
   overlaps(ranked);
   competitors(ranked);

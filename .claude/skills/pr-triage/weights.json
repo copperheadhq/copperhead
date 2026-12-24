@@ -41,6 +41,73 @@
     "quickWinLines": 80,
     "doNowImpact": 5.5
   },
+  "_priorityComment": "Priority says how much a PR matters, from impact alone (plus flags), never from readiness or size: a critical PR with red CI stays critical and waits on its author. Levels are tried in order; the first a PR meets (a `when` flag or minImpact) wins, and the last is the fallback. Impact: a plain bug fix scores 4, a feature 2, docs 0. Flags: securityFix = the security label, or a security-sensitive bug fix; safetyRailFix = a bug fix changing a safetyRailPaths file. P0 is otherwise a maintainer's call (a regression, a broken main): set the label by hand and triage keeps it. Tuned on the live queue of 2026-12-24: of 198 active (not parked) PRs, 0 P0 (a security fix there lacked a fix title and the label), 35% P1, 48% P2, 17% P3. If P1 grows past about a third, raise P1's minImpact.",
+  "priority": {
+    "labelPrefix": "priority:",
+    "levels": [
+      {
+        "id": "P0",
+        "name": "critical",
+        "label": "priority:P0-critical",
+        "when": [
+          "securityFix"
+        ],
+        "target": "review within 1 day",
+        "color": "b60205",
+        "description": "Breaks something people rely on: a security fix; set by hand for a regression or a broken main or CI"
+      },
+      {
+        "id": "P1",
+        "name": "high",
+        "label": "priority:P1-high",
+        "minImpact": 4.5,
+        "target": "review this week",
+        "color": "d93f0b",
+        "description": "A bug fix with one more signal (critical path, priority area, engaged issue, stacked PRs), or any fix to a safety rail",
+        "when": [
+          "safetyRailFix"
+        ]
+      },
+      {
+        "id": "P2",
+        "name": "medium",
+        "label": "priority:P2-medium",
+        "minImpact": 1.5,
+        "target": "normal review queue",
+        "color": "fbca04",
+        "description": "Normal work: features, improvements, minor fixes"
+      },
+      {
+        "id": "P3",
+        "name": "low",
+        "label": "priority:P3-low",
+        "target": "when there is time",
+        "color": "c5def5",
+        "description": "Nice to have: docs, chores, refactors, polish"
+      }
+    ]
+  },
+  "_statusComment": "Status says what a PR waits on; it changes every few days. Only what GitHub does not already show. A PR gets at most one; none while it simply waits for review.",
+  "status": {
+    "labelPrefix": "status:",
+    "labels": {
+      "needs-author": {
+        "label": "status:needs-author",
+        "color": "e99695",
+        "description": "Waiting on the author: failing CI, merge conflicts or requested changes"
+      },
+      "blocked": {
+        "label": "status:blocked",
+        "color": "5319e7",
+        "description": "Waits on another PR to merge first"
+      },
+      "ready-to-merge": {
+        "label": "status:ready-to-merge",
+        "color": "0e8a16",
+        "description": "Approved, green and mergeable: a maintainer can merge it"
+      }
+    }
+  },
   "labels": {
     "security": [
       "security"
@@ -83,6 +150,15 @@
   "securityPaths": [
     "src/util/redact.ts",
     "SECURITY.md"
+  ],
+  "_safetyRailComment": "A bug fix that changes one of these is at least P1: it repairs a safety rail (spec gate, verification gate, check staying offline, secrets, the sync ledger). Changing them in a feature only counts as a critical path.",
+  "safetyRailPaths": [
+    "src/agent/tools.ts",
+    "src/agent/filetools.ts",
+    "src/agent/ledger.ts",
+    "src/commands/check",
+    "src/util/redact.ts",
+    "src/openspec/"
   ],
   "criticalPaths": [
     "src/agent/loop.ts",
