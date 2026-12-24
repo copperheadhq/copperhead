@@ -19,6 +19,9 @@ import { webPolicy } from './web/labels.js';
 /** Bumped by hand when a verdict rule changes in code that the digest cannot see. */
 export const POLICY_VERSION = 1;
 
+/** A record older than this at the current date is flagged, never failed (D12, "Old records are flagged"). */
+export const LIFECYCLE_MAX_AGE_DAYS = 30;
+
 export interface Policy {
   version: number;
   digest: string;
@@ -40,6 +43,7 @@ function plain(v: unknown): unknown {
 export function policyInputs(): unknown {
   return plain({
     version: POLICY_VERSION,
+    lifecycleMaxAgeDays: LIFECYCLE_MAX_AGE_DAYS,
     registry: REGISTRY,
     manufacturers: manufacturerTable(),
     web: webPolicy(),

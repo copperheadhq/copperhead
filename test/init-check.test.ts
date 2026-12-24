@@ -98,8 +98,10 @@ describe('copperhead check (AC-2)', () => {
         fills: { stale: false, staleAccountsFor: 0, staleZones: [], unfilled: [] },
       });
       expect(res.drift.ok).toBe(true);
-      expect(Object.keys(res).sort()).toEqual(['boardMissing', 'constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec']);
+      expect(Object.keys(res).sort()).toEqual(['boardMissing', 'constraints', 'drc', 'drift', 'erc', 'legibility', 'ok', 'openspec', 'verification']);
       expect(res.boardMissing).toBeNull();
+      // always present, null in a repo with no docs/parts.verification.json
+      expect(res.verification).toBeNull();
       expect(res.legibility.counts.error).toBe(0);
     } finally {
       await cleanup();

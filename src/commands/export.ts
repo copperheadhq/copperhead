@@ -10,6 +10,9 @@ import { checkPartData, type PartRecord } from '../kicad/parts/data.js';
 import { manifestRows } from '../kicad/parts/rows.js';
 import { PART_IDENTITY } from '../kicad/parts/manufacturers.js';
 import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
+import { readVerificationGates, refsLabel, type PartGate, type VerificationGates } from '../research/gates.js';
+import { systemNow } from '../research/clock.js';
+import { RecordFileError } from '../research/record.js';
 
 /**
  * `copperhead export bom` (capability supplier-bom-export): deterministic,
@@ -26,6 +29,21 @@ export interface ExportBomOptions {
   includeUnverified: boolean;
   /** Export a version 2 manifest with required fields missing, as warnings (never with wrong data). */
   allowIncomplete?: boolean;
+  /** The clock, for the old-record warning; the wall clock by default. */
+  now?: () => number;
+}
+
+/** A part's verification as `--json` reports it (add-part-verification D15). */
+export interface ExportVerification {
+  component: string;
+  refs: string[];
+  state: 'current' | 'stale';
+  status: PartGate['status'];
+  reasons: string[];
+  web?: PartGate['web'];
+  asOf: string;
+  ageDays: number;
+  accepted: { field: string; source: string; url?: string; reason: string }[];
 }
 
 export interface ExportBomResult extends ExportResult {
@@ -40,6 +58,8 @@ export interface ExportBomResult extends ExportResult {
   manifestSha256: string | null;
   /** The structured part data (the "BOM.json" view), or null when read from BOM.md. */
   parts: PartRecord[] | null;
+  /** The verification record's reading, or null when the repo has none (or no version 2 manifest). */
+  verification: { recordPath: string; sha256: string; parts: ExportVerification[] } | null;
 }
 
 /** Lines of a finding list, indented under a heading. */
@@ -54,6 +74,7 @@ interface ExportSource {
   parts: PartRecord[] | null;
   /** Warnings the source adds ahead of the export's own. */
   notes: string[];
+  verification: VerificationGates | null;
 }
 
 /**
@@ -64,7 +85,7 @@ interface ExportSource {
  * unless `allowIncomplete`. A repo with no manifest keeps the BOM.md path,
  * with a note naming the migration.
  */
-async function exportSource(repoRoot: string, docs: string, schematic: string | null, allowIncomplete: boolean): Promise<ExportSource> {
+async function exportSource(repoRoot: string, docs: string, schematic: string | null, allowIncomplete: boolean, now: number): Promise<ExportSource> {
   const docsDir = path.join(repoRoot, docs);
   const manifestRel = path.join(docs, MANIFEST_FILENAME);
   const loaded = await loadManifest(docsDir);
@@ -95,6 +116,7 @@ async function exportSource(repoRoot: string, docs: string, schematic: string | 
       manifestVersion: null,
       manifestSha256: null,
       parts: null,
+      verification: null,
       notes: [`NOTE: exported from BOM.md because there is no ${manifestRel}; run \`copperhead parts import\` to make the manifest the source of truth for parts`],
     };
   }
@@ -113,7 +135,90 @@ async function exportSource(repoRoot: string, docs: string, schematic: string | 
     }
     for (const g of report.gaps) notes.push(`INCOMPLETE (--allow-incomplete): ${g.detail}`);
   }
-  return { rows: manifestRows(manifest, report), source: 'manifest', manifestVersion: manifest.version, manifestSha256: manifest.sha256 ?? null, parts: report.records, notes };
+  const verification = manifest.version >= 2 ? await verificationGate(repoRoot, docs, manifest, now) : null;
+  return { rows: manifestRows(manifest, report), source: 'manifest', manifestVersion: manifest.version, manifestSha256: manifest.sha256 ?? null, parts: report.records, notes, verification };
+}
+
+/**
+ * The verification record, read offline (add-part-verification D15, D22). A
+ * current CONFLICT or an unaccepted web mismatch refuses the export whatever
+ * the flags: a wrong part on an assembled board cannot be undone. A record
+ * file that cannot be read refuses it too: losing a CONFLICT by misreading
+ * would open the gate.
+ */
+async function verificationGate(repoRoot: string, docs: string, manifest: Parameters<typeof readVerificationGates>[2], now: number): Promise<VerificationGates | null> {
+  let g: VerificationGates | null;
+  try {
+    g = await readVerificationGates(repoRoot, docs, manifest, now);
+  } catch (err) {
+    if (err instanceof RecordFileError) throw new ExportError(`${err.message}; the export reads it to refuse known-wrong parts, so it does not export without it`);
+    throw err;
+  }
+  if (!g) return null;
+  const refusals: string[] = [];
+  for (const p of g.parts) {
+    if (p.state !== 'current') continue;
+    const label = refsLabel(p.refs, p.component);
+    for (const c of p.conflicts) refusals.push(`  - ${label}${c.alternate ? ` (alternate ${c.alternate})` : ''}: ${c.source} says ${c.field} is ${c.raw ?? 'something else'} (CONFLICT)`);
+    for (const w of p.webMismatches) refusals.push(`  - ${label}${w.alternate ? ` (alternate ${w.alternate})` : ''}: the web says ${w.field} is ${w.raw ?? 'something else'}: "${w.quote ?? ''}" (${w.url}) (WEB-MISMATCH)`);
+  }
+  if (refusals.length) {
+    throw new ExportError(
+      `${g.recordPath} records part(s) known not to match the manifest; fix the manifest, or if the source is wrong, \`copperhead parts accept <ref> <field> --source <id> [--url <url>] --reason <why>\` (no flag skips this):\n${refusals.join('\n')}`,
+    );
+  }
+  return g;
+}
+
+/** A current VERIFIED record makes its rows verified for the export; the BOM.md render and the manifest are not touched (D15). */
+function applyVerified(rows: BomRow[], g: VerificationGates | null): { rows: BomRow[]; notes: string[] } {
+  if (!g) return { rows, notes: [] };
+  const verified = new Map<string, PartGate>();
+  for (const p of g.parts) if (p.state === 'current' && p.status === 'VERIFIED') for (const r of p.refs) verified.set(r, p);
+  const notes: string[] = [];
+  const out = rows.map((row) => {
+    const p = verified.get(row.refdes);
+    if (!p || !row.unverified) return row;
+    notes.push(`VERIFIED by its record: ${row.refdes} (${row.mpn || `LCSC ${row.lcsc}`}) is included on ${g.recordPath} as of ${p.asOf.slice(0, 10)}, not on a person's "verified"`);
+    return { ...row, unverified: false };
+  });
+  return { rows: out, notes };
+}
+
+/** For each part left out as unverified, its web proof for a person to review (D22): a web match never verifies it. */
+function webReview(excluded: ExportResult['excluded'], g: VerificationGates | null): string[] {
+  if (!g) return [];
+  const byRef = new Map<string, PartGate>();
+  for (const p of g.parts) if (p.state === 'current' && p.webProofs.length) for (const r of p.refs) byRef.set(r, p);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const { row, reason } of excluded) {
+    const p = byRef.get(row.refdes);
+    if (reason !== 'UNVERIFIED' || !p || seen.has(p.component)) continue;
+    seen.add(p.component);
+    const lines = p.webProofs.map((w) => `    ${w.field}${w.alternate ? ` (alternate ${w.alternate})` : ''} ${w.result}: ${w.url}${w.quote ? ` "${w.quote}"` : ''}`);
+    out.push(`REVIEW (${p.web ?? 'no web result'}, not verified): ${refsLabel(p.refs, p.component)} has web proof; read it and set "verified": true in the manifest to order it:\n${lines.join('\n')}`);
+  }
+  return out;
+}
+
+function verificationJson(g: VerificationGates | null): ExportBomResult['verification'] {
+  if (!g) return null;
+  return {
+    recordPath: g.recordPath,
+    sha256: g.sha256,
+    parts: g.parts.map((p) => ({
+      component: p.component,
+      refs: p.refs,
+      state: p.state,
+      status: p.status,
+      reasons: p.reasons,
+      ...(p.web ? { web: p.web } : {}),
+      asOf: p.asOf,
+      ageDays: p.ageDays,
+      accepted: p.accepted.map((a) => ({ field: a.field, source: a.source, ...(a.url ? { url: a.url } : {}), reason: a.reason })),
+    })),
+  };
 }
 
 const OUT_DIR = 'outputs';
@@ -130,21 +235,22 @@ export function outFileFor(supplier: Supplier): string {
 export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomResult> {
   const config = await loadConfig(opts.repoRoot);
   // Refuse loudly rather than let a drifted or wrong parts list become a wrong order.
-  const src = await exportSource(opts.repoRoot, config.docs, config.schematic, opts.allowIncomplete ?? false);
-  const rows = src.rows;
+  const src = await exportSource(opts.repoRoot, config.docs, config.schematic, opts.allowIncomplete ?? false, (opts.now ?? systemNow)());
+  const { rows, notes: verifiedNotes } = applyVerified(src.rows, src.verification);
   const built = buildExport(rows, opts.supplier, {
     boards: opts.boards,
     spares: opts.spares,
     includeUnverified: opts.includeUnverified,
     ...((src.manifestVersion ?? 1) >= 2 ? { identity: PART_IDENTITY, partsFile: path.join(config.docs, MANIFEST_FILENAME) } : {}),
   });
-  const result = { ...built, warnings: [...src.notes, ...built.warnings] };
+  const verificationNotes = src.verification ? [...src.verification.warnings.map((w) => `VERIFICATION: ${w}`), ...src.verification.notes.map((n) => `VERIFICATION: ${n}`)] : [];
+  const result = { ...built, warnings: [...src.notes, ...verificationNotes, ...verifiedNotes, ...built.warnings, ...webReview(built.excluded, src.verification)] };
 
   const outPath = outFileFor(opts.supplier);
   await mkdir(path.join(opts.repoRoot, OUT_DIR), { recursive: true });
   await writeFile(path.join(opts.repoRoot, outPath), result.csv, 'utf8');
 
-  return { ...result, supplier: opts.supplier, outPath, source: src.source, manifestVersion: src.manifestVersion, manifestSha256: src.manifestSha256, parts: src.parts };
+  return { ...result, supplier: opts.supplier, outPath, source: src.source, manifestVersion: src.manifestVersion, manifestSha256: src.manifestSha256, parts: src.parts, verification: verificationJson(src.verification) };
 }
 
 export interface CreateBom {

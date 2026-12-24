@@ -36,11 +36,9 @@ import {
   readRecordFile,
   recordFileSha256,
   recordPath,
-  withAlternates,
   writeRecordFile,
   type Fact,
   type Lookup,
-  type Outcome,
   type QueryCandidate,
   type Verdict,
   type VerificationFile,
@@ -48,6 +46,7 @@ import {
 } from './record.js';
 import { selectTargets, targetKey, targetsOf, wantedFields, type VerifyTarget } from './target.js';
 import { fetchUrl, lcscNote, proveFetched, type FetchedUrl, type WebLookup } from './web/checker.js';
+import { storeOutcomes } from './gates.js';
 import { MAX_URLS_PER_PART, finderInput, runFinder, type Finder } from './web/finder.js';
 import { pageFailure, provePage, type CheckedCandidate } from './web/page.js';
 import type { WebCandidate } from './web/prove.js';
@@ -524,22 +523,8 @@ export async function runPartsVerify(opts: VerifyOptions): Promise<VerifyResult>
   // merge, then compute and store every touched component's outcome, alternates included
   const merged = new Map(file.records.map((r) => [targetKey(r), r] as const));
   for (const [k, r] of written) merged.set(k, r);
-  const out: VerificationFile = { records: [...merged.values()], acceptances: file.acceptances };
   const touched = new Set([...written.values()].map((r) => r.component));
-  const byKey = new Map(targets.map((t) => [targetKey(t), t] as const));
-  const outcomes = new Map<string, Outcome>();
-  for (const r of out.records) {
-    if (!touched.has(r.component)) continue;
-    const t = byKey.get(targetKey(r));
-    if (!t || t.inputDigest !== r.inputDigest) continue; // a stale or orphaned record keeps what it says
-    outcomes.set(targetKey(r), computeOutcome(r, t, out.acceptances));
-  }
-  out.records = out.records.map((r) => {
-    const own = outcomes.get(targetKey(r));
-    if (!own) return r;
-    const final = r.alternate === undefined ? withAlternates(own, out.records.filter((a) => a.component === r.component && a.alternate !== undefined).map((a) => outcomes.get(targetKey(a))).filter((o): o is Outcome => !!o)) : own;
-    return { ...r, status: final.status, reasons: final.reasons, ...(final.web ? { web: final.web } : { web: undefined }) };
-  });
+  const { file: out, outcomes } = storeOutcomes({ records: [...merged.values()], acceptances: file.acceptances }, targets, touched);
 
   for (const t of selected) {
     const part = partOf(t);

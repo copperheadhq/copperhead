@@ -20,7 +20,8 @@ import {
   ExportError,
 } from './commands/export.js';
 import { DEFAULT_BOARDS, DEFAULT_SPARES } from './kicad/bom-export.js';
-import { runPartsImport, runPartsRender, runPartsCheck, PartsError } from './commands/parts.js';
+import { runPartsImport, runPartsRender, runPartsCheck, runPartsAccept, PartsError } from './commands/parts.js';
+import { SecretRefusedError } from './util/redact.js';
 import { formatVerifyReport } from './commands/parts-verify.js';
 import { runPartsVerify, VerifyUsageError } from './research/verify.js';
 import { RecordFileError } from './research/record.js';
@@ -748,7 +749,7 @@ exportCmd
 
 const partsCmd = program
   .command('parts')
-  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network), and verify parts against the web (`parts verify`, the only networked parts command)');
+  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network), verify parts against the web (`parts verify`, the only networked parts command), and accept a known source error (`parts accept`)');
 
 /** Print a parts command's failure and exit 1: PartsError is actionable, anything else unexpected. */
 const partsFailed = (err: unknown): never => {
@@ -880,6 +881,33 @@ partsCmd
     } catch (err) {
       console.error((err as Error).message);
       process.exit(err instanceof VerifyUsageError || err instanceof RecordFileError ? 2 : 1);
+    }
+  });
+
+partsCmd
+  .command('accept')
+  .description('record, offline, that one source is wrong about one field of a part (a catalog or page typo), so its mismatch stops blocking check and the export; the reason is committed beside it')
+  .argument('<ref>', 'a ref, component id, or alternate MPN')
+  .argument('<field>', 'the field the source gets wrong (never mpn or manufacturer)')
+  .option('--source <id>', 'the source whose value is wrong (this version: web)')
+  .option('--url <url>', 'for --source web: the page whose value is wrong')
+  .option('--reason <text>', 'why the source is wrong and the manifest right, e.g. "datasheet p.3: 25 V"')
+  .action(async (ref: string, field: string, opts: { source?: string; url?: string; reason?: string }) => {
+    const repo = repoOf(program.opts());
+    try {
+      if (!opts.source) throw new PartsError('parts accept needs --source <id>: the source whose value is wrong. Nothing was written.');
+      const res = await runPartsAccept({ repoRoot: repo, name: ref, field, source: opts.source, ...(opts.url !== undefined ? { url: opts.url } : {}), ...(opts.reason !== undefined ? { reason: opts.reason } : {}) });
+      if (program.opts().json) console.log(JSON.stringify(res, null, 2));
+      else {
+        const where = res.acceptance.source === 'web' ? `the web (${res.acceptance.url})` : res.acceptance.source;
+        console.log(`accepted: ${res.refs.join(', ') || res.acceptance.component} ${field} is not "${res.raw}" as ${where} says (${res.acceptance.reason})`);
+        console.log(`wrote ${res.recordPath} (acceptances[${res.index}]); ${res.acceptance.component} is now ${res.status}${res.web ? `, ${res.web}` : ''}`);
+        console.log('the acceptance lapses when the source states another value or the part data changes');
+      }
+      process.exit(0);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(err instanceof PartsError || err instanceof SecretRefusedError ? 2 : 1);
     }
   });
 

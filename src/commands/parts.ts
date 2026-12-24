@@ -1,8 +1,10 @@
 /**
- * `copperhead parts import | render | check` (change add-structured-part-specs):
- * the human commands for the parts manifest, the source of truth for parts.
- * Deterministic, LLM-free and network-free, like `check` and `export`; this
- * module must never import a provider.
+ * `copperhead parts import | render | check | accept` (changes
+ * add-structured-part-specs and add-part-verification): the human commands
+ * for the parts manifest, the source of truth for parts, and for the
+ * decisions recorded beside its verification. Deterministic, LLM-free and
+ * network-free, like `check` and `export`; this module must never import a
+ * provider or network code (`parts verify` lives in src/research/verify.ts).
  */
 
 import path from 'node:path';
@@ -17,6 +19,22 @@ import { importBom, unreadV1Keys, upgradeManifest } from '../kicad/parts/import.
 import { validateHere } from '../kicad/parts/stage.js';
 import { listSymbols } from '../kicad/sexp.js';
 import type { ManifestFinding } from '../kicad/parts/manifest.js';
+import { mpnKey } from '../kicad/parts/manufacturers.js';
+import { rfc3339, systemNow } from '../research/clock.js';
+import { refsLabel, storeOutcomes } from '../research/gates.js';
+import {
+  RecordFileError,
+  applyAcceptances,
+  factDigest,
+  findRecord,
+  readRecordFile,
+  recordPath,
+  writeRecordFile,
+  type Acceptance,
+  type Status,
+  type WebResult,
+} from '../research/record.js';
+import { targetsOf, type VerifyTarget } from '../research/target.js';
 
 export class PartsError extends Error {}
 
@@ -237,5 +255,129 @@ export async function runPartsCheck(repoRoot: string): Promise<PartsCheckResult>
     gaps: report.gaps,
     warnings: report.warnings,
     parts: report.records,
+  };
+}
+
+// ---- parts accept (add-part-verification D17, D26) ----
+
+export interface PartsAcceptOptions {
+  repoRoot: string;
+  /** A ref, a component id, or an alternate's MPN. */
+  name: string;
+  field: string;
+  source: string;
+  /** The page, for `--source web`: a web acceptance covers one page. */
+  url?: string;
+  reason?: string;
+  now?: () => number;
+  /** Configured credential values the write must not carry (D14); the env's by default. */
+  secrets?: () => readonly string[];
+}
+
+export interface PartsAcceptResult {
+  recordPath: string;
+  /** Index of the new entry in `acceptances`. */
+  index: number;
+  acceptance: Acceptance;
+  refs: string[];
+  /** The component's computed status and web result once the acceptance applies. */
+  status: Status;
+  web?: WebResult;
+  /** What the source said, as it wrote it. */
+  raw: string;
+}
+
+const IDENTITY_FIELDS = new Set(['mpn', 'manufacturer']);
+
+/**
+ * Record a person's decision that one source is wrong about one field of one
+ * part: offline, appended to the record file's `acceptances`, bound to the
+ * part's input digest and to that source's value (and page, for the web).
+ * Every refusal is a PartsError and writes nothing.
+ */
+export async function runPartsAccept(o: PartsAcceptOptions): Promise<PartsAcceptResult> {
+  const reason = (o.reason ?? '').trim();
+  const nothing = 'Nothing was written.';
+  if (!reason) throw new PartsError(`parts accept needs --reason <text>: why the source is wrong and the manifest right; it is committed with the acceptance. ${nothing}`);
+  if (IDENTITY_FIELDS.has(o.field)) {
+    throw new PartsError(`an ${o.field} mismatch cannot be accepted: a wrong ${o.field === 'mpn' ? 'MPN' : 'maker'} behind a part number places a different part (#535); fix the manifest instead. ${nothing}`);
+  }
+  if (o.source === 'web' && !o.url) throw new PartsError(`--source web needs --url <url>: a web acceptance covers one page, and another page stating the same value is a separate finding. ${nothing}`);
+  if (o.source !== 'web' && o.url !== undefined) throw new PartsError(`--url is only for --source web. ${nothing}`);
+
+  const config = await loadConfig(o.repoRoot);
+  const loaded = await loadManifest(path.join(o.repoRoot, config.docs));
+  const manifestRel = path.join(config.docs, MANIFEST_FILENAME);
+  if (loaded.state !== 'ok' || loaded.manifest.version < 2) throw new PartsError(`parts accept needs a valid version 2 ${manifestRel}. ${nothing}`);
+  const recFile = recordPath(o.repoRoot, config.docs);
+  const recRel = path.relative(o.repoRoot, recFile);
+  if (!existsSync(recFile)) throw new PartsError(`no ${recRel}: there is no recorded mismatch to accept; \`copperhead parts verify\` records them. ${nothing}`);
+  let file;
+  try {
+    file = await readRecordFile(recFile);
+  } catch (err) {
+    if (err instanceof RecordFileError) throw new PartsError(`${err.message}. ${nothing}`);
+    throw err;
+  }
+  const targets = targetsOf(loaded.manifest).targets;
+
+  // a ref or component names the component and its alternates; an alternate's MPN names that alternate
+  const upper = o.name.toUpperCase();
+  const own = targets.find((t) => t.alternate === undefined && (t.component === o.name || t.refs.some((r) => r.toUpperCase() === upper)));
+  const pool: VerifyTarget[] = own ? targets.filter((t) => t.component === own.component) : targets.filter((t) => t.alternate !== undefined && mpnKey(t.alternate) === mpnKey(o.name));
+  if (!pool.length) throw new PartsError(`${o.name} is not in ${manifestRel} as a verifiable ref, component or alternate MPN. ${nothing}`);
+
+  const what = `${o.field} at ${o.source === 'web' ? `the web (${o.url})` : o.source}`;
+  const hits = [];
+  const open: string[] = [];
+  let stale = false;
+  for (const t of pool) {
+    const rec = findRecord(file, t);
+    if (!rec) continue;
+    if (rec.inputDigest !== t.inputDigest) {
+      stale = true;
+      continue;
+    }
+    for (const v of applyAcceptances(rec, file.acceptances)) {
+      if (v.result !== 'mismatch') continue;
+      if (v.field === o.field && v.source === o.source && (o.source !== 'web' || v.url === o.url)) hits.push({ t, rec, v });
+      else if (v.accepted === undefined) open.push(`${v.field} --source ${v.source}${v.url ? ` --url ${v.url}` : ''}${t.alternate ? ` (alternate ${t.alternate})` : ''}`);
+    }
+  }
+  const label = refsLabel(pool[0]!.refs, pool[0]!.component);
+  if (!hits.length) {
+    const hint = open.length ? ` Its current mismatches: ${open.join('; ')}.` : stale ? ' Its record is stale (the part data changed since it was verified); `copperhead parts verify` checks it again.' : '';
+    throw new PartsError(`${label} has no current ${what} mismatch to accept.${hint} ${nothing}`);
+  }
+  if (hits.length > 1) {
+    throw new PartsError(`${label} and its alternates have more than one ${what} mismatch (${hits.map((h) => h.t.alternate ?? h.t.component).join(', ')}); name the one to accept by its MPN. ${nothing}`);
+  }
+  const { t, rec, v } = hits[0]!;
+  if (v.accepted !== undefined) throw new PartsError(`the ${what} mismatch of ${label} is already accepted (acceptances[${v.accepted}]: ${file.acceptances[v.accepted]!.reason}). ${nothing}`);
+  const fact = v.facts.length ? rec.facts[v.facts[0]!] : undefined;
+  if (fact?.raw === undefined) throw new PartsError(`the ${what} mismatch of ${label} carries no committed value to bind an acceptance to; this version accepts only sources that commit their values. ${nothing}`);
+
+  const acceptance: Acceptance = {
+    component: rec.component,
+    ...(rec.alternate !== undefined ? { alternate: rec.alternate } : {}),
+    field: o.field,
+    source: o.source,
+    ...(o.source === 'web' ? { url: o.url! } : {}),
+    inputDigest: rec.inputDigest,
+    factDigest: factDigest(fact, o.source === 'web' ? v.url : undefined),
+    reason,
+    acceptedAt: rfc3339((o.now ?? systemNow)()),
+  };
+  const { file: out } = storeOutcomes({ records: file.records, acceptances: [...file.acceptances, acceptance] }, targets, new Set([rec.component]));
+  await writeRecordFile(recFile, out, o.secrets?.());
+  const stored = findRecord(out, { component: rec.component })!;
+  return {
+    recordPath: recRel,
+    index: out.acceptances.length - 1,
+    acceptance,
+    refs: t.refs,
+    status: stored.status,
+    ...(stored.web ? { web: stored.web } : {}),
+    raw: fact.raw,
   };
 }

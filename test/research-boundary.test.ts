@@ -87,7 +87,7 @@ const BANNED = (f: string) => {
   );
 };
 
-/** The offline paths (safety-rails): src/kicad/, src/memory/, check, export, and every parts command but verify. */
+/** The offline paths (safety-rails): src/kicad/, src/memory/, check, export, and every parts command but verify (import, render, check, accept). */
 function offlineRoots(): string[] {
   const roots = [...walk(path.join(SRC, 'kicad')), ...walk(path.join(SRC, 'memory'))];
   for (const f of ['commands/check.ts', 'commands/export.ts', 'commands/parts.ts']) roots.push(path.join(SRC, f));
@@ -130,7 +130,7 @@ describe('network code is unreachable from the offline paths', () => {
 
   it('the offline modules (evidence store, extractor, labels, proofs) reach no network code', () => {
     // these are what `parts verify --offline` and `check` will import to replay web evidence
-    const roots = ['research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts', 'research/web/page.ts', 'research/record.ts', 'research/target.ts', 'research/policy.ts', 'research/clock.ts'].map((f) => path.join(SRC, f));
+    const roots = ['research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts', 'research/web/page.ts', 'research/record.ts', 'research/target.ts', 'research/policy.ts', 'research/clock.ts', 'research/gates.ts'].map((f) => path.join(SRC, f));
     const hits = [...reachable(roots).keys()].filter(BANNED).map(rel);
     expect(hits).toEqual([]);
   });

@@ -4,153 +4,17 @@
  * The real web-evidence profile, evidence store and checker run against a
  * local server; the finder is scripted, as the provider sessions land later.
  */
-import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseManifest } from '../src/kicad/parts/manifest.js';
-import { parseRecordFile, type VerificationFile } from '../src/research/record.js';
 import { targetsOf } from '../src/research/target.js';
-import { runPartsVerify, VerifyUsageError, type VerifyOptions } from '../src/research/verify.js';
-import type { Finder, FinderInput } from '../src/research/web/finder.js';
+import { VerifyUsageError, type VerifyOptions } from '../src/research/verify.js';
 import { flat, flatJson } from './helpers/flat-manifest.js';
+import { BAD, C5, MAKER, MISMATCH_PAGE, R3, RES, SHOP, ScriptedFinder, c5Candidates, fixture, r3Candidates, webVerifyHarness, type Obj } from './support/web-verify.js';
 
-const fixture = (name: string) => readFileSync(path.join(__dirname, 'fixtures', 'web', name));
-
-// ---- a local server standing in for the web ----
-
-let server: Server;
-let base: string;
-const routes = new Map<string, (res: ServerResponse) => void>();
-let hits: string[] = [];
-
-beforeAll(async () => {
-  server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://x');
-    hits.push(url.pathname);
-    const route = routes.get(url.pathname);
-    if (route) return route(res);
-    res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
-afterAll(() => new Promise<void>((r) => server.close(() => r())));
-
-const serve = (p: string, body: Buffer | string, status = 200, type = 'text/html; charset=utf-8') => routes.set(p, (res) => res.writeHead(status, { 'content-type': type }).end(body));
-
-// ---- a repo with a version 2 manifest ----
-
-let repo: string;
-beforeEach(async () => {
-  routes.clear();
-  hits = [];
-  repo = await mkdtemp(path.join(tmpdir(), 'ch-verify-'));
-  await mkdir(path.join(repo, 'docs'));
-});
-afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
-});
-
-type Obj = Record<string, unknown>;
-const C5 = (ref = 'C5', extra: Obj = {}): Obj => ({
-  ref,
-  value: '10uF',
-  footprint: 'Capacitor_SMD:C_0805_2012Metric',
-  rationale: 'bulk',
-  category: 'capacitor',
-  manufacturer: 'Samsung Electro-Mechanics',
-  mpn: 'CL21A106KAYNNNE',
-  specs: { technology: 'mlcc', voltage: '25V', tolerance: '±10%', dielectric: 'X5R' },
-  ...extra,
-});
-const R3 = (extra: Obj = {}): Obj => ({
-  ref: 'R3',
-  value: '10k',
-  footprint: 'Resistor_SMD:R_0603_1608Metric',
-  category: 'resistor',
-  manufacturer: 'Yageo',
-  mpn: 'RC0603FR-0710KL',
-  specs: { type: 'general', tolerance: '±1%', power: '0.1W', composition: 'thick' },
-  ...extra,
-});
-const writeManifest = (parts: Obj[]) => writeFile(path.join(repo, 'docs', 'parts.intent.json'), `${flatJson({ version: 2, parts })}\n`);
-const recordText = () => readFile(path.join(repo, 'docs', 'parts.verification.json'), 'utf8');
-const record = async (): Promise<VerificationFile> => parseRecordFile(await recordText());
-
-// ---- a scripted finder ----
-
-class ScriptedFinder implements Finder {
-  readonly id = { provider: 'test', model: 'scripted-1' };
-  inputs: FinderInput[] = [];
-  corrections: (string | undefined)[] = [];
-  constructor(private readonly answer: (input: FinderInput, call: number) => unknown) {}
-  async find(input: FinderInput, correction?: string): Promise<unknown> {
-    this.inputs.push(input);
-    this.corrections.push(correction);
-    return this.answer(input, this.inputs.length);
-  }
-}
-
-const SHOP = 'https://shop.test/p/C5';
-const MAKER = 'https://maker.test/C5';
-const BAD = 'https://reseller.test/C5';
-const RES = 'https://shop.test/p/R3';
-
-/** Every field of C5 on one page, with the quotes the fixture page holds. */
-const c5Candidates = (url: string) => [
-  { field: 'mpn', url, quote: 'CL21A106KAYNNNE' },
-  { field: 'package', url, quote: 'Package / Case 0805 (2012 Metric)' },
-  { field: 'capacitance', url, quote: 'Capacitance 10 µF' },
-  { field: 'voltage', url, quote: 'Voltage - Rated 25V' },
-  { field: 'tolerance', url, quote: 'Tolerance ±10%' },
-  { field: 'dielectric', url, quote: 'Temperature Coefficient X5R' },
-];
-const r3Candidates = [
-  { field: 'resistance', url: RES, quote: 'Resistance 10 kOhms' },
-  { field: 'tolerance', url: RES, quote: 'Tolerance ±1%' },
-];
-const MISMATCH_PAGE = '<html><body><h1>CL21A106KAYNNNE</h1><p>Samsung Electro-Mechanics</p><table><tr><td>Rated Voltage</td><td>16V</td></tr></table></body></html>';
-
-function run(finder: Finder | null, extra: Partial<VerifyOptions> = {}) {
-  const clock = { t: Date.parse('2026-12-24T09:00:00Z') };
-  return runPartsVerify({
-    repoRoot: repo,
-    web: true,
-    finder,
-    now: () => clock.t,
-    secrets: () => [],
-    net: {
-      transport: (url, init) => {
-        const u = new URL(url);
-        return fetch(`${base}/${u.hostname}${u.pathname}${u.search}`, init);
-      },
-      resolve: async () => ['93.184.216.34'],
-      sleep: async (ms) => {
-        clock.t += ms;
-      },
-      rng: () => 0,
-    },
-    ...extra,
-  });
-}
-
-/** An offline replay whose network would throw if touched. */
-const replay = (extra: Partial<VerifyOptions> = {}) =>
-  runPartsVerify({
-    repoRoot: repo,
-    offline: true,
-    secrets: () => [],
-    net: {
-      transport: () => {
-        throw new Error('the network was called during an offline replay');
-      },
-    },
-    ...extra,
-  });
+const h = webVerifyHarness();
+const { serve, writeManifest, recordText, record, run, replay, netFor } = h;
 
 describe('a web-only run', () => {
   it('every page agrees: WEB-MATCH, the part stays UNCONFIRMED (web-only), and the record holds each URL and quote', async () => {
@@ -175,7 +39,7 @@ describe('a web-only run', () => {
     const voltage = rec.facts.find((f) => f.field === 'voltage')!;
     expect(voltage).toMatchObject({ source: 'web', raw: '25V', value: 25, locator: { kind: 'text-quote', quote: 'Voltage - Rated 25V', extractor: { name: 'html-text', version: 1 } } });
     // the page bytes stay local
-    const stored = await readFile(path.join(repo, '.copperhead', 'evidence', 'objects', 'sha256', voltage.evidence.slice(0, 2), voltage.evidence));
+    const stored = await readFile(path.join(h.repo, '.copperhead', 'evidence', 'objects', 'sha256', voltage.evidence.slice(0, 2), voltage.evidence));
     expect(Buffer.compare(stored, fixture('distributor-mlcc.html'))).toBe(0);
     expect((await recordText()).split('\n').length).toBeGreaterThan(20);
   });
@@ -211,7 +75,7 @@ describe('a web-only run', () => {
     expect(res.parts).toHaveLength(1);
     expect(res.parts[0]!.refs).toHaveLength(40);
     expect((await record()).records).toHaveLength(1);
-    expect(hits.filter((h) => h === '/shop.test/p/C5')).toHaveLength(1);
+    expect(h.hits.filter((h) => h === '/shop.test/p/C5')).toHaveLength(1);
   });
 
   it('notes that the #535 check needs a supplier source for a part with an LCSC number', async () => {
@@ -277,7 +141,7 @@ describe('offline replay', () => {
     await writeManifest([C5()]);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
     await run(new ScriptedFinder(() => ({ candidates: c5Candidates(SHOP) })));
-    await rm(path.join(repo, '.copperhead', 'evidence', 'objects'), { recursive: true });
+    await rm(path.join(h.repo, '.copperhead', 'evidence', 'objects'), { recursive: true });
     const res = await replay();
     expect(res.parts[0]!.web).toBe('WEB-PARTIAL');
     expect((await record()).records[0]!.verdicts.every((v) => v.reason === 'evidence-missing')).toBe(true);
@@ -300,10 +164,10 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
     serve('/reseller.test/C5', MISMATCH_PAGE);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
     await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
-    hits = [];
+    h.hits.length = 0;
     const res = await run(new ScriptedFinder(() => ({ candidates: c5Candidates(SHOP) })), { names: ['C5'] });
-    expect(hits).toContain('/reseller.test/C5');
-    expect(hits.indexOf('/reseller.test/C5')).toBeLessThan(hits.indexOf('/shop.test/p/C5'));
+    expect(h.hits).toContain('/reseller.test/C5');
+    expect(h.hits.indexOf('/reseller.test/C5')).toBeLessThan(h.hits.indexOf('/shop.test/p/C5'));
     expect(res.exitCode).toBe(1);
     expect(res.parts[0]!.web).toBe('WEB-MISMATCH');
     expect(res.parts[0]!.webProofs.find((w) => w.result === 'mismatch')).toMatchObject({ url: BAD, quote: 'Rated Voltage 16V' });
@@ -335,9 +199,9 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
     serve('/reseller.test/C5', MISMATCH_PAGE);
     await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
     await writeManifest([C5('C5', { specs: { technology: 'mlcc', voltage: '16V', tolerance: '±10%', dielectric: 'X5R' } })]);
-    hits = [];
+    h.hits.length = 0;
     const res = await run(new ScriptedFinder(() => ({ candidates: [] })));
-    expect(hits).not.toContain('/reseller.test/C5');
+    expect(h.hits).not.toContain('/reseller.test/C5');
     expect(res.parts[0]!.notes.join('\n')).toMatch(/part data changed since its last verification: its earlier web evidence is dropped/);
     expect((await record()).records[0]!.lookups.filter((l) => l.query.url)).toEqual([]);
   });
@@ -400,9 +264,9 @@ describe('partial runs and the record file', () => {
 
   it('leaves the manifest untouched', async () => {
     await writeManifest([C5()]);
-    const before = await readFile(path.join(repo, 'docs', 'parts.intent.json'), 'utf8');
+    const before = await readFile(path.join(h.repo, 'docs', 'parts.intent.json'), 'utf8');
     await run(new ScriptedFinder(() => ({ candidates: [] })));
-    expect(await readFile(path.join(repo, 'docs', 'parts.intent.json'), 'utf8')).toBe(before);
+    expect(await readFile(path.join(h.repo, 'docs', 'parts.intent.json'), 'utf8')).toBe(before);
   });
 });
 
@@ -423,7 +287,7 @@ describe('usage errors exit 2 and write nothing', () => {
   });
 
   it('a version 1 manifest', async () => {
-    await writeFile(path.join(repo, 'docs', 'parts.intent.json'), JSON.stringify({ version: 1, parts: [{ ref: 'C5', value: '10uF' }] }));
+    await writeFile(path.join(h.repo, 'docs', 'parts.intent.json'), JSON.stringify({ version: 1, parts: [{ ref: 'C5', value: '10uF' }] }));
     await expect(run(new ScriptedFinder(() => ({ candidates: [] })))).rejects.toThrow(/version 1/);
   });
 });
@@ -452,20 +316,3 @@ describe('the input digest covers what is verified and nothing else (D10)', () =
     expect(Object.keys((flat({ version: 2, parts: [C5('C1'), C5('C2')] }) as { components: Obj }).components)).toHaveLength(1);
   });
 });
-
-/** The helper's net dependencies, for a test that overrides one option. */
-function netFor(): NonNullable<VerifyOptions['net']> {
-  const clock = { t: Date.parse('2026-12-24T09:00:00Z') };
-  return {
-    transport: (url, init) => {
-      const u = new URL(url);
-      return fetch(`${base}/${u.hostname}${u.pathname}${u.search}`, init);
-    },
-    resolve: async () => ['93.184.216.34'],
-    now: () => clock.t,
-    sleep: async (ms) => {
-      clock.t += ms;
-    },
-    rng: () => 0,
-  };
-}

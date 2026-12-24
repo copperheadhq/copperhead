@@ -425,3 +425,36 @@ export function proveCandidate(target: WebTarget, cand: WebCandidate, page: WebP
   if (cmp.result === 'unknown') return unknown(field, 'conditions-differ', cmp.reason ?? 'under different conditions', fact);
   return { field, result: cmp.result, ...(cmp.reason ? { reason: cmp.reason } : {}), fact };
 }
+
+// ---- a committed fact, judged again (D11) ----
+
+/**
+ * What a committed web fact says against the part as the manifest states it
+ * now, from the fact alone: no page, no store, no network. `check` uses it to
+ * recompute committed web verdicts (add-part-verification D11, D22) and catch
+ * a hand edit; the page-wide steps (identity on the page, one value on the
+ * page) were proven when the fact was made and are replayed by `--offline`.
+ *
+ * Identity is never a mismatch here either (D21 step 5): a raw that no longer
+ * names the part is `unknown`.
+ */
+export function judgeWebFact(target: WebTarget, fact: { field: string; raw: string }): Verdict {
+  const raw = normalizeQuoteText(fact.raw);
+  if (fact.field === 'mpn') return findMpn(raw, target.mpn) ? 'match' : 'unknown';
+  if (fact.field === 'manufacturer') return target.manufacturer && findManufacturer(raw, target.manufacturer) ? 'match' : 'unknown';
+  if (fact.field === 'lifecycle') return 'unknown';
+  if (fact.field === 'package') {
+    const fp = target.footprintCase;
+    if (!fp?.imperial) return 'unknown';
+    const found = chipCases(raw);
+    if (new Set(found.map(caseKey)).size !== 1) return 'unknown';
+    const c = found[0]!;
+    return c.code === (c.system === 'imperial' ? fp.imperial : fp.metric) ? 'match' : 'mismatch';
+  }
+  const spec = fieldOf(target.category, fact.field);
+  const mine = target.specs[fact.field];
+  if (!spec || !mine) return 'unknown';
+  const read = readValue(spec, raw);
+  if (!read.ok) return 'unknown';
+  return compareSpec(spec, mine, read.value).result;
+}
