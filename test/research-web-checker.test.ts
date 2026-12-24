@@ -95,7 +95,7 @@ describe('fetch, store, prove', () => {
       { field: 'mpn', url, quote: 'CL21A106KAYNNNE' },
     ], d);
     expect(hits.filter((h) => h === '/shop.test/p/C5')).toHaveLength(1);
-    expect(out.lookups).toEqual([{ source: 'web', url, fields: ['voltage', 'capacitance', 'package', 'mpn'], status: 200, evidence: expect.stringMatching(/^[0-9a-f]{64}$/), retrievedAt: '2026-12-17T10:00:01.000Z' }]); // robots.txt first, then one second's pacing
+    expect(out.lookups).toEqual([{ source: 'web', url, fields: ['voltage', 'capacitance', 'package', 'mpn'], status: 200, evidence: expect.stringMatching(/^[0-9a-f]{64}$/), contentType: 'text/html; charset=utf-8', retrievedAt: '2026-12-17T10:00:01.000Z' }]); // robots.txt first, then one second's pacing
     const stored = await d.store.read(out.lookups[0]!.evidence!);
     expect(stored.ok && Buffer.compare(Buffer.from(stored.body), fixture('distributor-mlcc.html'))).toBe(0);
     const byField = Object.fromEntries(out.proofs.map((p) => [p.field, p]));

@@ -82,7 +82,8 @@ const BANNED = (f: string) => {
     r === 'src/research/net.ts' ||
     r.startsWith('src/research/sources/') ||
     r === 'src/research/web/finder.ts' ||
-    r === 'src/research/web/checker.ts'
+    r === 'src/research/web/checker.ts' ||
+    r === 'src/research/verify.ts'
   );
 };
 
@@ -108,6 +109,12 @@ describe('one egress module', () => {
     expect([...reachable([path.join(SRC, 'research', 'web', 'checker.ts')]).keys()].some(BANNED)).toBe(true);
   });
 
+  it('parts verify does reach the checker and the finder (it lives outside commands/parts.ts)', () => {
+    const seen = [...reachable([path.join(SRC, 'research', 'verify.ts')]).keys()].map(rel).map((r) => r.split(path.sep).join('/'));
+    expect(seen).toContain('src/research/web/checker.ts');
+    expect(seen).toContain('src/research/web/finder.ts');
+  });
+
   it('net.ts does call fetch (the scan is not vacuous)', () => {
     expect(/\bfetch\s*\(/.test(code(readFileSync(path.join(SRC, 'research', 'net.ts'), 'utf8')))).toBe(true);
   });
@@ -123,7 +130,7 @@ describe('network code is unreachable from the offline paths', () => {
 
   it('the offline modules (evidence store, extractor, labels, proofs) reach no network code', () => {
     // these are what `parts verify --offline` and `check` will import to replay web evidence
-    const roots = ['research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts'].map((f) => path.join(SRC, f));
+    const roots = ['research/evidence.ts', 'util/version.ts', 'util/redact.ts', 'research/web/extract.ts', 'research/web/labels.ts', 'research/web/prove.ts', 'research/web/page.ts', 'research/record.ts', 'research/target.ts', 'research/policy.ts', 'research/clock.ts'].map((f) => path.join(SRC, f));
     const hits = [...reachable(roots).keys()].filter(BANNED).map(rel);
     expect(hits).toEqual([]);
   });

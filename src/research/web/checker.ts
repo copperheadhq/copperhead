@@ -14,9 +14,12 @@
 import type { EvidenceStore } from '../evidence.js';
 import { redactUrl } from '../evidence.js';
 import type { WebEvidenceRun } from '../net.js';
+import { rfc3339 } from '../clock.js';
 import { SecretRefusedError } from '../../util/redact.js';
-import { extractText } from './extract.js';
-import { proveCandidate, proveIdentity, type Proof, type WebCandidate, type WebPage, type WebTarget } from './prove.js';
+import { pageFailure, provePage, type CheckedCandidate, type StoredPage } from './page.js';
+import type { WebCandidate, WebTarget } from './prove.js';
+
+export type { CheckedCandidate } from './page.js';
 
 /** One fetched (or refused) page, as the record will list it (D23). */
 export interface WebLookup {
@@ -29,15 +32,13 @@ export interface WebLookup {
   finalUrl?: string;
   /** SHA-256 of the stored bytes. */
   evidence?: string;
+  /** The stored response's content type, so a replay extracts it the same way. */
+  contentType?: string;
   /** RFC 3339 UTC. */
   retrievedAt?: string;
   /** Why the page proved nothing at all, when it did not. */
   reason?: string;
   detail?: string;
-}
-
-export interface CheckedCandidate extends Proof {
-  url: string;
 }
 
 export interface WebCheckResult {
@@ -53,8 +54,56 @@ export interface CheckDeps {
   store: EvidenceStore;
 }
 
-const pageFailure = (cands: WebCandidate[], url: string, reason: string, detail: string): CheckedCandidate[] =>
-  cands.map((c) => ({ url, field: c.field, result: 'unknown' as const, reason, detail }));
+/** One URL fetched and stored: the lookup, and the stored page when there is one to prove. */
+export interface FetchedUrl {
+  lookup: WebLookup;
+  page?: StoredPage;
+  /** The refusal reason when nothing was obtained (`network`, `timeout`, `quota`, a URL policy or robots refusal). */
+  refused?: string;
+}
+
+/** Fetch one URL through the `web-evidence` profile and store its bytes (D21 steps 1 to 3). Never throws for a network or content problem. */
+export async function fetchUrl(url: string, fields: readonly string[], deps: CheckDeps): Promise<FetchedUrl> {
+  const out = await deps.net.get(url);
+  if (out.kind === 'refused') {
+    return { lookup: { source: 'web', url, fields: [...fields], status: out.status ?? null, reason: out.reason, detail: out.detail }, refused: out.reason };
+  }
+  const retrievedAt = rfc3339(out.retrievedAt);
+  const contentType = out.headers['content-type'] ?? '';
+  let evidence: string;
+  try {
+    const line = await deps.store.put(out.body, {
+      source: 'web',
+      endpoint: out.url,
+      url: redactUrl(out.url, 'all'),
+      finalUrl: redactUrl(out.finalUrl, 'all'),
+      status: out.status,
+      headers: out.headers,
+      ...(out.contentEncoding ? { contentEncoding: out.contentEncoding } : {}),
+      retrievedAt,
+    });
+    evidence = line.sha256;
+  } catch (err) {
+    if (!(err instanceof SecretRefusedError)) throw err;
+    return { lookup: { source: 'web', url, fields: [...fields], status: out.status, finalUrl: out.finalUrl, retrievedAt, reason: 'evidence-refused', detail: err.message } };
+  }
+  return {
+    lookup: { source: 'web', url, fields: [...fields], status: out.status, ...(out.finalUrl !== out.url ? { finalUrl: out.finalUrl } : {}), evidence, contentType, retrievedAt },
+    page: { url, status: out.status, contentType, body: out.body, evidence },
+  };
+}
+
+/** The proofs of one fetched URL: the stored page's, or every candidate unknown for the fetch's reason. */
+export function proveFetched(target: WebTarget, cands: readonly WebCandidate[], fetched: FetchedUrl): { lookup: WebLookup; proofs: CheckedCandidate[] } {
+  const { lookup } = fetched;
+  if (!fetched.page) return { lookup, proofs: pageFailure(cands, lookup.url, lookup.reason ?? 'unreadable', lookup.detail ?? 'the page was not read') };
+  const proved = provePage(target, cands, fetched.page);
+  return { lookup: proved.reason ? { ...lookup, reason: proved.reason, detail: proved.detail } : lookup, proofs: proved.proofs };
+}
+
+/** The #535 note: a part with an LCSC number needs a supplier source for that check. */
+export const lcscNote = (target: WebTarget): string | null =>
+  target.lcsc ? `${target.component} has the LCSC number ${target.lcsc}: whether it names ${target.mpn} (the #535 check) needs a supplier source (lcsc, jlcpcb or lcsc-web); the web check cannot tell` : null;
 
 /** Fetch, store, extract and prove every candidate for one target. */
 export async function checkCandidates(target: WebTarget, candidates: readonly WebCandidate[], deps: CheckDeps): Promise<WebCheckResult> {
@@ -63,59 +112,12 @@ export async function checkCandidates(target: WebTarget, candidates: readonly We
 
   const lookups: WebLookup[] = [];
   const proofs: CheckedCandidate[] = [];
-  const notes: string[] = [];
-  if (target.lcsc) {
-    notes.push(`${target.component} has the LCSC number ${target.lcsc}: whether it names ${target.mpn} (the #535 check) needs a supplier source (lcsc, jlcpcb or lcsc-web); the web check cannot tell`);
-  }
-
+  const note = lcscNote(target);
   for (const [url, cands] of byUrl) {
-    const fields = [...new Set(cands.map((c) => c.field))];
-    const out = await deps.net.get(url);
-    if (out.kind === 'refused') {
-      lookups.push({ source: 'web', url, fields, status: out.status ?? null, reason: out.reason, detail: out.detail });
-      proofs.push(...pageFailure(cands, url, out.reason, out.detail));
-      continue;
-    }
-    let evidence: string;
-    const retrievedAt = new Date(out.retrievedAt).toISOString();
-    try {
-      const line = await deps.store.put(out.body, {
-        source: 'web',
-        endpoint: out.url,
-        url: redactUrl(out.url, 'all'),
-        finalUrl: redactUrl(out.finalUrl, 'all'),
-        status: out.status,
-        headers: out.headers,
-        ...(out.contentEncoding ? { contentEncoding: out.contentEncoding } : {}),
-        retrievedAt,
-      });
-      evidence = line.sha256;
-    } catch (err) {
-      if (!(err instanceof SecretRefusedError)) throw err;
-      lookups.push({ source: 'web', url, fields, status: out.status, finalUrl: out.finalUrl, retrievedAt, reason: 'evidence-refused', detail: err.message });
-      proofs.push(...pageFailure(cands, url, 'evidence-refused', err.message));
-      continue;
-    }
-    const base = { source: 'web' as const, url, fields, status: out.status, ...(out.finalUrl !== out.url ? { finalUrl: out.finalUrl } : {}), evidence, retrievedAt };
-    if (out.status < 200 || out.status >= 300) {
-      lookups.push({ ...base, reason: `http-${out.status}`, detail: `the page answered HTTP ${out.status}` });
-      proofs.push(...pageFailure(cands, url, `http-${out.status}`, `the page answered HTTP ${out.status}`));
-      continue;
-    }
-    const extracted = extractText(out.body, out.headers['content-type'] ?? '');
-    if (!extracted.ok) {
-      lookups.push({ ...base, reason: extracted.reason, detail: extracted.detail });
-      proofs.push(...pageFailure(cands, url, extracted.reason, extracted.detail));
-      continue;
-    }
-    lookups.push(base);
-    const page: WebPage = { url, text: extracted.text, extractor: extracted.extractor, evidence };
-    const identity = proveIdentity(target, page);
-    proofs.push({ url, ...identity.mpn }, { url, ...identity.manufacturer });
-    for (const c of cands) {
-      if (c.field === 'mpn' || c.field === 'manufacturer') continue; // answered by the page's identity above
-      proofs.push({ url, ...proveCandidate(target, c, page) });
-    }
+    const fetched = await fetchUrl(url, [...new Set(cands.map((c) => c.field))], deps);
+    const proved = proveFetched(target, cands, fetched);
+    lookups.push(proved.lookup);
+    proofs.push(...proved.proofs);
   }
-  return { lookups, proofs, notes };
+  return { lookups, proofs, notes: note ? [note] : [] };
 }
