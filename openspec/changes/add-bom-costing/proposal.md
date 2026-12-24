@@ -1,5 +1,7 @@
 # Add a standalone component price checker
 
+[Full implementation plan](implementation-plan.md)
+
 ## Why
 
 An engineer needs a parts-cost estimate when Copperhead creates a BOM and a way to steer part selection toward a budget while choices are still reversible. Both workflows can use the same checker. It should also work on a supplied BOM outside a Copperhead or KiCad project.
