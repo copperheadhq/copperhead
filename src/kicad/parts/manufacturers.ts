@@ -51,6 +51,9 @@ const fold = (s: string): string =>
 const BY_NAME: ReadonlyMap<string, string> = new Map(Object.entries(MAKERS).flatMap(([canon, names]) => [canon, ...names].map((n) => [fold(n), canon] as const)));
 
 /** The canonical maker of a name, or the name as written when the table does not know it. */
+/** The whole table, canonical name to its other names: an input of the verification policy digest. */
+export const manufacturerTable = (): Readonly<Record<string, readonly string[]>> => MAKERS;
+
 export const canonicalManufacturer = (name: string): string => BY_NAME.get(fold(name)) ?? name.trim();
 
 /**
