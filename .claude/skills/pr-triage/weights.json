@@ -1,0 +1,217 @@
+{
+  "_comment": "Tuning knobs for scripts/rank.mjs. score = (impact + urgency) * readiness * costFactor. Edit freely; the script reads this file on every run.",
+  "impact": {
+    "base": 1,
+    "security": 6,
+    "bug": 3,
+    "feature": 1,
+    "docsOrChore": -0.5,
+    "docsOnly": -1,
+    "criticalPath": 1.5,
+    "priorityArea": 1,
+    "bounty": 2,
+    "issueEngagementPer5": 0.5,
+    "issueEngagementMax": 1.5,
+    "blocksPrEach": 2,
+    "blocksPrMax": 4,
+    "approved": 1
+  },
+  "readiness": {
+    "ciSuccess": 1.0,
+    "ciNone": 0.9,
+    "ciAwaitingApproval": 0.9,
+    "ciPending": 0.8,
+    "ciFailing": 0.4,
+    "conflicting": 0.4,
+    "changesRequested": 0.5,
+    "draft": 0.2
+  },
+  "cost": {
+    "_comment": "costFactor = 1 / (1 + ln(1 + srcLines / scaleLines) * strength)",
+    "scaleLines": 100,
+    "strength": 0.5
+  },
+  "urgency": {
+    "_comment": "Only while the PR waits on a maintainer: +perWeek for every 7 days waiting, capped at max.",
+    "perWeek": 0.5,
+    "max": 3
+  },
+  "thresholds": {
+    "staleDays": 30,
+    "quickWinLines": 80,
+    "doNowImpact": 5.5
+  },
+  "_priorityComment": "Priority says how much a PR matters, from impact alone (plus flags), never from readiness or size: a critical PR with red CI stays critical and waits on its author. Levels are tried in order; the first a PR meets (a `when` flag or minImpact) wins, and the last is the fallback. Impact: a plain bug fix scores 4, a feature 2, docs 0. Flags: securityFix = the security label, or a security-sensitive bug fix; safetyRailFix = a bug fix changing a safetyRailPaths file. P0 is otherwise a maintainer's call (a regression, a broken main): set the label by hand and triage keeps it. Tuned on the live queue of 2026-12-24: of 198 active (not parked) PRs, 0 P0 (a security fix there lacked a fix title and the label), 35% P1, 48% P2, 17% P3. If P1 grows past about a third, raise P1's minImpact.",
+  "priority": {
+    "labelPrefix": "priority:",
+    "levels": [
+      {
+        "id": "P0",
+        "name": "critical",
+        "label": "priority:P0-critical",
+        "when": [
+          "securityFix"
+        ],
+        "target": "review within 1 day",
+        "color": "b60205",
+        "description": "Breaks something people rely on: a security fix; set by hand for a regression or a broken main or CI",
+        "issueTarget": "respond within 1 day"
+      },
+      {
+        "id": "P1",
+        "name": "high",
+        "label": "priority:P1-high",
+        "minImpact": 4.5,
+        "target": "review this week",
+        "color": "d93f0b",
+        "description": "A bug fix with one more signal (critical path, priority area, engaged issue, stacked PRs), or any fix to a safety rail",
+        "when": [
+          "safetyRailFix"
+        ],
+        "issueTarget": "pick up this week"
+      },
+      {
+        "id": "P2",
+        "name": "medium",
+        "label": "priority:P2-medium",
+        "minImpact": 1.5,
+        "target": "normal review queue",
+        "color": "fbca04",
+        "description": "Normal work: features, improvements, minor fixes",
+        "issueTarget": "normal backlog"
+      },
+      {
+        "id": "P3",
+        "name": "low",
+        "label": "priority:P3-low",
+        "target": "when there is time",
+        "color": "c5def5",
+        "description": "Nice to have: docs, chores, refactors, polish",
+        "issueTarget": "when there is time"
+      }
+    ]
+  },
+  "_statusComment": "Status says what a PR or issue waits on; it changes every few days. Only what GitHub does not already show (a linked PR already shows in an issue's sidebar). At most one; none while a PR simply waits for review. needs-info is for issues only.",
+  "status": {
+    "labelPrefix": "status:",
+    "labels": {
+      "needs-author": {
+        "label": "status:needs-author",
+        "color": "e99695",
+        "description": "Waiting on the author: failing CI, merge conflicts or requested changes"
+      },
+      "blocked": {
+        "label": "status:blocked",
+        "color": "5319e7",
+        "description": "Waits on another PR to merge first"
+      },
+      "ready-to-merge": {
+        "label": "status:ready-to-merge",
+        "color": "0e8a16",
+        "description": "Approved, green and mergeable: a maintainer can merge it"
+      },
+      "needs-info": {
+        "label": "status:needs-info",
+        "color": "d4c5f9",
+        "description": "Issue: a maintainer asked the reporter for more information"
+      }
+    }
+  },
+  "labels": {
+    "security": [
+      "security"
+    ],
+    "bug": [
+      "bug"
+    ],
+    "feature": [
+      "enhancement"
+    ],
+    "docsOrChore": [
+      "documentation",
+      "chore"
+    ],
+    "priorityArea": [
+      "area:fab-gate",
+      "area:bom-export",
+      "area:pipeline"
+    ],
+    "bounty": [
+      "bounty"
+    ],
+    "park": [
+      "wontfix",
+      "duplicate",
+      "invalid",
+      "stale"
+    ]
+  },
+  "_maintainersComment": "Logins whose comments and reviews count as maintainer attention. GitHub reports private org members as NONE or CONTRIBUTOR, so authorAssociation alone misses the team; OWNER/MEMBER/COLLABORATOR still count too.",
+  "maintainers": [
+    "animesh-chouhan",
+    "shashank-copperhead",
+    "abhijeet-copperhead",
+    "rewant-copperhead"
+  ],
+  "_srcPrefixComment": "A bug or feature title earns its points only when the PR changes a file under this prefix.",
+  "srcPrefix": "src/",
+  "securityTitle": "\\b(security|vuln|cve|redact|secret|leak|xss|injection)\\b",
+  "securityPaths": [
+    "src/util/redact.ts",
+    "SECURITY.md"
+  ],
+  "_safetyRailComment": "A bug fix that changes one of these is at least P1: it repairs a safety rail (spec gate, verification gate, check staying offline, secrets, the sync ledger). Changing them in a feature only counts as a critical path.",
+  "safetyRailPaths": [
+    "src/agent/tools.ts",
+    "src/agent/filetools.ts",
+    "src/agent/ledger.ts",
+    "src/commands/check",
+    "src/util/redact.ts",
+    "src/openspec/"
+  ],
+  "criticalPaths": [
+    "src/agent/loop.ts",
+    "src/agent/tools.ts",
+    "src/agent/filetools.ts",
+    "src/agent/ledger.ts",
+    "src/commands/check",
+    "src/kicad/spans.ts",
+    "src/kicad/sexp.ts",
+    "src/kicad/cli.ts",
+    "src/kicad/report.ts",
+    "src/openspec/"
+  ],
+  "ignoreForSize": [
+    "package-lock.json",
+    "dist/",
+    "test/fixtures/",
+    ".snap",
+    "docs/",
+    ".md"
+  ],
+  "_issuesComment": "Issues (rank.mjs --issues, apply.mjs --issue) use the same priority levels, with their own impact: an issue has no CI, diff or size, so score = impact + urgency. bug and feature come from the labels, else from the title's wording (many reports arrive unlabelled); safetyRailText and securityText are read in the title and the first bodyChars of the body. affected = reactions + distinct non-maintainer commenters other than the author. Urgency grows only while an outside report has no maintainer reply, or a reporter's reply is unanswered. Tuned on the 154 open issues of 2026-12-24: 1% P0 (a recursive delete of unrelated directories, a ReDoS), 27% P1, 68% P2, 3% P3; 58% already have an open PR that closes them.",
+  "issues": {
+    "impact": {
+      "base": 1,
+      "security": 6,
+      "bug": 3,
+      "feature": 1,
+      "docsOrChore": -0.5,
+      "safetyRail": 1.5,
+      "priorityArea": 1,
+      "bounty": 2,
+      "affectedPer5": 1,
+      "affectedMax": 2
+    },
+    "bugTitle": "^\\s*(\\[bug[^\\]]*\\]|fix(\\(.+?\\))?:)|\\b(bug|crash(es|ed)?|fail(s|ed)?|broken|breaks?|wrong|incorrect|false|ignores?|cannot|can't|never|silently|doubles?|loses?|lost|kills?|rejects?|drops?|hangs?|wedged?|misses|misreports?|desynchroni[sz]es?|regression|error|exits 0|overwrites?|deletes?|interleave|leaves|truncat\\w*|without rollback)\\b|\\b(reports?|says)\\b[^.\\n]{0,25}(clean|success|ready|green|✓)",
+    "featureTitle": "^\\s*(\\[feat[^\\]]*\\]|feat(\\(.+?\\))?:|add|support|allow|make|improve|provide|enable|introduce)\\b",
+    "safetyRailText": "commit(s|ted)? (the user'?s|unrelated|uncommitted)|data loss|overwrit(e|es|ing) (a |the )?(hand|user)|delet(e|es|ing) unrelated|without rollback|unverified edits|\\b(check|verify)\\b[^.\\n]{0,60}(\\b(reports?|says)\\b[^.\\n]{0,25}(clean|ready|green|✓)|\\bexits 0\\b|\\bpasses\\b)|edit_file|write_file|spec.?gate",
+    "securityText": "\\b(security|vulnerab\\w*|cve|redos|injection|xss)\\b|leak(s|ed|ing)? (an? |the )?(secret|key|token|credential)|(api key|secret|credential|token)s? (is |are )?(committed|logged|printed|exposed|written)",
+    "bodyChars": 2000,
+    "urgency": {
+      "perWeek": 0.5,
+      "max": 3
+    },
+    "staleDays": 60
+  }
+}
