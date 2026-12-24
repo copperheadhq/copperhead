@@ -144,13 +144,30 @@ export async function runPartsImport(opts: PartsImportOptions): Promise<PartsImp
     { abs: path.join(opts.repoRoot, manifestRel), text: result.json },
     { abs: path.join(opts.repoRoot, bomRel), text: renderManifest(result.manifest) },
   ].map((w) => ({ ...w, tmp: `${w.abs}.copperhead-tmp` }));
+  const replaced: typeof writes = [];
   try {
     for (const w of writes) await writeFile(w.tmp, w.text, 'utf8');
-    for (const w of writes) await rename(w.tmp, w.abs);
+    for (const w of writes) {
+      await rename(w.tmp, w.abs);
+      replaced.push(w);
+    }
   } catch (err) {
     for (const w of writes) await rm(w.tmp, { force: true }).catch(() => undefined);
+    // a later rename failed after an earlier one landed (BOM.md held open on Windows): put the
+    // earlier file back from its backup, or remove it when there was none, so neither is changed
+    const unrestored: string[] = [];
+    for (const w of replaced) {
+      const backup = backups.find((b) => path.basename(b) === path.basename(w.abs));
+      try {
+        if (backup) await copyFile(path.join(opts.repoRoot, backup), w.abs);
+        else await rm(w.abs, { force: true });
+      } catch {
+        unrestored.push(path.relative(opts.repoRoot, w.abs));
+      }
+    }
     const kept = backups.length ? `; the files it was replacing are kept at ${backups.join(', ')}` : '';
-    throw new PartsError(`could not write ${manifestRel} and ${bomRel} (${(err as Error).message})${kept}`);
+    const left = unrestored.length ? `; ${unrestored.join(' and ')} could not be put back and holds the new version` : '';
+    throw new PartsError(`could not write ${manifestRel} and ${bomRel} (${(err as Error).message})${kept}${left}`);
   }
   return { ...base, written: true, backups };
 }

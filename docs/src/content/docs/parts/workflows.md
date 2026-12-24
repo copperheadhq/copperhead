@@ -50,6 +50,7 @@ What you can rely on:
 - **Your order doesn't change.** Before writing, the import builds every supplier file from the old table and from the new file, and stops if they differ. The few allowed differences are listed in its output, like the `C5-C8` row above. A row like that becomes one entry per part, so DigiKey and Mouser carts now count each part in it.
 - **It doesn't guess.** `5V` on a diode could be several different ratings, so the import leaves it for you.
 - **Rows without a part number are not marked verified.** If you add a part number to one later, check it and set `"verified": true` yourself.
+- **A test point with no part number is a pad.** A `TP` row with no MPN, LCSC, DigiKey or Mouser number becomes `"noPart": true`, with nothing to buy, and the import says so. A `TP` row with any of those numbers stays a part and keeps them.
 - **Rows with the same part number become one component.** If those rows disagree on the maker, the LCSC number or the value, the import stops and names them, since picking one would change your order.
 - **You can undo it.** Every file it replaces is copied to `.copperhead/backups/`, which git ignores. It writes the new files together, so a failed write leaves your old ones in place. It won't overwrite an existing version 2 file unless you pass `--force`.
 

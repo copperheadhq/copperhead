@@ -857,9 +857,24 @@ export const ratingsInValue = (category: PartCategory, value: string): number[] 
  */
 export const DIGIT_COMMA = /\d,\d/;
 
+/**
+ * A thermistor's B-value in its Value cell (`NTC 3950K`, `10k 3435K`): four or
+ * more digits and a capital K, which a datasheet writes for kelvin. Read as a
+ * resistance it would be 3.95 MΩ, a wrong rating that fills the required field
+ * and fails a correct `10k` alternate, so it is never read as the resistance.
+ * A thermistor's resistance is written `10k`, `4k7` or `100k`, never as
+ * thousands of kilohms.
+ */
+export const isBValueToken = (category: PartCategory, token: string): boolean =>
+  category === 'thermistor' && /^\d{4,}(?:\.\d+)?K$/.test(token.trim());
+
 function readingsInValue(category: PartCategory, value: string): SpecValue[] {
   const primary = REGISTRY[category].primary;
   if (!primary || DIGIT_COMMA.test(value)) return [];
+  if (category === 'thermistor') {
+    value = value.split(/\s+/).filter((t) => !isBValueToken(category, t)).join(' ');
+    if (!value.trim()) return [];
+  }
   const field = fieldOf(category, primary)!;
   const read = (s: string): SpecValue[] => {
     const r = parseField(field, s);

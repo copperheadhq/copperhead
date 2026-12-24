@@ -25,7 +25,7 @@
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { buildExport, markdownText, orderableMpn, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
-import { REGISTRY, bareRating, ratingsInValue, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
+import { DIGIT_COMMA, REGISTRY, bareRating, isBValueToken, ratingsInValue, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
 import { TEMP_RANGE, isPlaceholder } from './data.js';
 import { formatManifest } from './format.js';
 import { PART_IDENTITY, mpnKey, sameManufacturer } from './manufacturers.js';
@@ -142,13 +142,20 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
     else notes.push(`${ref}: "${item}" in the Specs column was not read as a ${category} spec`);
   }
   const primary = REGISTRY[category].primary;
+  // A comma between digits (`4,7uF 6,3V`) is a decimal comma or a thousands
+  // separator, which the text cannot tell apart: splitting on it would record
+  // `6,3V` as 3V. Such a Value fills no field (design D4); `parts check` says how to write it.
+  const tokens = DIGIT_COMMA.test(value) ? [] : value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean);
+  if (DIGIT_COMMA.test(value)) notes.push(`${ref}: value "${value}" has a comma between digits, so no spec was read from it; write it with a decimal point`);
   // `600R @ 100MHz` is one rating: its condition must not be read as a rating of its own
-  for (const tok of value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean)) {
+  for (const tok of tokens) {
     // a bare number ("0805", "100") names no unit: it can only be the part's
     // own rating (a resistor's "100"), never a side field like an ESR
     const bare = /^\d+(?:\.\d+)?$/.test(tok);
     const hits = fields.flatMap((field): { field: FieldSpec; parsed: SpecValue | null }[] => {
       if (field.columnOnly || (bare && field.name !== primary)) return [];
+      // a thermistor's `3950K` is its B-value in kelvin, not a 3.95 MΩ resistance
+      if (field.name === primary && isBValueToken(category, tok)) return [];
       // a text field of no set shape accepts anything, so only a typed field can claim a token
       if (field.type.kind === 'text' && !field.type.read) return [];
       const parsed = parseField(field, tok);
@@ -381,7 +388,9 @@ export function importBom(md: string, libIds: ReadonlyMap<string, string> = new 
   const expected: BomRow[] = [];
 
   for (const { row: read, cells } of records) {
-    const row = isTestPad(markdownText(read.refdes).trim(), read.hasMpn || !!read.lcsc) && !read.noPart ? { ...read, noPart: true } : read;
+    // any supplier number is something to buy, so a test point that names one is a part, not a pad
+    const orderable = read.hasMpn || !!read.lcsc || !!cellOf(cells, COLUMNS.digikey) || !!cellOf(cells, COLUMNS.mouser);
+    const row = isTestPad(markdownText(read.refdes).trim(), orderable) && !read.noPart ? { ...read, noPart: true } : read;
     if (row !== read) notes.push(`${row.refdes}: a test point with no part number is read as a pad, with nothing to buy ("noPart")`);
     const expanded = expandRefs(row.refdes);
     if ('error' in expanded) {

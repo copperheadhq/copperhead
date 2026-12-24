@@ -26,6 +26,7 @@ import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
 import { loadEnvFile } from './util/env.js';
+import { blockPipeWrites } from './util/pipes.js';
 import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProviderFactory } from './util/cli-args.js';
 
 // Read .env from the working directory before any command resolves a model or a
@@ -34,15 +35,6 @@ import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProvid
 // A real environment variable always beats the file.
 loadEnvFile(process.cwd());
 
-// Node writes to a pipe without blocking: what does not fit the pipe's buffer
-// (64 KiB on Linux) waits in memory, and the `process.exit` every command ends
-// with drops it, so `copperhead --json parts check | jq` read cut-off JSON.
-// Blocking writes finish before the next line runs. Files and terminals already
-// write synchronously; only a pipe's handle has setBlocking.
-for (const stream of [process.stdout, process.stderr]) {
-  (stream as unknown as { _handle?: { setBlocking?: (on: boolean) => void } })._handle?.setBlocking?.(true);
-}
-
 // Single source of truth for the version. Both src/cli.ts (via tsx) and
 // dist/cli.js sit one level below the package root, so the path holds either
 // way, and a release can never ship a version string that disagrees with the
@@ -50,6 +42,12 @@ for (const stream of [process.stdout, process.stderr]) {
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 const program = new Command();
+
+// Pipe writes block for every command but a long-lived server (see util/pipes.ts),
+// decided once the command is known, before its action runs.
+program.hook('preAction', (_root, actionCommand) => {
+  blockPipeWrites(actionCommand.name());
+});
 
 async function confirmTty(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
