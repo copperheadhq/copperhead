@@ -191,7 +191,7 @@ The web never gives a lifecycle fact (a word on a page has no date and no author
 | | effect of a web verdict |
 |---|---|
 | part status (D7) | none. Only supplier sources count toward VERIFIED and CONFLICT. A part checked only on the web is UNCONFIRMED with reason `web-only`, and stays so however many pages agree |
-| web result (new, per record, computed) | `WEB-MISMATCH` when any web verdict is an unaccepted mismatch; `WEB-MATCH` when MPN, manufacturer, package where D6 makes it comparable, and every required spec match on the web, with no mismatch; `WEB-PARTIAL` otherwise, when there is at least one web lookup |
+| web result (new, per record, computed) | `WEB-MISMATCH` when any web verdict is an unaccepted mismatch; `WEB-MATCH` when MPN, manufacturer, package where D6 makes it comparable, and every required spec the label table can check on the web (D21 step 7) match on the web, with no mismatch; a required field listed as not checkable on the web (a capacitor's `technology`) is left out of `WEB-MATCH` and still counts for VERIFIED; `WEB-PARTIAL` otherwise, when there is at least one web lookup |
 | `parts verify` exit | 1 on a CONFLICT or a `WEB-MISMATCH`; `--strict` still fails on UNCONFIRMED, so a web-only run with `--strict` exits 1 by design |
 | `check` | a current `WEB-MISMATCH` is a **warning** naming the ref, field, URL and quote; never an error. Web verdicts are recomputed from their committed `raw` like any committed fact (D11), so a hand-edited web verdict under the same policy is still an error |
 | `export bom` | a current, unaccepted `WEB-MISMATCH` **refuses** the part whatever the flags, like a CONFLICT (D15). `WEB-MATCH` does not count as verified; for every part left out as unverified, the output lists its web URLs and quotes so a person can review them and set `"verified": true` |
@@ -204,10 +204,11 @@ Why `check` warns while the export refuses. `check` runs on every commit (the pr
 **D23. Proof links: what is committed and what stays local.** A web lookup is recorded in the record like any lookup, and its facts carry a new locator kind:
 
 ```
-lookups: [{source: "web", query: {url, field}, finder: {provider, model}, evidence, status, retrievedAt, finalUrl}]
+lookups: [{source: "web", query: {url, candidates: [{field, quote}]}, finder: {provider, model}, status, evidence, contentType, retrievedAt, finalUrl}]
 facts:   [{source: "web", field, raw, value, locator: {kind: "text-quote", url, extractor: {name, version}, quote, offset}, evidence}]
 ```
 
+- One lookup per page. `query.candidates` is everything the finder pinned to that URL, so a replay re-proves exactly what was asked; `contentType` is recorded because the extractor is chosen by it. A finder run that proposed nothing usable twice is one lookup `{source: "web", query: {fields}, status: null, reason: "finder-invalid"}`, so the record says the fields were asked and why they are unknown.
 - `quote` is the normalized verbatim sentence, `offset` where it starts in the extracted text, `raw` the value lexeme inside it. This is the proof Animesh asked for: a reviewer reads the URL and the quote in the PR diff without running anything. It fills the room D10 left for a second evidence kind; a `datasheet` evidence kind from add-part-research-tools would use the same locator with a cached file in place of a URL.
 - Commit level `quote`. A short attributed quote with its link is a citation, not a copy of a catalog, so committing it does not run into the data licences that keep API values out of git (D9, D10). The page bytes stay in the local store and are never committed. `verify.web.commitQuotes: false` drops `quote`, `raw` and `value` for teams that want no third-party text in the repo; those web verdicts are then checked by shape, like DigiKey's (D11).
 - `finder` records which provider and model proposed the URL, so a reviewer can weigh it. It never enters the verdict or `inputDigest`.
@@ -218,6 +219,7 @@ facts:   [{source: "web", field, raw, value, locator: {kind: "text-quote", url, 
 - *Offline replay.* `--offline` re-reads each cited page from the store, re-extracts its text with the recorded extractor, finds the quote at its offset and recomputes the verdict: byte-identical records with no LLM or network call, like any source (D8, D11). A missing or changed object is `evidence-missing` or `evidence-mismatch`, as for any source.
 - *Online reruns merge per URL.* D16 merges per (component, source); for `web` the unit is the URL. A web run first re-fetches every URL already recorded for a checked component whose `inputDigest` is unchanged, before the finder runs, and replaces that URL's facts with the re-fetched result. It then adds the finder's new candidates. A recorded URL that was not re-fetched (budget, network error, 5xx) keeps its facts and is named in the output.
 - *Why.* If a rerun replaced all web facts with whatever the finder found this time, a mismatch could be cleared by asking the model again until it chose a friendlier page: the same laundering D16 forbids across sources. With this rule, a web mismatch goes away only when its own page no longer supports it (the quote is gone or the value changed, which the output names), when the part data changes (`inputDigest`), or when a person accepts it (D17, D26).
+- *Continuing.* Under `--web-limit`, parts with no record go first, then the ones checked longest ago (by `asOf`), so a run cut short continues where the last one stopped.
 - *Bounded.* At most 8 URLs per part are kept. Past that, the oldest matching facts are dropped first; a mismatch is never dropped to make room.
 
 **D25. Safety: one more egress profile, untrusted text and privacy.**
@@ -233,6 +235,8 @@ facts:   [{source: "web", field, raw, value, locator: {kind: "text-quote", url, 
 
 - *Acceptances (D17).* `parts accept <ref> <field> --source web --url <url> --reason <text>` accepts one web mismatch. Its `factDigest` covers `{source, field, raw, url}`, so it binds to that page's value: another page stating the same wrong value is a separate finding. Identity is never a web mismatch (D21 step 5), so the rule that `mpn` and `manufacturer` cannot be accepted is untouched.
 - *Partial runs (D16).* `--source web` limits a run to the web check; the per-URL merge of D24 applies inside the `web` source, and D16 applies between sources, so a web run never touches a supplier source's facts and the reverse.
+- *Alternates (D7).* An alternate is checked as its own target with its own MPN, manufacturer and supplier numbers; where the alternate states no spec, it inherits the component's, since it must meet the same requirement.
+- *Pluggable finder.* `parts verify` takes the finder as an option, as the agent loop takes its provider. Tests pass a scripted finder; the CLI passes one only once the provider sessions of D20 exist (task 8.2), and until then `--web` exits 2 with the "No search available" message. There is no hidden flag that turns a fake finder on.
 - *Stale records (D11, D12).* `inputDigest` is unchanged by this amendment, so a web record goes stale on exactly the edits a supplier record does. D12's old-record warning applies; web facts carry no lifecycle, so `stale` never applies to them.
 - *add-part-research-tools.* A PDF URL whose bytes hash to a datasheet already in `.copperhead/datasheets/` is read from that cache instead of fetched again. Its agent `web_search` results and citations are not web evidence: they help the agent choose a part, and only `parts verify --web` produces web verdicts.
 

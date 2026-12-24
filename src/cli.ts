@@ -21,6 +21,9 @@ import {
 } from './commands/export.js';
 import { DEFAULT_BOARDS, DEFAULT_SPARES } from './kicad/bom-export.js';
 import { runPartsImport, runPartsRender, runPartsCheck, PartsError } from './commands/parts.js';
+import { formatVerifyReport } from './commands/parts-verify.js';
+import { runPartsVerify, VerifyUsageError } from './research/verify.js';
+import { RecordFileError } from './research/record.js';
 import { manifestSchemaText } from './kicad/parts/schema.js';
 import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
@@ -745,7 +748,7 @@ exportCmd
 
 const partsCmd = program
   .command('parts')
-  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network)');
+  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network), and verify parts against the web (`parts verify`, the only networked parts command)');
 
 /** Print a parts command's failure and exit 1: PartsError is actionable, anything else unexpected. */
 const partsFailed = (err: unknown): never => {
@@ -838,6 +841,45 @@ partsCmd
       process.exit(res.ok ? 0 : 1);
     } catch (err) {
       partsFailed(err);
+    }
+  });
+
+partsCmd
+  .command('verify')
+  .description('check parts against outside sources and record the proof in docs/parts.verification.json; this version has the keyless web check (--web), whose results are advisory')
+  .argument('[refs...]', 'refs or component ids to verify (default: every part)')
+  .option('--source <id...>', 'only these sources (this version: web)')
+  .option('--web', 'run the keyless web check: an LLM with web search proposes pages, copperhead fetches and proves every quote itself')
+  .option('--web-limit <n>', 'most parts the web check searches in one run (default 25); the rest wait for the next run')
+  .option('--offline', 'replay the recorded evidence from the local store; no network, no LLM')
+  .option('--as-of <date>', 'the instant the verdicts are computed for (default: now; with --offline, each record\'s own)')
+  .option('--strict', 'also exit 1 while any checked part is UNCONFIRMED')
+  .option('--dry-run', 'check and report; write nothing')
+  .action(async (refs: string[], opts: { source?: string[]; web?: boolean; webLimit?: string; offline?: boolean; asOf?: string; strict?: boolean; dryRun?: boolean }) => {
+    const repo = repoOf(program.opts());
+    const json = !!program.opts().json;
+    try {
+      const webLimit = opts.webLimit === undefined ? undefined : Number(opts.webLimit);
+      const res = await runPartsVerify({
+        repoRoot: repo,
+        names: refs,
+        ...(opts.source ? { sources: opts.source } : {}),
+        web: opts.web ?? false,
+        offline: opts.offline ?? false,
+        ...(webLimit !== undefined ? { webLimit } : {}),
+        ...(opts.asOf !== undefined ? { asOf: opts.asOf } : {}),
+        strict: opts.strict ?? false,
+        dryRun: opts.dryRun ?? false,
+        // no configured provider offers a finder session yet (they land with the provider search modes)
+        finder: null,
+        log: (l) => (json ? console.error(l) : console.log(l)),
+      });
+      if (json) console.log(JSON.stringify(res, null, 2));
+      else for (const l of formatVerifyReport(res)) console.log(l);
+      process.exit(res.exitCode);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(err instanceof VerifyUsageError || err instanceof RecordFileError ? 2 : 1);
     }
   });
 
