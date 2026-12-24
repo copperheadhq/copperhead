@@ -11,6 +11,7 @@
 // Flags:
 //   --top <n>          show only the first n ranked PRs (buckets still apply)
 //   --area <name>      only PRs with label area:<name> (or <name> itself)
+//   --issues           rank open issues instead of PRs (same priority levels)
 //   --include-drafts   rank drafts too (heavily discounted); default: excluded
 //   --repo <o/r>       repository (default: the current checkout's repo)
 //   --json             machine-readable output instead of markdown
@@ -24,6 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ISSUE_BUCKETS, fetchIssues, issueNextAction, scoreIssue } from './issues.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAINTAINER = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
@@ -31,7 +33,7 @@ const DAY = 86_400_000;
 
 // ---------- args ----------
 function parseArgs(argv) {
-  const a = { top: Infinity, area: null, drafts: false, repo: null, json: false, input: null, save: null, weights: join(HERE, '..', 'weights.json') };
+  const a = { top: Infinity, area: null, drafts: false, issues: false, repo: null, json: false, input: null, save: null, weights: join(HERE, '..', 'weights.json') };
   for (let i = 0; i < argv.length; i++) {
     const f = argv[i];
     const next = () => {
@@ -41,6 +43,7 @@ function parseArgs(argv) {
     if (f === '--top') a.top = Number(next());
     else if (f === '--area') a.area = next();
     else if (f === '--include-drafts') a.drafts = true;
+    else if (f === '--issues') a.issues = true;
     else if (f === '--repo') a.repo = next();
     else if (f === '--json') a.json = true;
     else if (f === '--input') a.input = next();
@@ -101,8 +104,48 @@ export function ghRetry(args, tries = 4) {
   }
 }
 
+const LIGHT = `
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number isDraft headRefName baseRefName isCrossRepository closingIssuesReferences(first: 5) { nodes { number } } }
+    }
+  }
+}`;
+
+/** Every open PR, light: enough for stacking and for the issues each one closes. */
+export function openPrIndex(owner, name) {
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < 40; page++) {
+    const args = ['api', 'graphql', '-f', `query=${LIGHT}`, '-F', `owner=${owner}`, '-F', `name=${name}`];
+    if (cursor) args.push('-F', `cursor=${cursor}`);
+    const conn = JSON.parse(ghRetry(args)).data.repository.pullRequests;
+    out.push(...conn.nodes);
+    if (!conn.pageInfo.hasNextPage) break;
+    cursor = conn.pageInfo.endCursor;
+  }
+  return out;
+}
+
+/** Issue number → the open PRs that close it, `{number, isDraft}`. */
+export function fixesFor(prs) {
+  const out = new Map();
+  for (const p of prs) for (const i of p.closingIssuesReferences.nodes) (out.get(i.number) ?? out.set(i.number, []).get(i.number)).push({ number: p.number, isDraft: !!p.isDraft });
+  return out;
+}
+
+const slugOf = (repo) => repo || gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']).trim();
+
+function fetchIssueDump(repo) {
+  const slug = slugOf(repo);
+  const [owner, name] = slug.split('/');
+  return { kind: 'issues', repo: slug, fetchedAt: new Date().toISOString(), issues: fetchIssues(owner, name), prs: openPrIndex(owner, name) };
+}
+
 function fetchAll(repo) {
-  const slug = repo || gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']).trim();
+  const slug = slugOf(repo);
   const [owner, name] = slug.split('/');
   const prs = [];
   let cursor = null;
@@ -430,11 +473,63 @@ export function stackContext(prs) {
   return { blocksCount, stackedOn: owners };
 }
 
+function issueMarkdown(result, args) {
+  const { repo, fetchedAt, ranked, totalOpen } = result;
+  const lines = [`# Issue triage: ${repo}`, '', `Fetched ${fetchedAt}. ${totalOpen} open issues; ${ranked.length} ranked${args.area ? `, filtered to area "${args.area}"` : ''}.`, ''];
+  const byPriority = new Map();
+  for (const r of ranked) byPriority.set(r.priority.id, (byPriority.get(r.priority.id) || 0) + 1);
+  lines.push(`Priority: ${[...byPriority.entries()].sort().map(([k, n]) => `${k} ${n}`).join(' · ')}. Priority is how much an issue matters; the bucket is what to do with it now.`, '');
+  lines.push('| Bucket | Count |', '|---|---|');
+  for (const [k, name] of ISSUE_BUCKETS) {
+    const n = ranked.filter((r) => r.bucket === k).length;
+    if (n) lines.push(`| ${name} | ${n} |`);
+  }
+  let shown = 0;
+  for (const [k, name, blurb] of ISSUE_BUCKETS) {
+    const rows = ranked.filter((r) => r.bucket === k);
+    if (!rows.length || shown >= args.top) continue;
+    lines.push('', `## ${name} (${rows.length})`, '', `_${blurb}_`, '', '| # | Issue | Priority | Score | Why | Age | Next |', '|---|---|---|---|---|---|---|');
+    for (const r of rows) {
+      if (shown >= args.top) break;
+      shown++;
+      const pri = `${r.priority.id} ${r.priority.name}${r.priorityLabels.length && !r.priorityLabels.includes(lc(r.priority.label)) ? ` (labelled ${r.priorityLabels.map((l) => l.slice(W_PREFIX.length)).join(', ')})` : ''}`;
+      const why = r.reasons.slice(0, 3).join('; ') || 'baseline';
+      lines.push(`| ${shown} | [#${r.number}](${r.url}) ${esc(r.title.slice(0, 70))} | ${esc(pri)} | ${r.score} | ${esc(why)} | ${r.ageDays}d | ${esc(issueNextAction(r))} |`);
+    }
+  }
+  if (shown < ranked.length) lines.push('', `_${ranked.length - shown} more not shown (--top ${args.top})._`);
+  lines.push('', '_Priority = impact and the security and safety-rail flags only. Score = impact + urgency (urgency grows while an outside report waits for a maintainer reply). Bug and feature come from labels, else from the title\'s wording. Weights: `.claude/skills/pr-triage/weights.json` `issues`._');
+  return lines.join('\n');
+}
+
+function mainIssues(args, W) {
+  const dump = args.input ? JSON.parse(readFileSync(args.input, 'utf8')) : fetchIssueDump(args.repo);
+  if (dump.kind !== 'issues') throw new Error(`${args.input} is a PR dump; save one with --issues --save`);
+  if (args.save) writeFileSync(args.save, JSON.stringify(dump));
+  const now = args.input ? Date.parse(dump.fetchedAt) : Date.now();
+  W_PREFIX = W.priority.labelPrefix;
+  let issues = dump.issues;
+  if (args.area) {
+    const want = new Set([lc(args.area), lc(`area:${args.area}`)]);
+    issues = issues.filter((i) => i.labels.nodes.some((l) => want.has(lc(l.name))));
+  }
+  const order = Object.fromEntries(ISSUE_BUCKETS.map(([k], i) => [k, i]));
+  const ranked = issues.map((i) => scoreIssue(i, { W, now, fixesFor: fixesFor(dump.prs) }));
+  ranked.sort((a, b) => order[a.bucket] - order[b.bucket] || b.score - a.score || a.number - b.number);
+  const result = { kind: 'issues', repo: dump.repo, fetchedAt: dump.fetchedAt, totalOpen: dump.issues.length, ranked };
+  if (args.json) {
+    const slim = { ...result, ranked: ranked.slice(0, args.top === Infinity ? undefined : args.top).map((r) => ({ ...r, nextAction: issueNextAction(r) })) };
+    process.stdout.write(JSON.stringify(slim, null, 2) + '\n');
+  } else process.stdout.write(issueMarkdown(result, args) + '\n');
+}
+
 // ---------- main ----------
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const W = JSON.parse(readFileSync(args.weights, 'utf8'));
+  if (args.issues) return mainIssues(args, W);
   const dump = args.input ? JSON.parse(readFileSync(args.input, 'utf8')) : fetchAll(args.repo);
+  if (dump.kind === 'issues') throw new Error(`${args.input} is an issue dump; rank it with --issues`);
   if (args.save) writeFileSync(args.save, JSON.stringify(dump));
   const now = args.input ? Date.parse(dump.fetchedAt) : Date.now();
 

@@ -54,7 +54,8 @@
         ],
         "target": "review within 1 day",
         "color": "b60205",
-        "description": "Breaks something people rely on: a security fix; set by hand for a regression or a broken main or CI"
+        "description": "Breaks something people rely on: a security fix; set by hand for a regression or a broken main or CI",
+        "issueTarget": "respond within 1 day"
       },
       {
         "id": "P1",
@@ -66,7 +67,8 @@
         "description": "A bug fix with one more signal (critical path, priority area, engaged issue, stacked PRs), or any fix to a safety rail",
         "when": [
           "safetyRailFix"
-        ]
+        ],
+        "issueTarget": "pick up this week"
       },
       {
         "id": "P2",
@@ -75,7 +77,8 @@
         "minImpact": 1.5,
         "target": "normal review queue",
         "color": "fbca04",
-        "description": "Normal work: features, improvements, minor fixes"
+        "description": "Normal work: features, improvements, minor fixes",
+        "issueTarget": "normal backlog"
       },
       {
         "id": "P3",
@@ -83,11 +86,12 @@
         "label": "priority:P3-low",
         "target": "when there is time",
         "color": "c5def5",
-        "description": "Nice to have: docs, chores, refactors, polish"
+        "description": "Nice to have: docs, chores, refactors, polish",
+        "issueTarget": "when there is time"
       }
     ]
   },
-  "_statusComment": "Status says what a PR waits on; it changes every few days. Only what GitHub does not already show. A PR gets at most one; none while it simply waits for review.",
+  "_statusComment": "Status says what a PR or issue waits on; it changes every few days. Only what GitHub does not already show (a linked PR already shows in an issue's sidebar). At most one; none while a PR simply waits for review. needs-info is for issues only.",
   "status": {
     "labelPrefix": "status:",
     "labels": {
@@ -105,6 +109,11 @@
         "label": "status:ready-to-merge",
         "color": "0e8a16",
         "description": "Approved, green and mergeable: a maintainer can merge it"
+      },
+      "needs-info": {
+        "label": "status:needs-info",
+        "color": "d4c5f9",
+        "description": "Issue: a maintainer asked the reporter for more information"
       }
     }
   },
@@ -179,5 +188,30 @@
     ".snap",
     "docs/",
     ".md"
-  ]
+  ],
+  "_issuesComment": "Issues (rank.mjs --issues, apply.mjs --issue) use the same priority levels, with their own impact: an issue has no CI, diff or size, so score = impact + urgency. bug and feature come from the labels, else from the title's wording (many reports arrive unlabelled); safetyRailText and securityText are read in the title and the first bodyChars of the body. affected = reactions + distinct non-maintainer commenters other than the author. Urgency grows only while an outside report has no maintainer reply, or a reporter's reply is unanswered. Tuned on the 154 open issues of 2026-12-24: 1% P0 (a recursive delete of unrelated directories, a ReDoS), 27% P1, 68% P2, 3% P3; 58% already have an open PR that closes them.",
+  "issues": {
+    "impact": {
+      "base": 1,
+      "security": 6,
+      "bug": 3,
+      "feature": 1,
+      "docsOrChore": -0.5,
+      "safetyRail": 1.5,
+      "priorityArea": 1,
+      "bounty": 2,
+      "affectedPer5": 1,
+      "affectedMax": 2
+    },
+    "bugTitle": "^\\s*(\\[bug[^\\]]*\\]|fix(\\(.+?\\))?:)|\\b(bug|crash(es|ed)?|fail(s|ed)?|broken|breaks?|wrong|incorrect|false|ignores?|cannot|can't|never|silently|doubles?|loses?|lost|kills?|rejects?|drops?|hangs?|wedged?|misses|misreports?|desynchroni[sz]es?|regression|error|exits 0|overwrites?|deletes?|interleave|leaves|truncat\\w*|without rollback)\\b|\\b(reports?|says)\\b[^.\\n]{0,25}(clean|success|ready|green|✓)",
+    "featureTitle": "^\\s*(\\[feat[^\\]]*\\]|feat(\\(.+?\\))?:|add|support|allow|make|improve|provide|enable|introduce)\\b",
+    "safetyRailText": "commit(s|ted)? (the user'?s|unrelated|uncommitted)|data loss|overwrit(e|es|ing) (a |the )?(hand|user)|delet(e|es|ing) unrelated|without rollback|unverified edits|\\b(check|verify)\\b[^.\\n]{0,60}(\\b(reports?|says)\\b[^.\\n]{0,25}(clean|ready|green|✓)|\\bexits 0\\b|\\bpasses\\b)|edit_file|write_file|spec.?gate",
+    "securityText": "\\b(security|vulnerab\\w*|cve|redos|injection|xss)\\b|leak(s|ed|ing)? (an? |the )?(secret|key|token|credential)|(api key|secret|credential|token)s? (is |are )?(committed|logged|printed|exposed|written)",
+    "bodyChars": 2000,
+    "urgency": {
+      "perWeek": 0.5,
+      "max": 3
+    },
+    "staleDays": 60
+  }
 }

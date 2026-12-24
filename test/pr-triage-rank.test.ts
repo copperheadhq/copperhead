@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { scorePr, stackContext } from '../.claude/skills/pr-triage/scripts/rank.mjs';
 // @ts-expect-error: as above.
 import { parseMarker, planApply } from '../.claude/skills/pr-triage/scripts/apply.mjs';
+// @ts-expect-error: as above.
+import { scoreIssue } from '../.claude/skills/pr-triage/scripts/issues.mjs';
 
 const W = JSON.parse(readFileSync(new URL('../.claude/skills/pr-triage/weights.json', import.meta.url), 'utf8'));
 const NOW = Date.parse('2026-12-23T00:00:00Z');
@@ -250,5 +252,116 @@ describe('pr-triage apply plan', () => {
 
   it('reads no marker from a comment without one', () => {
     expect(parseMarker('just a comment')).toBeNull();
+  });
+});
+
+type IssueOverrides = {
+  title?: string;
+  body?: string;
+  labels?: string[];
+  author?: string;
+  reactions?: number;
+  createdDaysAgo?: number;
+  comments?: { login: string; association?: string; daysAgo: number; body?: string }[];
+  assignees?: string[];
+};
+
+function issue(o: IssueOverrides = {}) {
+  return {
+    number: 42,
+    title: o.title ?? 'export bom crashes on an empty BOM',
+    url: 'https://example.invalid/issues/42',
+    state: 'OPEN',
+    createdAt: daysAgo(o.createdDaysAgo ?? 14),
+    author: { login: o.author ?? 'reporter' },
+    authorAssociation: 'NONE',
+    body: o.body ?? '',
+    labels: { nodes: (o.labels ?? []).map((name) => ({ name })) },
+    assignees: { nodes: (o.assignees ?? []).map((login) => ({ login })) },
+    reactions: { totalCount: o.reactions ?? 0 },
+    comments: {
+      totalCount: (o.comments ?? []).length,
+      nodes: (o.comments ?? []).map((c) => ({ author: { login: c.login, __typename: 'User' }, authorAssociation: c.association ?? 'NONE', createdAt: daysAgo(c.daysAgo), body: c.body ?? '' })),
+    },
+  };
+}
+
+const scoreI = (o: IssueOverrides = {}, fixes: [number, { number: number; isDraft: boolean }[]][] = []) => scoreIssue(issue(o), { W, now: NOW, fixesFor: new Map(fixes) });
+const MAINT = W.maintainers[0];
+
+describe('issue priority', () => {
+  it.each([
+    ['a bug from its wording, unlabelled', {}, 'P2'],
+    ['a labelled bug in a priority area', { labels: ['bug', 'area:bom-export'] }, 'P1'],
+    ['an unlabelled false green from check (a safety rail)', { title: 'check reports drift clean when PINOUT.md is empty' }, 'P1'],
+    ['a report that do commits the user\'s changes', { title: '`do --allow-dirty` commits the user\'s unrelated changes' }, 'P1'],
+    ['a security label', { title: 'harden the provider', labels: ['security'] }, 'P0'],
+    ['a ReDoS report', { title: 'toolSearch compiles untrusted patterns: ReDoS can hang the run' }, 'P0'],
+    ['a feature request', { title: 'Add a back-side placement mode', labels: ['enhancement'] }, 'P2'],
+    ['a chore', { title: 'Tidy the examples folder', labels: ['chore'] }, 'P3'],
+  ])('%s is %s', (_name, o, id) => {
+    expect(scoreI(o as IssueOverrides).priority.id).toBe(id);
+  });
+
+  it('reads a proposal\'s body as design, not as a safety-rail or security report', () => {
+    const r = scoreI({ title: 'Feature Request: deterministic placement', labels: ['enhancement'], body: 'the spec gate and check passes; security of the job runner and injection of commands' });
+    expect(r.security).toBe(false);
+    expect(r.reasons.some((x: string) => x.includes('safety rail'))).toBe(false);
+  });
+
+  it('counts people affected: reactions and other commenters, not maintainers or the reporter', () => {
+    const r = scoreI({ reactions: 3, comments: [{ login: 'reporter', daysAgo: 5 }, { login: 'other', daysAgo: 4 }, { login: MAINT, daysAgo: 3 }] });
+    expect(r.reasons).toContain('+0.8 4 other people affected');
+  });
+});
+
+describe('issue buckets', () => {
+  it('an outside report with no maintainer reply is unanswered, and grows more urgent', () => {
+    const r = scoreI({ title: 'Add a back-side placement mode', labels: ['enhancement'], createdDaysAgo: 28 });
+    expect(r).toMatchObject({ bucket: 'unanswered', waitingOn: 'unanswered', waitingDays: 28, urgency: 2 });
+  });
+
+  it('a P1 with no fix is do-now', () => {
+    expect(scoreI({ labels: ['bug', 'area:bom-export'], comments: [{ login: MAINT, daysAgo: 1, body: 'confirmed' }] }).bucket).toBe('do-now');
+  });
+
+  it('an open PR that closes it sends the reader to that PR; a draft fix does not', () => {
+    expect(scoreI({}, [[42, [{ number: 630, isDraft: false }]]])).toMatchObject({ bucket: 'has-pr', waitingOn: 'pr', fixedBy: [630] });
+    const draft = scoreI({ comments: [{ login: MAINT, daysAgo: 1, body: 'thanks' }] }, [[42, [{ number: 653, isDraft: true }]]]);
+    expect(draft.bucket).not.toBe('has-pr');
+    expect(draft.reasons).toContain('draft fix #653');
+  });
+
+  it('a maintainer\'s open question waits on the reporter, with status needs-info, and parks once stale', () => {
+    const asked = scoreI({ comments: [{ login: MAINT, daysAgo: 3, body: 'Which KiCad version?' }] });
+    expect(asked).toMatchObject({ bucket: 'needs-info', waitingOn: 'reporter', status: 'needs-info' });
+    const stale = scoreI({ createdDaysAgo: 120, comments: [{ login: MAINT, daysAgo: 90, body: 'Which KiCad version?' }] });
+    expect(stale.bucket).toBe('park');
+  });
+
+  it('a reporter\'s reply after the maintainer\'s waits on the maintainer again', () => {
+    const r = scoreI({ comments: [{ login: MAINT, daysAgo: 10, body: 'Which version?' }, { login: 'reporter', daysAgo: 7, body: '9.0' }] });
+    expect(r).toMatchObject({ waitingOn: 'maintainer', waitingDays: 7, status: null });
+  });
+
+  it('a maintainer\'s own report needs no reply', () => {
+    expect(scoreI({ author: MAINT }).waitingOn).toBe('maintainer');
+    expect(scoreI({ author: MAINT }).urgency).toBe(0);
+  });
+});
+
+describe('issue apply plan', () => {
+  it('writes the issue wording: who it waits on, and the issue target', () => {
+    const r = scoreI({ labels: ['bug', 'area:bom-export'] }, [[42, [{ number: 630, isDraft: false }]]]);
+    const p = planApply(r, W, { labels: [], comment: null, today: '2026-12-24', by: 'maint' });
+    expect(p.add).toEqual(['priority:P1-high']);
+    expect(p.comment.body).toContain('- **Waiting on:** review of #630, which closes it');
+    expect(p.comment.body).toContain('- **Target:** pick up this week');
+    expect(p.comment.body).toContain('comes from what it reports and how many people it affects');
+  });
+
+  it('labels an issue waiting on its reporter status:needs-info', () => {
+    const r = scoreI({ comments: [{ login: MAINT, daysAgo: 3, body: 'Which KiCad version?' }] });
+    expect(planApply(r, W, { labels: [], comment: null, today: '2026-12-24' }).add).toEqual(['priority:P2-medium', 'status:needs-info']);
   });
 });

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-// Write a PR's triage to GitHub: its priority label, its status label, and one
-// triage comment, kept up to date by editing it in place. The only pr-triage
-// script that writes, and only for the PRs named on the command line, which a
-// maintainer has confirmed. Run it with --dry-run first: it prints exactly
+// Write a PR's or an issue's triage to GitHub: its priority label, its status
+// label, and one triage comment, kept up to date by editing it in place. The
+// only pr-triage script that writes, and only for the PRs and issues named on
+// the command line, which a maintainer has confirmed. Run it with --dry-run first: it prints exactly
 // what it would change.
 //
 // Usage:
-//   node .claude/skills/pr-triage/scripts/apply.mjs --pr <n> [--pr <n> ...] [flags]
+//   node .claude/skills/pr-triage/scripts/apply.mjs --pr <n> [--issue <n>] ... [flags]
 //
 // Flags:
 //   --pr <n>           a PR to apply (repeat, or comma-separate: --pr 630,641)
+//   --issue <n>        an issue to apply (repeat, or comma-separate)
 //   --dry-run          print the plan; change nothing
 //   --repo <o/r>       repository (default: the current checkout's repo)
 //   --json             machine-readable plan and results
@@ -21,12 +22,13 @@
 //   status label that is not the one recorded there was set by a person.
 // - One triage comment per PR, by the account running this script, edited in
 //   place on later runs (an edit notifies nobody); never a second comment.
-// - Drafts and closed PRs are skipped.
+// - Draft PRs and closed PRs and issues are skipped.
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PR_FIELDS, gh, ghRetry, scorePr, stackContext } from './rank.mjs';
+import { PR_FIELDS, fixesFor, gh, ghRetry, openPrIndex, scorePr, stackContext } from './rank.mjs';
+import { ISSUE_FIELDS, scoreIssue } from './issues.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const lc = (s) => String(s || '').toLowerCase();
@@ -55,11 +57,17 @@ const statusLabel = (W, key) => (key ? W.status.labels[key].label : null);
 function why(reasons) {
   return reasons
     .map((x) => x.replace(/^[+-]?\d+(\.\d+)?\s+/, ''))
-    .filter((x) => !/^waiting on maintainer|^CI not run/.test(x))
+    .filter((x) => !/^waiting on (a )?maintainer|^CI not run|^no maintainer reply/.test(x))
     .join('; ');
 }
 
 function waitingLine(r, W) {
+  if (r.kind === 'issue') {
+    if (r.waitingOn === 'pr') return `review of ${r.fixedBy.map((n) => `#${n}`).join(', ')}, which ${r.fixedBy.length === 1 ? 'closes' : 'close'} it`;
+    if (r.waitingOn === 'reporter') return 'the reporter: a maintainer asked for more information';
+    if (r.waitingOn === 'unanswered') return `a maintainer's first reply (${r.waitingDays} day${r.waitingDays === 1 ? '' : 's'} since it was opened)`;
+    return r.assignees?.length ? `a fix; assigned to ${r.assignees.join(', ')}` : 'someone to pick it up';
+  }
   if (r.waitingOn === 'author') return `the author: ${r.blockers.filter((b) => b !== 'draft').join(', ')}`;
   if (r.blockedBy) return `#${r.blockedBy}, which this PR is stacked on, to merge first`;
   if (r.status === 'ready-to-merge') return 'a maintainer to merge it';
@@ -81,10 +89,16 @@ export function commentBody(r, W, p) {
   const competing = [...new Set((r.competesWith || []).map((c) => `#${c.pr} (issue #${c.issue})`))];
   if (competing.length) lines.push(`- **Competes with:** ${competing.join(', ')}, which close the same issue`);
   if (r.linkedIssues?.length) lines.push(`- **Closes:** ${r.linkedIssues.map((i) => `#${i}`).join(', ')}`);
-  lines.push(`- **Target:** ${(levelByLabel(W, p.finalPriority) ?? W.priority.levels.find((L) => L.id === r.priority.id)).target}`);
+  if (r.kind === 'issue' && r.fixedBy?.length && r.waitingOn !== 'pr') lines.push(`- **Draft fix:** ${r.fixedBy.map((n) => `#${n}`).join(', ')}`);
+  const level = levelByLabel(W, p.finalPriority) ?? W.priority.levels.find((L) => L.id === r.priority.id);
+  lines.push(`- **Target:** ${r.kind === 'issue' ? level.issueTarget ?? level.target : level.target}`);
   lines.push('');
   lines.push(
-    `_Confirmed by ${p.by ?? 'a maintainer'} on ${p.today}. Priority says how much a PR matters (P0 critical, P1 high, P2 medium, P3 low) and comes from what it changes, never from CI state or size. A maintainer can change the \`priority:\` or \`status:\` label by hand; triage keeps a hand-set label._`,
+    `_Confirmed by ${p.by ?? 'a maintainer'} on ${p.today}. ${
+      r.kind === 'issue'
+        ? 'Priority says how much an issue matters (P0 critical, P1 high, P2 medium, P3 low) and comes from what it reports and how many people it affects.'
+        : 'Priority says how much a PR matters (P0 critical, P1 high, P2 medium, P3 low) and comes from what it changes, never from CI state or size.'
+    } A maintainer can change the \`priority:\` or \`status:\` label by hand; triage keeps a hand-set label._`,
   );
   return lines.join('\n');
 }
@@ -171,30 +185,22 @@ query($owner: String!, $name: String!, $number: Int!) {
   } }
 }`;
 
-const LIGHT = `
-query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 100, after: $cursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes { number headRefName baseRefName isCrossRepository closingIssuesReferences(first: 5) { nodes { number } } }
-    }
-  }
+const SINGLE_ISSUE = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {${ISSUE_FIELDS}
+  } }
 }`;
 
 const api = (args) => JSON.parse(ghRetry(['api', ...args]) || 'null');
 
-function openPrIndex(owner, name) {
-  const out = [];
-  let cursor = null;
-  for (let page = 0; page < 40; page++) {
-    const args = ['graphql', '-f', `query=${LIGHT}`, '-F', `owner=${owner}`, '-F', `name=${name}`];
-    if (cursor) args.push('-F', `cursor=${cursor}`);
-    const conn = api(args).data.repository.pullRequests;
-    out.push(...conn.nodes);
-    if (!conn.pageInfo.hasNextPage) break;
-    cursor = conn.pageInfo.endCursor;
+/** One PR or issue by number, or null when the number is the other kind (GitHub answers that with an error). */
+function fetchOne(query, field, owner, name, number) {
+  try {
+    return api(['graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${number}`]).data.repository[field];
+  } catch (e) {
+    if (/Could not resolve to an? (Issue|PullRequest)/i.test(String(e.stderr || e.message))) return null;
+    throw e;
   }
-  return out;
 }
 
 /** The account's own triage comment on a PR, if any: a comment by someone else carrying a marker is ignored. */
@@ -230,7 +236,7 @@ function execute(slug, plan) {
 // ---------- main ----------
 
 function parseArgs(argv) {
-  const a = { prs: [], dry: false, repo: null, json: false, weights: join(HERE, '..', 'weights.json') };
+  const a = { prs: [], issues: [], dry: false, repo: null, json: false, weights: join(HERE, '..', 'weights.json') };
   for (let i = 0; i < argv.length; i++) {
     const f = argv[i];
     const next = () => {
@@ -238,6 +244,7 @@ function parseArgs(argv) {
       return argv[++i];
     };
     if (f === '--pr') a.prs.push(...next().split(',').map((x) => Number(x.replace(/^#/, ''))));
+    else if (f === '--issue') a.issues.push(...next().split(',').map((x) => Number(x.replace(/^#/, ''))));
     else if (f === '--dry-run') a.dry = true;
     else if (f === '--repo') a.repo = next();
     else if (f === '--json') a.json = true;
@@ -247,7 +254,8 @@ function parseArgs(argv) {
       process.exit(0);
     } else throw new Error(`unknown flag ${f}`);
   }
-  if (!a.prs.length || a.prs.some((n) => !Number.isInteger(n) || n < 1)) throw new Error('name the PRs to apply with --pr <n>');
+  const all = [...a.prs, ...a.issues];
+  if (!all.length || all.some((n) => !Number.isInteger(n) || n < 1)) throw new Error('name what to apply with --pr <n> or --issue <n>');
   return a;
 }
 
@@ -256,11 +264,11 @@ function report(results, missing, dry) {
   if (missing.length) out.push(`${dry ? 'would create' : 'created'} label(s): ${missing.join(', ')}`, '');
   for (const x of results) {
     if (x.skipped) {
-      out.push(`#${x.number}: skipped (${x.skipped})`, '');
+      out.push(`${x.kind === 'issue' ? 'issue ' : ''}#${x.number}: skipped (${x.skipped})`, '');
       continue;
     }
     const p = x.plan;
-    out.push(`## #${p.number}: ${p.priority.final}${p.priority.by === 'maintainer' ? ' (set by hand, kept)' : ''}${p.status.length ? ` · ${p.status.join(', ')}` : ''}`);
+    out.push(`## ${x.kind === 'issue' ? 'Issue ' : ''}#${p.number}: ${p.priority.final}${p.priority.by === 'maintainer' ? ' (set by hand, kept)' : ''}${p.status.length ? ` · ${p.status.join(', ')}` : ''}`);
     out.push(`- labels: ${p.add.length || p.remove.length ? [...p.add.map((l) => `+${l}`), ...p.remove.map((l) => `-${l}`)].join(' ') : 'no change'}`);
     for (const k of p.kept) out.push(`- kept: ${k}`);
     out.push(`- comment: ${p.comment.action === 'none' ? 'no change' : `${p.comment.action}${x.url ? ` ${x.url}` : ''}`}`);
@@ -288,15 +296,25 @@ function main() {
   const missing = ensureLabels(slug, W, true);
   const results = [];
   for (const number of [...new Set(args.prs)]) {
-    const pr = api(['graphql', '-f', `query=${SINGLE}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${number}`]).data.repository.pullRequest;
-    if (!pr) results.push({ number, skipped: 'no such PR' });
-    else if (pr.state !== 'OPEN') results.push({ number, skipped: `it is ${lc(pr.state)}` });
-    else if (pr.isDraft) results.push({ number, skipped: 'it is a draft: triage labels ready PRs only' });
+    const pr = fetchOne(SINGLE, 'pullRequest', owner, name, number);
+    if (!pr) results.push({ kind: 'pr', number, skipped: 'no such PR; an issue number goes in --issue' });
+    else if (pr.state !== 'OPEN') results.push({ kind: 'pr', number, skipped: `it is ${lc(pr.state)}` });
+    else if (pr.isDraft) results.push({ kind: 'pr', number, skipped: 'it is a draft: triage labels ready PRs only' });
     else {
       const r = scorePr(pr, { W, now, blocksCount, stackedOn });
       r.competesWith = r.linkedIssues.flatMap((i) => (byIssue.get(i) || []).filter((n) => n !== r.number).map((n) => ({ pr: n, issue: i })));
       const plan = planApply(r, W, { labels: pr.labels.nodes.map((l) => l.name), comment: triageComment(slug, number, me), today, by: me });
-      results.push({ number, plan });
+      results.push({ kind: 'pr', number, plan });
+    }
+  }
+  const fixes = fixesFor(index);
+  for (const number of [...new Set(args.issues)]) {
+    const issue = fetchOne(SINGLE_ISSUE, 'issue', owner, name, number);
+    if (!issue) results.push({ kind: 'issue', number, skipped: 'no such issue; a PR number goes in --pr' });
+    else if (issue.state !== 'OPEN') results.push({ kind: 'issue', number, skipped: `it is ${lc(issue.state)}` });
+    else {
+      const r = scoreIssue(issue, { W, now, fixesFor: fixes });
+      results.push({ kind: 'issue', number, plan: planApply(r, W, { labels: issue.labels.nodes.map((l) => l.name), comment: triageComment(slug, number, me), today, by: me }) });
     }
   }
 
