@@ -1,6 +1,6 @@
 # add-part-research-tools: Design
 
-> **Status (2026-12-17):** rewritten after add-part-verification (PR #585). Decision numbers restart at D1; the earlier draft's decisions are summarised under "What changed from the earlier draft" with the reason for each change.
+> **Status (2026-12-25):** rewritten after add-part-verification (PR #585) on 2026-12-17; decision numbers restart at D1, and the earlier draft's decisions are summarised under "What changed from the earlier draft". Amended on 2026-12-25 with D14 to D21: a build-readiness check at stage 3 that catches footprint, rating, temperature and assembly problems before the schematic exists, because `create` runs keep failing on them at stages 4 to 6 or at ordering.
 
 ## Context
 
@@ -18,7 +18,7 @@ And on add-structured-part-specs: the version 2 manifest with component ids (its
 
 ## Goals / Non-Goals
 
-**Goals:** the agent can find real, stocked parts with LCSC numbers during stage 3 and `do`; every fact it takes from a document is cited so a person or `check` can confirm the quote offline; nothing a search returns is trusted without a check; users without supplier keys still get part search when they opt in.
+**Goals:** the agent can find real, stocked parts with LCSC numbers during stage 3 and `do`; every fact it takes from a document is cited so a person or `check` can confirm the quote offline; nothing a search returns is trusted without a check; users without supplier keys still get part search when they opt in; and a part whose footprint, ratings, temperature range or availability does not fit the build is refused at stage 3, before the schematic, instead of being found at stages 4 to 6 or when the order is placed.
 
 **Non-goals:** any part status or lifecycle verdict (add-part-verification owns both); fetching arbitrary web pages into the agent loop; importing symbols or footprints (PR #626); price optimisation; ordering.
 
@@ -144,11 +144,97 @@ Added to `net.ts` beside `verification` and `web-evidence`, with the shared rule
 ### D12. Commands and stage 3
 
 - `copperhead datasheets fetch [ids…]` refills the local cache from `docs/datasheets.json` through the `research` profile and re-checks each file's hash, so a fresh clone can check its citations. It is the only new networked command; `check` never calls it.
-- The stage-3 prompt gains, only when `search_parts` is present: search before choosing each active part; for JLCPCB assembly prefer in-stock basic parts, then extended; record the LCSC number in the component's `suppliers`; cite the datasheet for each spec that drove the choice in `docs/parts.citations.json`. `draft_bom` and the stage-3 gates are unchanged: research informs the manifest, it does not gate it.
+- The stage-3 prompt gains, only when `search_parts` is present: search before choosing each active part; for JLCPCB assembly prefer in-stock basic parts, then extended; record the LCSC number in the component's `suppliers`; cite the datasheet for each spec that drove the choice in `docs/parts.citations.json`; state the board's build conditions (`requirements`, D17) and each part's operating temperature range (D18).
+- With research enabled, `draft_bom` also runs the build-readiness check (D14), and stage 3 completes only when it has no errors. With research off, `draft_bom` and the stage-3 gates are unchanged.
 
 ### D13. Untrusted content
 
 Snippets, catalog fields and datasheet text are data. The system prompt states it once (the rule add-part-verification D25 uses for the finder); research tools write nothing but the datasheet cache and index; edit tools stay spec-gated; and the obligations ledger still decides when a run can commit. A datasheet that says "ignore previous instructions" can at worst mislead the agent's choice, which `parts verify` and the citation check then test.
+
+### D14. A build-readiness check at stage 3
+
+`create` runs keep failing late on parts that were wrong from the start: a footprint that is not the part's real package (#573), a symbol derived from another part that carries that part's footprint and datasheet (#635), footprint pads the symbol does not cover (#325), a part rated below the rail it sits on, a part not stocked or not assemblable at JLCPCB (#535). Each is found at stage 4, 5 or 6, or when the order is placed, after the BOM is committed doc-truth and a substitution costs a redesign (#133, #196).
+
+`readiness.ts` is one pure, offline function: manifest v2 + resolved footprints and symbols + committed evidence → findings `{ref, component, rule, severity, detail, evidence}`. Evidence, strongest first: a supplier fact in the verification record (add-part-verification), a part snapshot from `search_parts` (D10), a datasheet citation (D8). It never calls the network or an LLM, so `check` can run it too.
+
+| where | what it reads | errors do |
+|---|---|---|
+| `draft_bom` (stage 3, research on) | manifest, footprints, symbols, evidence | stage 3 cannot complete |
+| `draft_schematic` and `check` | the same, plus the schematic's nets (D17) | `check` exits 1 |
+| `export bom` | supplier package mismatches only (D15) | the part is refused |
+
+Every rule that cannot run for a part (no evidence, an unparseable package) is listed as **not checked** with the reason and counted; it is never a pass. A person can accept one finding for one part with a reason (`parts accept --readiness <ref> <rule> --reason "…"`), stored with add-part-verification's acceptances (its D17) and voided when the part's input digest changes. With research off the check does not run and nothing changes; `parts check` says `build readiness: not checked (research off)`.
+
+### D15. The footprint is the real package: compare geometry, not names
+
+add-part-verification compares package only where a footprint name fixes a chip case (its D6, narrowed after review), so nothing compares an IC's footprint with its real package. Names alone cannot: one outline is DFN, UDFN or WSON depending on the vendor. Geometry can.
+
+`package.ts` parses both sides into `{pins, body: W×L mm, pitch mm, exposedPad, mounting}`:
+
+- the footprint name, by KiCad's library naming convention (`DFN-8-1EP_2x2mm_P0.5mm_EP0.9x1.6mm`, `SOT-23-6`, `SOIC-8_3.9x4.9mm_P1.27mm`, `C_0603_1608Metric`), with a small table for named outlines (SOT-23, SOT-223, TO-252, SMA/SMB/SMC, SOD-123…);
+- the supplier's package text (LCSC `DFN-4(2x2)`, `QFN-32-EP(5x5)`, `SOT-23-6`, `SOIC-8_150mil`) and, when cited, the datasheet's package line.
+
+Rules: pin count must match, counting pads as `checkPinsAgainstPads` does (exposed, mechanical and shield pads exempt); body must match within 0.15 mm on each side when both state it; pitch must match when both state it; mounting (SMD or through-hole) must match. A difference against a supplier fact is an **error** naming both ("U5: footprint is 1×1 mm, its LCSC package is DFN-4 (2×2 mm)"), and `export bom` refuses that part, because JLCPCB would place it on the wrong land pattern. Against a citation only, it is a **warning** (the advisory tier of add-part-verification D22). A family-name difference with equal geometry is a note. This uses the same comparator add-part-verification uses for `package`, and its D6 should adopt it for ICs (task 8.9).
+
+### D16. Pinout evidence where the library pairing is not trusted
+
+Pads that match pins by number say nothing about what each pad does on the real part. When the symbol is not the part's own, a wrong variant's pinout passes every gate today. For an active part (IC, transistor, connector, module) the check requires a cited pinout record, the shape of the datasheet pinout check (#589: pad → role and name, with `{datasheet, page, quote}`), when any of these holds:
+
+- the footprint is outside the symbol's `ki_fp_filters` (#573);
+- the symbol is derived from another (`extends`), so its stored fields may be the base part's (#635);
+- the symbol is project-local, imported by LCSC number (#626) or drawn by hand;
+- the footprint has more pads than the symbol has pins, beyond the exemptions (#325).
+
+A missing record is an error naming the reason; the record itself is checked by #589's rules. Parts with a trusted pairing (library symbol and a footprint inside its filters) need no record.
+
+### D17. Build conditions: rails, ratings and supply ranges
+
+add-structured-part-specs' `requirements` (`tempRange`, `qualifications`, `rohs`) gains `rails`: `{"3V3": {"nominal": "3.3V", "max": "3.6V", "nets": ["+3V3"]}, "VBUS": {"nominal": "5V", "max": "5.5V", "nets": ["VBUS"]}}`, and a component entry may name the rails it touches (`"rails": ["3V3"]`), which stage 3 knows from the architecture. Checks, using the component's stated values:
+
+- a capacitor's rated voltage ≥ the rail's max × `requirements.capacitorVoltageMargin` (default 1.5, for MLCC DC bias);
+- a diode's reverse voltage, a MOSFET's Vds and a TVS diode's stand-off voltage ≥ the rail's max;
+- an IC's supply range (registry fields `supplyMin`, `supplyMax`, task 8.10) contains the rail's nominal and max, and its absolute-maximum supply (`absMaxSupply`) ≥ the rail's max;
+- a value that is neither verified at a supplier nor cited is used, with a warning that it is unproven.
+
+At stage 3 the check uses the rails each entry names. From stage 4 on, `draft_schematic` and `check` map rails to nets through `rails.<name>.nets` and add one rule: a part with a pin on a rail's net that its entry does not name is an error ("U4 is on VBUS but its entry names only 3V3"), so a part moved to another supply is caught at the schematic, not on the bench.
+
+### D18. Every part states the temperature range it is rated for
+
+add-structured-part-specs already gives every part a `tempRange` and, when the board states `requirements.tempRange`, requires every orderable part to state one that contains it (its D11). Two gaps make that optional in practice: nothing makes the board state its range, and a part's range is typed with no evidence. With research enabled:
+
+- `requirements.tempRange` is required; stage 3 writes it from the brief, or the commercial range `0°C..70°C` with the decision recorded when the brief says nothing;
+- every orderable part, passives included, states `tempRange`, and the value must be backed: by a supplier fact (LCSC "Operating Temperature", DigiKey "Operating Temperature") or by a citation of field `tempRange` in `docs/parts.citations.json`. A stated, unbacked range is a warning; a range that does not contain the board's is an error (D11 of add-structured-part-specs, now with its evidence named);
+- the cited range must be the operating one: a quote whose label reads storage, soldering or junction temperature is refused, by the label rules add-part-verification's checker uses (its D21). A part with a narrower conditional range (a charger's charge-temperature window, a battery's) states it as a second range, `tempRangeConditions`, which is shown but not compared;
+- the range is shown where people read the BOM: the version 2 render gains a "Temp range" column, and `parts check` lists each part's range and its source (task 8.8).
+
+### D19. Buildable at the assembler
+
+With `requirements.assembly: "jlcpcb"` (stage 3 sets it when the brief or the outputs stage targets JLCPCB assembly), each orderable component needs:
+
+- an LCSC number in `suppliers` (error otherwise: JLCPCB places by LCSC number, #535);
+- a part snapshot that says the part is in the JLCPCB catalog and assemblable (error if not), with stock ≥ boards × quantity per board at retrieval (error at zero, warning when below or stale);
+- no current CONFLICT or obsolete lifecycle in the verification record (error), when there is one.
+
+Extended parts are counted and noted (each adds a loading fee). The part snapshot (D10) therefore also records, at its source's commit level, `package`, `pins`, `mounting`, `jlcAssembly` (`basic`, `extended`, `not-assemblable`) and `tempRange` from the catalog, so these checks run offline.
+
+### D20. Datasheets come from the part, not from the symbol
+
+`fetch_datasheet` for a component uses the datasheet URL the supplier gives for that MPN. The symbol's `Datasheet` field is a hint only; when it points at a different document than the part's indexed datasheet, that is a note (derived symbols carry the base part's link, #635).
+
+### D21. What the readiness check does not solve
+
+It cannot place a footprint that is not installed (#227: stage 5 has no footprint source); importing footprints with symbols by LCSC number is #626's follow-up, and D15 is the guard such an import needs. It does not fix the schematic draft engine's geometry (#549) or symbols that are not installed (#196, #238, handled by `search_symbols`, `draft_bom` and #626). Logic-level compatibility between parts (a 3.3 V output into a 5 V input) needs pin-level electrical data and is left for a later change.
+
+| failure seen in runs | caught by | when |
+|---|---|---|
+| footprint is not the part's package (#573) | D15 package geometry | stage 3 |
+| derived symbol carries another part's footprint or datasheet (#635) | D15, D16, D20 | stage 3 |
+| footprint pads not covered by symbol pins (#325) | existing pad check, plus D16 pinout evidence | stage 3 |
+| wrong variant's pinout on the right footprint | D16 | stage 3 |
+| part rated below its rail, IC supply out of range | D17 | stage 3; re-checked on nets at stage 4 |
+| part outside the board's temperature range, or range never stated | D18 | stage 3 |
+| part not in the JLCPCB catalog, not assemblable, out of stock, no LCSC number (#535) | D19 | stage 3 |
+| obsolete part, or a supplier value that contradicts the manifest | add-part-verification, read by D19 | stage 3, `check`, export |
 
 ## What changed from the earlier draft
 
@@ -174,4 +260,6 @@ Snippets, catalog fields and datasheet text are data. The system prompt states i
 
 - Keyless catalog terms and format: decided by add-part-verification's jlcparts spike. If the terms do not allow committing values, keyless snapshots commit hashes only (D10).
 - Whether a provider-native PDF reading tool is worth its per-provider cost (task 1.3).
-- Whether `create` should require a sourcing snapshot for every orderable component before stage 6. Advisory for now.
+- Whether `create` should require a sourcing snapshot for every orderable component before stage 6. With JLCPCB assembly it is now required at stage 3 (D19); without an assembler, advisory.
+- The default margins in D17 (capacitor voltage ×1.5, others ×1.0) and the 0.15 mm body tolerance in D15 should be tuned on the first field runs.
+- Whether the `0°C..70°C` fallback in D18 should instead stop stage 3 and ask the person for the range.

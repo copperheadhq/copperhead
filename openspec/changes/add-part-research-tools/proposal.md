@@ -21,6 +21,9 @@ Research done for this rewrite (2026-12-17) also changed the plan's assumptions:
 - **Datasheet citations become verification evidence**: `parts verify` reads the citations the agent recorded for a component's specs (`docs/parts.citations.json`) as lookups with `source: "datasheet"`, using the `text-quote` locator and the advisory tier add-part-verification defines for web evidence: a datasheet mismatch can stop an order; a datasheet match never passes one. The datasheet pinout check (PR #589) uses the same citation shape.
 - **Sourcing snapshots** (stock and price only, at each source's commit level) and their offline `check`, as amended by add-part-verification, keyed by component id for the version 2 manifest.
 - **Stage 3 prompt**: when `search_parts` is present, prefer in-stock JLCPCB parts (basic before extended) for JLCPCB assembly and record the LCSC number in the manifest's `suppliers`. With research off, stage 3 is unchanged.
+- **Build readiness at stage 3** (amended 2026-12-25): with research enabled, `draft_bom` runs an offline check over the manifest, footprints and committed evidence, and stage 3 completes only when it passes. It refuses a footprint whose geometry is not the part's real package (pins, body, pitch), an active part with an untrusted symbol/footprint pairing and no cited pinout, a part rated below the rail it sits on or an IC whose supply range does not cover it, a part whose operating temperature range is unstated, unproven or narrower than the board's, and, for JLCPCB assembly, a part with no LCSC number, not assemblable or out of stock. `check` re-runs it on the schematic's nets, and `export bom` refuses a supplier package mismatch. These are the failures `create` runs keep hitting at stages 4 to 6 or at ordering.
+
+Why the amendment: run reports and issues show parts that were wrong at selection and found only later: footprints that are not the real package (#573), derived symbols carrying another part's footprint (#635), pads with no pin (#325), and parts missing at the assembler (#535). By then the BOM is doc-truth and a substitution is a redesign (#133, #196).
 
 ## Capabilities
 
@@ -32,11 +35,13 @@ Research done for this rewrite (2026-12-17) also changed the plan's assumptions:
 
 - `safety-rails`: the scoped network boundary names the `research` profile and the isolated search session; secret hygiene uses the shared rule set (unchanged from the add-part-verification amendment).
 - `part-verification`: datasheet citations as an advisory evidence kind.
-- `create-pipeline`: the stage-3 prompt uses `search_parts` when present.
+- `create-pipeline`: the stage-3 prompt uses `search_parts` when present, and with research enabled stage 3 completes only when the build-readiness check passes.
+- `docs-memory`: the manifest's `requirements` gains `rails` and `assembly`, components name the rails they touch, and the board's temperature range and every part's backed range are required with research enabled.
+- `supplier-bom-export`: a supplier package mismatch refuses the part.
 
 ## Impact
 
-- **Code**: `src/research/` gains `tools.ts` (the three tools), `catalog.ts` (keyless catalog client), `search-session.ts` (provider search, reusing the finder's session setup), `datasheets.ts` (fetch, extract, index, cache), `citations.ts` (offline citation check, shared with the pinout check); a `research` profile in `net.ts`; `src/agent/tools.ts` registers the tools; `src/commands/check.ts` gains the citation and sourcing checks (offline modules only); `src/commands/create.ts` stage-3 prompt line.
+- **Code**: `src/research/` gains `tools.ts` (the three tools), `catalog.ts` (keyless catalog client), `search-session.ts` (provider search, reusing the finder's session setup), `datasheets.ts` (fetch, extract, index, cache), `citations.ts` (offline citation check, shared with the pinout check); a `research` profile in `net.ts`; `src/agent/tools.ts` registers the tools; `src/commands/check.ts` gains the citation and sourcing checks (offline modules only); `src/commands/create.ts` stage-3 prompt line. The build-readiness check adds `src/research/readiness.ts` and `src/research/package.ts` (both offline, reachable from `draft_bom` and `check`).
 - **Config**: `.copperhead/config.json` gains a `research` block (`enabled`, `catalog`, `search`, `allowHosts`, `commitDatasheets`, `maxPdfMB`, budgets, `stalenessDays`).
 - **Repo layout**: `docs/datasheets.json` and `docs/parts.citations.json` (committed); `.copperhead/datasheets/` (gitignored unless `commitDatasheets`).
 - **Depends on**: add-part-verification (egress module, profiles, secrets, sources, evidence store, finder session, record format, jlcparts spike) and add-structured-part-specs (version 2 manifest, component ids). Implementation starts after both are merged.
