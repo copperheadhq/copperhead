@@ -392,7 +392,7 @@ export const HANDLERS: HandlerDef[] = [
           ref: { type: 'string', description: 'refdes, e.g. "J1"' },
           x: { type: 'number', description: 'footprint origin X in mm (board coordinates)' },
           y: { type: 'number', description: 'footprint origin Y in mm (board coordinates, Y down)' },
-          rotation: { type: 'number', description: 'absolute rotation in degrees (0, 90, 180, 270); omit to keep the current one' },
+          rotation: { type: 'number', description: 'absolute rotation in degrees (0, 90, 180, 270); omit to keep the current one, except that changing side without it turns R into 180 - R' },
           side: { type: 'string', enum: ['front', 'back'], description: 'target side; omit to keep the current side' },
         },
         required: ['ref', 'x', 'y'],
