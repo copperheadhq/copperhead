@@ -355,11 +355,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     capHistory();
   };
   const log = (l: string): void => {
-    for (const line of String(l).split('\n')) {
-      history.push(line);
-      if (!opts.log) fileLine(line);
-    }
-    capHistory();
+    remember(String(l));
     baseLog(l);
   };
   const input = opts.input ?? process.stdin;
