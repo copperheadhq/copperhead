@@ -373,6 +373,13 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(() => flipFootprint(board, 'R1')).toThrow(`cannot flip R1: it has a${tag === 'image' ? 'n' : ''} ${tag}`);
   });
 
+  it('refuses inner-layer items only on a board that has inner copper layers', () => {
+    const two = oneFootprint('(fp_line (start 1 2) (end 3 4) (layer "In1.Cu"))');
+    expect(flipFootprint(two, 'R1')).toContain('(fp_line (start 1 -2) (end 3 -4) (layer "In1.Cu"))');
+    const four = two.replace('(kicad_pcb\n', '(kicad_pcb\n\t(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal))\n');
+    expect(() => flipFootprint(four, 'R1')).toThrow('cannot flip R1: it uses inner copper layers');
+  });
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

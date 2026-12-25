@@ -1279,6 +1279,12 @@ export function footprintSide(boardText: string, ref: string): 'front' | 'back' 
  */
 export function flipFootprint(boardText: string, ref: string): string {
   const fp = findFootprint(boardText, ref);
+  // which inner layer is the mirror of which depends on the stackup, so this is not attempted
+  const stack = childSpans(boardText, boardText.indexOf('(kicad_pcb')).find((k) => k.tag === 'layers');
+  const innerUse = /\((?:layers?|zone_layer_connections)\s[^)]*\bIn\d+\.Cu/;
+  if (stack && /\bIn\d+\.Cu\b/.test(boardText.slice(stack.start, stack.end)) && innerUse.test(boardText.slice(fp.start, fp.end))) {
+    throw new Error(`cannot flip ${ref}: it uses inner copper layers`);
+  }
   const kids = childSpans(boardText, fp.start);
   const at = kids.find((k) => k.tag === 'at');
   const px = Number(boardText.slice(at?.start ?? fp.start, at?.end ?? fp.start).match(/-?[\d.]+/)?.[0] ?? 0);
