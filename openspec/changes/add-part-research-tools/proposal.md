@@ -42,4 +42,4 @@ Research done for this rewrite (2026-12-17) also changed the plan's assumptions:
 - **Depends on**: add-part-verification (egress module, profiles, secrets, sources, evidence store, finder session, record format, jlcparts spike) and add-structured-part-specs (version 2 manifest, component ids). Implementation starts after both are merged.
 - **Not in scope**: part status and lifecycle (add-part-verification); importing symbols and footprints by LCSC number (PR #626, issue #238); price-optimised BOMs; ordering.
 - **Unchanged contracts**: `check`, `export` and the other `parts` commands stay LLM-free and network-free (AC-2.1); edit tools stay spec-gated; research tools are read-only except the datasheet cache and index.
-- **Specs**: SPEC.md §4.2 tool table, §7 safety rails, §8 roadmap item, new AC-26.x, all at archive time.
+- **Specs**: SPEC.md §4.2 tool table, §7 safety rails, §8 roadmap item, new AC-27.x, all at archive time.

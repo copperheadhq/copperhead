@@ -42,7 +42,7 @@ Status (2026-12-17): rewritten after add-part-verification (PR #585). Not starte
 ## 7. Scenario tests and docs
 
 - [ ] 7.1 One test per scenario in `specs/part-research`, `specs/safety-rails`, `specs/part-verification` and `specs/create-pipeline`
-- [ ] 7.2 SPEC.md at archive: §4.2 tool table (three research tools), §3 `datasheets fetch`, §7 the `research` profile and search session, §8 roadmap item pulled forward, AC-26.1 (gating), AC-26.2 (`search_parts`), AC-26.3 (`web_search` session), AC-26.4 (datasheet cache and index), AC-26.5 (citation check), AC-26.6 (datasheet evidence tier), AC-26.7 (sourcing snapshots), AC-26.8 (egress and budgets)
+- [ ] 7.2 SPEC.md at archive: §4.2 tool table (three research tools), §3 `datasheets fetch`, §7 the `research` profile and search session, §8 roadmap item pulled forward, AC-27.1 (gating), AC-27.2 (`search_parts`), AC-27.3 (`web_search` session), AC-27.4 (datasheet cache and index), AC-27.5 (citation check), AC-27.6 (datasheet evidence tier), AC-27.7 (sourcing snapshots), AC-27.8 (egress and budgets)
 - [ ] 7.3 README and docs site: enabling research, which tools appear with which keys, what is committed and what stays local, why PDFs are not committed by default
 - [ ] 7.4 `.env.example`: `BRAVE_API_KEY` (optional)
 - [ ] 7.5 `openspec validate add-part-research-tools`; `npm test`, typecheck, lint
