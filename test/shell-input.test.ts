@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { truncateVisible, visibleWidth, wrapSpans, wrapVisible } from '../src/agent/box.js';
 import { TerminalDock } from '../src/util/dock.js';
 import { promptWithSlashHints } from '../src/util/live-prompt.js';
@@ -70,6 +70,14 @@ describe('terminal column width', () => {
     for (const l of lines) expect(visibleWidth(l)).toBeLessThanOrEqual(8);
     expect(lines.join('')).toBe('a日本語テキストEND');
     expect(truncateVisible('日本語', 5)).toBe('日本');
+  });
+
+  it('measures and wraps plain history text without the slow segmenter', () => {
+    const segment = vi.spyOn(Intl.Segmenter.prototype, 'segment');
+    const rows = wrapVisible(`\x1b[2m  → edit_file · ${'x'.repeat(40)}…\x1b[0m`, 20);
+    expect(segment).not.toHaveBeenCalled();
+    expect(rows.map(visibleWidth)).toEqual([20, 20, 17]);
+    segment.mockRestore();
   });
 
   it('paints no dock row wider than the terminal for a long wide-character line', async () => {

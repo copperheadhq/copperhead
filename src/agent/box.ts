@@ -8,10 +8,18 @@ import { copper, err, isColorEnabled, ruleDim, warn } from './theme.js';
 
 const SGR = /\x1b\[[0-9;]*m/g;
 
+/**
+ * ASCII and the shell's own symbols, one cell each. History is re-measured on
+ * every scroll step, so text like this skips the much slower segmenter.
+ */
+const NARROW = /^[\x20-\x7e\u00b7\u2013-\u2026\u2190-\u21ff\u2500-\u259f]*$/;
+
 /** Visible width ignoring SGR color codes. */
 export function visibleWidth(s: string): number {
+  const plain = s.replace(SGR, '');
+  if (NARROW.test(plain)) return plain.length;
   let width = 0;
-  for (const g of graphemes(s.replace(SGR, ''))) width += clusterWidth(g);
+  for (const g of graphemes(plain)) width += clusterWidth(g);
   return width;
 }
 
@@ -107,6 +115,7 @@ type Piece = { sgr: string } | { text: string; width: number };
 function pieces(s: string): Piece[] {
   return s.split(/(\x1b\[[0-9;]*m)/).flatMap((part, i): Piece[] => {
     if (i % 2) return [{ sgr: part }];
+    if (NARROW.test(part)) return Array.from(part, (text) => ({ text, width: 1 }));
     return graphemes(part).map((text) => ({ text, width: clusterWidth(text) }));
   });
 }
