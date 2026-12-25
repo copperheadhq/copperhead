@@ -109,15 +109,15 @@ function rotate(x: number, y: number, deg: number): [number, number] {
   return [x * c + y * s, -x * s + y * c];
 }
 
+/** KiCad's own resolution (1 nm): a coarser zone point reads as an edited zone. */
+const nm = (n: number): string => String(Math.round(n * 1e6) / 1e6);
+
 /**
  * A board stores a footprint's own zones (an ESP32 module's antenna keepout)
  * in board coordinates, unlike its pads and graphics, so they must move with
  * the part: every point p becomes `to + rotate(p - from, delta)`. Left at the
  * library's origin, the zone makes KiCad report the footprint as modified.
  */
-// KiCad's own resolution (1 nm): a coarser point reads as an edited zone
-const nm = (n: number): string => String(Math.round(n * 1e6) / 1e6);
-
 function moveZonePoints(zoneText: string, from: { x: number; y: number }, to: { x: number; y: number }, delta: number): string {
   return zoneText.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, k: string, xs: string, ys: string) => {
     const [rx, ry] = rotate(Number(xs) - from.x, Number(ys) - from.y, delta);
@@ -989,7 +989,7 @@ export function moveFootprint(boardText: string, ref: string, x: number, y: numb
   const from = normAngle(nums[2] ?? 0);
   const to = normAngle(rotation ?? from);
   const delta = to - from;
-  const edits: { start: number; end: number; text: string }[] = [{ start: at.start, end: at.end, text: atText(x, y, to) }];
+  const edits: Edit[] = [{ start: at.start, end: at.end, text: atText(x, y, to) }];
   for (const k of kids) {
     if (k.tag !== 'zone') continue;
     const from = { x: nums[0] ?? 0, y: nums[1] ?? 0 };
@@ -1005,15 +1005,10 @@ export function moveFootprint(boardText: string, ref: string, x: number, y: numb
       edits.push({ start: own.start, end: own.end, text: atText(v[0] ?? 0, v[1] ?? 0, normAngle((v[2] ?? 0) + delta)).replace(/\)$/, `${rest})`) });
     }
   }
-  let text = boardText;
-  for (const e of edits.sort((a, b) => b.start - a.start)) text = text.slice(0, e.start) + e.text + text.slice(e.end);
-  return text;
+  return applyEdits(boardText, edits);
 }
 
 // ---- flipping a placed footprint to the other side (#544) --------------------
-
-/** KiCad's own coordinate resolution: six decimals (1 nm) never loses a value. */
-const num6 = (n: number): string => String(Math.round(n * 1e6) / 1e6);
 
 /** Toggle a number's sign without reformatting it; zero stays `0`. */
 const negateNum = (s: string): string => (Number(s) === 0 ? '0' : s.startsWith('-') ? s.slice(1) : `-${s}`);
@@ -1085,8 +1080,8 @@ function flipAtText(node: string, kind: 'fp' | 'pad' | 'text' | 'unlocked'): str
   const y = kind === 'fp' ? ys : negateNum(ys);
   const isText = kind === 'text' || kind === 'unlocked';
   const angle = kind === 'text' ? flipTextAngle(a) : kind === 'unlocked' ? flipUnlockedAngle(a) : keepSign(180 - a, a);
-  if (isText) return m[3] === undefined && angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
-  return angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${num6(angle)}${rest})`;
+  if (isText) return m[3] === undefined && angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${nm(angle)}${rest})`;
+  return angle === 0 ? `(at ${xs} ${y}${rest})` : `(at ${xs} ${y} ${nm(angle)}${rest})`;
 }
 
 /** Mirror every `(xy|start|mid|end|center x y)` point with `map`. */
@@ -1215,7 +1210,7 @@ function flipTextLike(text: string): string {
       const m = /^\(angle\s+(-?[\d.]+)\)$/.exec(text.slice(angle.start, angle.end));
       if (m) {
         const next = normAngle(180 - Number(m[1]));
-        edits.push(next === 0 ? removeNodeEdit(text, angle.start, angle.end) : { start: angle.start, end: angle.end, text: `(angle ${num6(next)})` });
+        edits.push(next === 0 ? removeNodeEdit(text, angle.start, angle.end) : { start: angle.start, end: angle.end, text: `(angle ${nm(next)})` });
       }
     } else {
       edits.push(insertChildEdit(text, text.length, '(angle 180)'));
@@ -1240,12 +1235,12 @@ function flipTextLike(text: string): string {
 /** Mirror a footprint's own zone, whose points are in board coordinates. */
 function flipZone(text: string, px: number): string {
   const swapped = swapLayers(swapLayer(text));
-  return swapped.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, tag: string, xs: string, ys: string) => `(${tag} ${num6(2 * px - Number(xs))} ${ys})`);
+  return swapped.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, tag: string, xs: string, ys: string) => `(${tag} ${nm(2 * px - Number(xs))} ${ys})`);
 }
 
 /** Mirror a footprint's snap point, stored in board coordinates like its zones. */
 function flipPoint(text: string, px: number): string {
-  return swapLayer(text).replace(/\(at\s+(-?[\d.]+)/, (_, xs: string) => `(at ${num6(2 * px - Number(xs))}`);
+  return swapLayer(text).replace(/\(at\s+(-?[\d.]+)/, (_, xs: string) => `(at ${nm(2 * px - Number(xs))}`);
 }
 
 /** Which copper side a placed footprint is on, read from its own layer. */
