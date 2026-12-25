@@ -111,7 +111,7 @@ describe('footprint outside the symbol filters (AC-19.2)', () => {
     );
   });
 
-  // The vendored copy of a derived symbol is its base's block, so its filters are not the part's.
+  // A vendored copy of a derived symbol can be its base's block, so its filters may not be the part's.
   it('says nothing when only the vendored copy of the symbol is left', async () => {
     await check('OwnFilters', 'DFN_1x1mm');
     const v = await check('OwnFilters', 'DFN_1x1mm', []);

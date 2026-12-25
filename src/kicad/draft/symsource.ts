@@ -452,8 +452,8 @@ export class SymbolSource {
   /**
    * The symbol's `Footprint` property and `ki_fp_filters` patterns, a derived
    * symbol's own over its base's. Read from the project or installed library
-   * only: the vendored copy of a derived symbol is its base's block, so its
-   * hints would be another part's. Empty when neither has the symbol.
+   * only: a vendored copy of a derived symbol can be its base's block, so its
+   * hints could be another part's. Empty when neither has the symbol.
    */
   async footprintHints(libId: string, depth = 0): Promise<FootprintHints> {
     const known = this.hints.get(libId);
