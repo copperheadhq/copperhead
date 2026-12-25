@@ -63,9 +63,10 @@ describe('a provider turn cancelled while it is still starting', () => {
   it('cursor never launches the CLI once closed while preparing its workspace', async () => {
     const run = vi.fn();
     const provider = new CursorProvider(undefined, run);
-    const turn = provider.chat(messages, []);
+    // Listening before close(): the turn can reject while close() is still pending.
+    const cancelled = expect(provider.chat(messages, [])).rejects.toThrow(/cancelled before launch/);
     await provider.close();
-    await expect(turn).rejects.toThrow(/cancelled before launch/);
+    await cancelled;
     expect(run).not.toHaveBeenCalled();
   });
 });
