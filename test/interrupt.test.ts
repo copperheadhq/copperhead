@@ -362,14 +362,17 @@ describe('SIGTERM in the shell during a run', () => {
 });
 
 describe('ctrl+c reaching the rollback of a run that failed on its own', () => {
-  /** A `git` on PATH that dies of SIGINT, as a terminal's Ctrl+C would kill it, the first time `match` is run. */
-  async function interruptingGit(match: string, fn: () => Promise<void>): Promise<void> {
+  /**
+   * A `git` on PATH that dies of SIGINT, as a terminal's Ctrl+C would kill it, the first time its arguments
+   * match the shell pattern `match`. `first` runs before it dies, for a signal that arrives after the work.
+   */
+  async function interruptingGit(match: string, fn: () => Promise<void>, first = ''): Promise<void> {
     const bin = await mkdtemp(path.join(tmpdir(), 'copperhead-git-'));
     const real = (await execa('which', ['git'])).stdout;
     const fake = path.join(bin, 'git');
     await writeFile(
       fake,
-      `#!/bin/sh\ncase "$*" in "${match}"*) [ -f "${bin}/hit" ] || { touch "${bin}/hit"; kill -INT $$; } ;; esac\nexec "${real}" "$@"\n`,
+      `#!/bin/sh\ncase "$*" in ${match}) [ -f "${bin}/hit" ] || { touch "${bin}/hit"; ${first.replaceAll('REAL', real)} kill -INT $$; } ;; esac\nexec "${real}" "$@"\n`,
     );
     await chmod(fake, 0o755);
     vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
@@ -385,12 +388,60 @@ describe('ctrl+c reaching the rollback of a run that failed on its own', () => {
 
   it.each(['stash create', 'reset --hard'])('still preserves the work and restores the tree (git %s killed)', async (match) => {
     await repoWith(async (repo) => {
-      await interruptingGit(match, async () => {
+      await interruptingGit(`"${match}"*`, async () => {
         const res = await run(repo, script(unlock, write, broken), new AbortController().signal);
         expect(res.exitPath).toBe('provider-error');
       });
       expect(await status(repo)).toBe('');
       expect(await stashes(repo)).toContain('copperhead failed run');
+    });
+  }, 60_000);
+
+  it('still puts back the untracked files an --allow-dirty run started with', async () => {
+    await repoWith(async (repo) => {
+      const mine = path.join(repo, 'docs', 'MINE.md');
+      await writeFile(mine, 'mine\n');
+      await interruptingGit('"checkout-index"*', async () => {
+        await run(repo, script(unlock, write, broken), new AbortController().signal, { allowDirty: true });
+      });
+      expect(await readFile(mine, 'utf8')).toBe('mine\n');
+    });
+  }, 60_000);
+
+  it('stores the work once when the signal kills a stash store that had already landed', async () => {
+    await repoWith(async (repo) => {
+      // The pause gives a second stash commit a later timestamp, so it could not collapse into the first.
+      await interruptingGit(
+        '"stash store"*',
+        async () => {
+          await run(repo, script(unlock, write, broken), new AbortController().signal);
+        },
+        '"REAL" "$@"; sleep 1.1;',
+      );
+      expect((await stashes(repo)).split('\n')).toHaveLength(1);
+      expect(await status(repo)).toBe('');
+    });
+  }, 60_000);
+
+  it('still rolls back when the turn budget runs out', async () => {
+    await repoWith(async (repo) => {
+      await interruptingGit('"diff --name-only"*', async () => {
+        const res = await run(repo, script(unlock, write), new AbortController().signal, { maxTurns: 2 });
+        expect(res.exitPath).toBe('turn-budget-exhausted');
+      });
+      expect(await status(repo)).toBe('');
+      expect(await stashes(repo)).toContain('copperhead failed run');
+    });
+  }, 60_000);
+
+  it('still reverts a dry run', async () => {
+    await repoWith(async (repo) => {
+      const finish = turn(['finish', { outcome: 'done', summary: 'noted' }]);
+      await interruptingGit('"diff"', async () => {
+        const res = await run(repo, script(unlock, finish), new AbortController().signal, { dryRun: true });
+        expect(res.exitPath).toBe('done');
+      });
+      expect(await status(repo)).toBe('');
     });
   }, 60_000);
 });

@@ -318,7 +318,8 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
       // tracked state is still better than one that threw halfway.
       if (snap.untracked) {
         try {
-          await restoreUntracked(repo, snap.untracked);
+          const tree = snap.untracked;
+          await againIfInterrupted(() => restoreUntracked(repo, tree));
         } catch (err) {
           console.warn(
             `warning: could not restore untracked files after rollback: ${(err as Error).message}`,
@@ -370,7 +371,14 @@ export async function preserveFailedRun(repo: string, runId: string): Promise<st
     await git(repo, ['reset', '-q', '--', '.copperhead/runs']);
     const sha = await git(repo, ['stash', 'create']);
     if (!sha) return null;
-    await git(repo, ['stash', 'store', '-m', `copperhead failed run ${runId}`, sha]);
+    const store = () => git(repo, ['stash', 'store', '-m', `copperhead failed run ${runId}`, sha]);
+    try {
+      await store();
+    } catch (err) {
+      if (!killedByInterrupt(err)) throw err;
+      // The entry may have landed before the signal did: storing again would list the work twice.
+      if (!(await hasFailedRun(repo, runId))) await store();
+    }
     return sha;
   };
   try {
@@ -520,7 +528,7 @@ const killedByInterrupt = (err: unknown): boolean => {
  * Runs a rollback step again when Ctrl+C killed its git: in a run that failed on
  * its own, the first press lands on the rollback. A second one ends the process.
  */
-async function againIfInterrupted<T>(step: () => Promise<T>): Promise<T> {
+export async function againIfInterrupted<T>(step: () => Promise<T>): Promise<T> {
   try {
     return await step();
   } catch (err) {
@@ -546,7 +554,9 @@ export async function commitAllThroughInterrupt(repo: string, message: string, b
 }
 
 export async function changedFiles(repo: string, sinceHead: string): Promise<string[]> {
-  const tracked = await git(repo, ['diff', '--name-only', sinceHead]);
-  const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard']);
-  return [...new Set([...tracked.split('\n'), ...untracked.split('\n')])].filter(Boolean);
+  return againIfInterrupted(async () => {
+    const tracked = await git(repo, ['diff', '--name-only', sinceHead]);
+    const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard']);
+    return [...new Set([...tracked.split('\n'), ...untracked.split('\n')])].filter(Boolean);
+  });
 }

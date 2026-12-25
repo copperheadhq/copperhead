@@ -50,7 +50,7 @@ import { plainRenderer, fmtDuration, fmtTokens, type ProgressRenderer } from './
 import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
 import { markTouched } from '../capabilities/helpers.js';
-import { gitPreflight, isDirty, snapshot, restore, commitAll, commitAllThroughInterrupt, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
+import { gitPreflight, isDirty, snapshot, restore, commitAll, commitAllThroughInterrupt, againIfInterrupted, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { abortable } from '../util/interrupt.js';
@@ -880,10 +880,11 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         .join(', ');
 
       if (opts.dryRun) {
-        const { stdout: diff } = await execa('git', ['diff'], { cwd: repoRoot });
-        const { stdout: untracked } = await execa('git', ['ls-files', '--others', '--exclude-standard'], {
-          cwd: repoRoot,
-        });
+        // Run again if Ctrl+C killed it: throwing here would skip the revert below.
+        const { stdout: diff } = await againIfInterrupted(() => execa('git', ['diff'], { cwd: repoRoot }));
+        const { stdout: untracked } = await againIfInterrupted(() =>
+          execa('git', ['ls-files', '--others', '--exclude-standard'], { cwd: repoRoot }),
+        );
         log('--- dry run: proposed diff ---');
         log(diff || '(no diff)');
         if (untracked) log(`new files:\n${untracked}`);
