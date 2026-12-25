@@ -368,6 +368,11 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flipFootprint(once, 'R1')).toBe(board);
   });
 
+  it.each(['image', 'barcode', 'table'])('refuses a footprint with a(n) %s', (tag) => {
+    const board = oneFootprint(`(${tag} (layer "F.SilkS"))`);
+    expect(() => flipFootprint(board, 'R1')).toThrow(`cannot flip R1: it has a${tag === 'image' ? 'n' : ''} ${tag}`);
+  });
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

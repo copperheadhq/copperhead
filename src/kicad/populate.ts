@@ -1274,8 +1274,8 @@ export function footprintSide(boardText: string, ref: string): 'front' | 'back' 
  * footprint zones and points mirror about the footprint origin in board coordinates.
  * Pad chamfers, shape offsets, custom primitives and the footprint rotation
  * follow the same transform. Anchored splices only, and a second flip
- * restores the exact bytes. A footprint with per-layer padstack copper or a
- * dimension is refused, since neither is flipped here.
+ * restores the exact bytes. A footprint with per-layer padstack copper, a
+ * dimension, image, barcode or table is refused, since neither is flipped here.
  */
 export function flipFootprint(boardText: string, ref: string): string {
   const fp = findFootprint(boardText, ref);
@@ -1285,7 +1285,9 @@ export function flipFootprint(boardText: string, ref: string): string {
   const edits: Edit[] = [];
   for (const k of kids) {
     const t = boardText.slice(k.start, k.end);
-    if (k.tag === 'dimension') throw new Error(`cannot flip ${ref}: it has a dimension`);
+    if (['dimension', 'image', 'barcode', 'table'].includes(k.tag)) {
+      throw new Error(`cannot flip ${ref}: it has a${k.tag === 'image' ? 'n' : ''} ${k.tag}`);
+    }
     if (k.tag === 'pad' && childSpans(t, 0).some((c) => c.tag === 'padstack')) {
       throw new Error(`cannot flip ${ref}: it has a padstack with per-layer copper`);
     }
