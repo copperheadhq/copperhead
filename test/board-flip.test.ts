@@ -323,6 +323,13 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flipFootprint(once, 'R1')).toBe(board);
   });
 
+  it('mirrors a footprint point, stored in board coordinates, and swaps its side', () => {
+    const board = oneFootprint('(point (at 11.27 15.07) (size 2) (layer "F.Fab"))');
+    const once = flipFootprint(board, 'R1');
+    expect(once).toContain('(point (at 8.73 15.07) (size 2) (layer "B.Fab"))');
+    expect(flipFootprint(once, 'R1')).toBe(board);
+  });
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

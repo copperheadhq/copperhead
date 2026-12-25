@@ -17,7 +17,7 @@ The transform, verified against KiCad 10.0.8 `pcbnew` on the fixture:
 - `F.*` <-> `B.*` on the footprint, pad layer lists, graphics, text and zones;
 - text on a back layer gains `(justify mirror)`.
 
-Pad `rect_delta` and drill `offset` y values negate. Pad chamfer corners use KiCad's top-bottom mapping (`top_left` <-> `bottom_left`, `top_right` <-> `bottom_right`), which is what KiCad writes because the corners live in the pad's own frame. Custom-pad primitives mirror their points. Footprint zones are stored in board coordinates, so their points mirror about the footprint origin (`x -> 2*px - x`). The `(model ...)` block is unchanged.
+Pad `rect_delta` and drill `offset` y values negate. Pad chamfer corners use KiCad's top-bottom mapping (`top_left` <-> `bottom_left`, `top_right` <-> `bottom_right`), which is what KiCad writes because the corners live in the pad's own frame. Custom-pad primitives mirror their points. Footprint zones are stored in board coordinates, so their points mirror about the footprint origin (`x -> 2*px - x`), and so does a footprint `(point ...)`, which is stored the same way. The `(model ...)` block is unchanged.
 
 ## D2. Anchored splices, never a parse tree
 

@@ -1243,6 +1243,11 @@ function flipZone(text: string, px: number): string {
   return swapped.replace(/\((xy|start|mid|end)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/g, (_, tag: string, xs: string, ys: string) => `(${tag} ${num6(2 * px - Number(xs))} ${ys})`);
 }
 
+/** Mirror a footprint's snap point, stored in board coordinates like its zones. */
+function flipPoint(text: string, px: number): string {
+  return swapLayer(text).replace(/\(at\s+(-?[\d.]+)/, (_, xs: string) => `(at ${num6(2 * px - Number(xs))}`);
+}
+
 /** Which copper side a placed footprint is on, read from its own layer. */
 export function footprintSide(boardText: string, ref: string): 'front' | 'back' {
   const fp = findFootprint(boardText, ref);
@@ -1261,7 +1266,7 @@ export function footprintSide(boardText: string, ref: string): 'front' | 'back' 
  * become `180 - angle` in the input's half turn (`360 - angle` for unlocked
  * text) and gain `(justify mirror)`, and upright text turned past the half turn
  * swaps its justification;
- * footprint zones mirror about the footprint origin in board coordinates.
+ * footprint zones and points mirror about the footprint origin in board coordinates.
  * Pad chamfers, shape offsets, custom primitives and the footprint rotation
  * follow the same transform. Anchored splices only, and a second flip
  * restores the exact bytes. A footprint with per-layer padstack copper or a
@@ -1285,6 +1290,7 @@ export function flipFootprint(boardText: string, ref: string): string {
     else if (k.tag === 'pad') next = flipPad(t);
     else if (k.tag === 'property' || k.tag === 'fp_text' || k.tag === 'fp_text_box') next = flipTextLike(t);
     else if (k.tag === 'zone') next = flipZone(t, px);
+    else if (k.tag === 'point') next = flipPoint(t, px);
     else if (/^fp_(line|rect|circle|arc|poly|curve)$/.test(k.tag)) next = flipGraphic(t);
     if (next !== null && next !== t) edits.push({ start: k.start, end: k.end, text: next });
   }
