@@ -20,10 +20,17 @@ import {
   ExportError,
 } from './commands/export.js';
 import { DEFAULT_BOARDS, DEFAULT_SPARES } from './kicad/bom-export.js';
+import { runPartsImport, runPartsRender, runPartsCheck, runPartsAccept, PartsError } from './commands/parts.js';
+import { SecretRefusedError } from './util/redact.js';
+import { formatVerifyReport } from './commands/parts-verify.js';
+import { runPartsVerify, VerifyUsageError } from './research/verify.js';
+import { RecordFileError } from './research/record.js';
+import { manifestSchemaText } from './kicad/parts/schema.js';
 import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
 import { loadEnvFile } from './util/env.js';
+import { blockPipeWrites } from './util/pipes.js';
 import { budgetExtraTurns, budgetPromptText, parseMaxTurns, repoOf, reviewProviderFactory } from './util/cli-args.js';
 
 // Read .env from the working directory before any command resolves a model or a
@@ -39,6 +46,12 @@ loadEnvFile(process.cwd());
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 const program = new Command();
+
+// Pipe writes block for every command but a long-lived server (see util/pipes.ts),
+// decided once the command is known, before its action runs.
+program.hook('preAction', (_root, actionCommand) => {
+  blockPipeWrites(actionCommand.name());
+});
 
 async function confirmTty(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -696,12 +709,13 @@ const exportCmd = program
 
 exportCmd
   .command('bom')
-  .description('write a supplier-format BOM (jlcpcb | digikey | mouser) from docs/BOM.md')
+  .description('write a supplier-format BOM (jlcpcb | digikey | mouser) from docs/parts.intent.json (or docs/BOM.md in a repo without one)')
   .requiredOption('--supplier <name>', 'jlcpcb | digikey | mouser')
   .option('--boards <n>', 'number of boards to order', String(DEFAULT_BOARDS))
   .option('--spares <percent>', 'spare parts percentage', String(DEFAULT_SPARES))
   .option('--include-unverified', 'include UNVERIFIED rows that carry an MPN (never MPN-less rows)')
-  .action(async (opts: { supplier: string; boards: string; spares: string; includeUnverified?: boolean }) => {
+  .option('--allow-incomplete', 'export a version 2 manifest with required fields missing, as warnings (never with wrong data)')
+  .action(async (opts: { supplier: string; boards: string; spares: string; includeUnverified?: boolean; allowIncomplete?: boolean }) => {
     const repo = repoOf(program.opts());
     const json = Boolean(program.opts().json);
     try {
@@ -714,6 +728,7 @@ exportCmd
         boards,
         spares,
         includeUnverified: opts.includeUnverified ?? false,
+        allowIncomplete: opts.allowIncomplete ?? false,
       });
       // Warnings go to stderr so a `> file` redirect of stdout stays clean and
       // the excluded-rows report is still seen.
@@ -730,6 +745,185 @@ exportCmd
       console.error(err instanceof ExportError ? err.message : (err as Error).message);
       process.exit(1);
     }
+  });
+
+const partsCmd = program
+  .command('parts')
+  .description('the parts manifest (docs/parts.intent.json): import it from BOM.md, render BOM.md from it, check it, print its JSON Schema (deterministic; no LLM, no network), verify parts against the web (`parts verify`, the only networked parts command), and accept a known source error (`parts accept`)');
+
+/** Print a parts command's failure and exit 1: PartsError is actionable, anything else unexpected. */
+const partsFailed = (err: unknown): never => {
+  console.error(err instanceof PartsError ? err.message : (err as Error).message);
+  process.exit(1);
+};
+
+partsCmd
+  .command('import')
+  .description('create docs/parts.intent.json (version 2) from docs/BOM.md, or upgrade a version 1 manifest, then render BOM.md from it')
+  .option('--force', 'rebuild an existing version 2 or unreadable manifest from BOM.md (discards fields BOM.md does not show)')
+  .option('--dry-run', 'print what would be written; write nothing')
+  .action(async (opts: { force?: boolean; dryRun?: boolean }) => {
+    const repo = repoOf(program.opts());
+    try {
+      const res = await runPartsImport({ repoRoot: repo, force: opts.force ?? false, dryRun: opts.dryRun ?? false });
+      if (program.opts().json) {
+        console.log(JSON.stringify({ ...res, json: undefined, manifest: JSON.parse(res.json) }, null, 2));
+        process.exit(0);
+      }
+      if (opts.dryRun) process.stdout.write(res.json);
+      const from = res.source === 'bom-md' ? res.bomPath : `the version 1 ${res.manifestPath}`;
+      console.log(`${res.written ? 'wrote' : 'would write'} ${res.manifestPath} (version 2, ${res.parts} part(s)) from ${from}${res.written ? ` and re-rendered ${res.bomPath}` : ''}`);
+      for (const b of res.backups) console.log(`  previous file kept at ${b}`);
+      if (res.notes.length) {
+        console.log(`${res.notes.length} thing(s) the import could not fill in:`);
+        for (const n of res.notes) console.log(`  - ${n}`);
+      }
+      if (res.errors.length) {
+        console.log(`${res.errors.length} part data error(s) to fix before ordering:`);
+        for (const e of res.errors) console.log(`  - ${e.detail}`);
+      }
+      if (res.draftFindings.length) console.log(`${res.draftFindings.length} thing(s) draft_bom would ask for before a schematic is drafted from this manifest:\n${res.draftFindings.map((d) => `  - ${d}`).join('\n')}`);
+      if (res.gaps.length) console.log(`${res.gaps.length} required field(s) still missing; \`copperhead parts check\` lists them (the export refuses until they are filled, or --allow-incomplete)`);
+      process.exit(0);
+    } catch (err) {
+      partsFailed(err);
+    }
+  });
+
+partsCmd
+  .command('render')
+  .description('re-render docs/BOM.md from docs/parts.intent.json (run after editing the manifest)')
+  .action(async () => {
+    const repo = repoOf(program.opts());
+    try {
+      const res = await runPartsRender(repo);
+      if (program.opts().json) console.log(JSON.stringify(res, null, 2));
+      else {
+        console.log(res.changed ? `rendered ${res.bomPath}` : `${res.bomPath} is already the render; unchanged`);
+        for (const b of res.backups) console.log(`  previous file kept at ${b}`);
+      }
+      process.exit(0);
+    } catch (err) {
+      partsFailed(err);
+    }
+  });
+
+partsCmd
+  .command('check')
+  .description('judge the manifest as the supplier export does: exit 1 on wrong or missing part data')
+  .action(async () => {
+    const repo = repoOf(program.opts());
+    try {
+      const res = await runPartsCheck(repo);
+      if (program.opts().json) {
+        console.log(JSON.stringify(res, null, 2));
+        process.exit(res.ok ? 0 : 1);
+      }
+      if (res.state === 'absent') console.log(`no ${res.manifestPath}; run \`copperhead parts import\` to create it from BOM.md`);
+      else if (res.state === 'invalid') {
+        console.log(`${res.manifestPath} is not a valid parts manifest:`);
+        for (const f of res.shapeFindings) console.log(`  - ${f.detail}`);
+      } else {
+        if (res.version! < 2) console.log(`${res.manifestPath} is version 1: it carries no structured part data to check; \`copperhead parts import\` upgrades it`);
+        if (res.errors.length) {
+          console.log(`${res.errors.length} part data error(s) (block the export):`);
+          for (const e of res.errors) console.log(`  - ${e.detail}`);
+        }
+        if (res.gaps.length) {
+          console.log(`${res.gaps.length} required field(s) missing (block the export unless --allow-incomplete):`);
+          for (const g of res.gaps) console.log(`  - ${g.detail}`);
+        }
+        if (res.warnings.length) {
+          console.log(`${res.warnings.length} thing(s) to check (block nothing):`);
+          for (const w of res.warnings) console.log(`  - ${w.detail}`);
+        }
+        if (res.ok) console.log(`${res.manifestPath}: ${res.parts.length} part(s), complete`);
+      }
+      process.exit(res.ok ? 0 : 1);
+    } catch (err) {
+      partsFailed(err);
+    }
+  });
+
+partsCmd
+  .command('verify')
+  .description('check parts against outside sources and record the proof in docs/parts.verification.json; this version has the keyless web check (--web), whose results are advisory')
+  .argument('[refs...]', 'refs or component ids to verify (default: every part)')
+  .option('--source <id...>', 'only these sources (this version: web)')
+  .option('--web', 'run the keyless web check: an LLM with web search proposes pages, copperhead fetches and proves every quote itself')
+  .option('--web-limit <n>', 'most parts the web check searches in one run (default 25); the rest wait for the next run')
+  .option('--offline', 'replay the recorded evidence from the local store; no network, no LLM')
+  .option('--as-of <date>', 'the instant the verdicts are computed for (default: now; with --offline, each record\'s own)')
+  .option('--strict', 'also exit 1 while any checked part is UNCONFIRMED')
+  .option('--dry-run', 'check and report; write nothing')
+  .action(async (refs: string[], opts: { source?: string[]; web?: boolean; webLimit?: string; offline?: boolean; asOf?: string; strict?: boolean; dryRun?: boolean }) => {
+    const repo = repoOf(program.opts());
+    const json = !!program.opts().json;
+    try {
+      const webLimit = opts.webLimit === undefined ? undefined : Number(opts.webLimit);
+      const res = await runPartsVerify({
+        repoRoot: repo,
+        names: refs,
+        ...(opts.source ? { sources: opts.source } : {}),
+        web: opts.web ?? false,
+        offline: opts.offline ?? false,
+        ...(webLimit !== undefined ? { webLimit } : {}),
+        ...(opts.asOf !== undefined ? { asOf: opts.asOf } : {}),
+        strict: opts.strict ?? false,
+        dryRun: opts.dryRun ?? false,
+        // no configured provider offers a finder session yet (they land with the provider search modes)
+        finder: null,
+        log: (l) => (json ? console.error(l) : console.log(l)),
+      });
+      if (json) console.log(JSON.stringify(res, null, 2));
+      else for (const l of formatVerifyReport(res)) console.log(l);
+      process.exit(res.exitCode);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(err instanceof VerifyUsageError || err instanceof RecordFileError ? 2 : 1);
+    }
+  });
+
+partsCmd
+  .command('accept')
+  .description('record, offline, that one source is wrong about one field of a part (a catalog or page typo), so its mismatch stops blocking check and the export; the reason is committed beside it')
+  .argument('<ref>', 'a ref, component id, or alternate MPN')
+  .argument('<field>', 'the field the source gets wrong (never mpn or manufacturer)')
+  .option('--source <id>', 'the source whose value is wrong (this version: web)')
+  .option('--url <url>', 'for --source web: the page whose value is wrong')
+  .option('--reason <text>', 'why the source is wrong and the manifest right, e.g. "datasheet p.3: 25 V"')
+  .action(async (ref: string, field: string, opts: { source?: string; url?: string; reason?: string }) => {
+    const repo = repoOf(program.opts());
+    try {
+      if (!opts.source) throw new PartsError('parts accept needs --source <id>: the source whose value is wrong. Nothing was written.');
+      const res = await runPartsAccept({ repoRoot: repo, name: ref, field, source: opts.source, ...(opts.url !== undefined ? { url: opts.url } : {}), ...(opts.reason !== undefined ? { reason: opts.reason } : {}) });
+      if (program.opts().json) console.log(JSON.stringify(res, null, 2));
+      else {
+        const where = res.acceptance.source === 'web' ? `the web (${res.acceptance.url})` : res.acceptance.source;
+        console.log(`accepted: ${res.refs.join(', ') || res.acceptance.component} ${field} is not "${res.raw}" as ${where} says (${res.acceptance.reason})`);
+        console.log(`wrote ${res.recordPath} (acceptances[${res.index}]); ${res.acceptance.component} is now ${res.status}${res.web ? `, ${res.web}` : ''}`);
+        console.log('the acceptance lapses when the source states another value or the part data changes');
+      }
+      process.exit(0);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(err instanceof PartsError || err instanceof SecretRefusedError ? 2 : 1);
+    }
+  });
+
+partsCmd
+  .command('schema')
+  .description('print the JSON Schema of a version 2 manifest, for an editor to check the file as you type')
+  .action(() => {
+    // A reader that stops early (`copperhead parts schema | head`) closes the pipe:
+    // for a printed schema that is the reader's choice, not a failure, so exit
+    // quietly instead of printing an EPIPE stack trace. Only here: a command that
+    // reports a verdict (`check | head`) must keep failing when its output is cut.
+    process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPIPE') process.exit(0);
+      throw err;
+    });
+    process.stdout.write(manifestSchemaText());
   });
 
 program.parseAsync().catch((err: Error) => {

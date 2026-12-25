@@ -11,6 +11,9 @@ import {
   normalizeFootprint,
 } from './bom-table.js';
 import { manifestDrift } from '../kicad/parts/render.js';
+import { readManifest } from '../kicad/parts/resolve.js';
+import { schematicAgreement } from '../kicad/parts/agree.js';
+import { FootprintResolver } from '../kicad/footprints.js';
 
 /**
  * Doc-vs-schematic drift check (AC-2.3). BOM.md and PINOUT.md use fixed table
@@ -46,7 +49,14 @@ export async function emptySchematicWarning(
   return `schematic has zero symbols but BOM.md lists ${refs.length} refdes; if this repo is not mid-bootstrap, the schematic may have been emptied accidentally`;
 }
 
-export async function checkDrift(repoRoot: string, docsDir: string, schematic: string): Promise<DriftMismatch[]> {
+export interface DriftOptions {
+  /** Receives what is worth saying but is not drift (a pad its library leaves unconnected). */
+  notes?: string[];
+  /** The footprint libraries to check pins against; the installed ones by default. */
+  footprints?: FootprintResolver;
+}
+
+export async function checkDrift(repoRoot: string, docsDir: string, schematic: string, opts: DriftOptions = {}): Promise<DriftMismatch[]> {
   const mismatches: DriftMismatch[] = [];
   // A rendered BOM.md must still be its manifest's render (structured-part-
   // selection): a hand edit to the rendered file is drift against the
@@ -64,6 +74,7 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
   if (!symbols.length) return mismatches;
   const byRef = new Map<string, SchematicSymbol>(symbols.map((s) => [s.ref, s]));
 
+  const manifest = await readManifest(path.join(repoRoot, docsDir));
   const bomPath = path.join(repoRoot, docsDir, 'BOM.md');
   if (existsSync(bomPath)) {
     // Resolve BOM columns by header name via the shared parseBomTable (F5), so
@@ -99,10 +110,20 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
       }
     }
     for (const sym of symbols) {
-      if (!seen.has(sym.ref)) {
+      // with a version 2 manifest, a symbol KiCad leaves out of the BOM needs no entry (design D18)
+      if (!seen.has(sym.ref) && (sym.inBom || (manifest?.version ?? 1) < 2)) {
         mismatches.push({ doc: 'BOM.md', claim: `${sym.ref} absent`, actual: `${sym.ref} (${sym.value}) in schematic` });
       }
     }
+  }
+
+  // A version 2 manifest also says which parts are fitted and who makes them,
+  // so it is held to the symbols' flags and fields. An invalid manifest is
+  // already drift, above; version 1 carries none of this and compares nothing.
+  if (manifest) {
+    const a = await schematicAgreement(manifest, symbols, async () => opts.footprints ?? (await FootprintResolver.create({ projectDir: path.dirname(schPath) })));
+    mismatches.push(...a.mismatches);
+    opts.notes?.push(...a.notes);
   }
 
   const pinoutPath = path.join(repoRoot, docsDir, 'PINOUT.md');
