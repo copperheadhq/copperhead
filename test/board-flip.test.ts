@@ -345,6 +345,18 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flipFootprint(once, 'R1')).toBe(board);
   });
 
+  it.each(['(start 1 2) (end 3 4) (margins 1 1 1 1)', '(pts (xy 1 2) (xy 3 2) (xy 3 4) (xy 1 4)) (margins 1 1 1 1)'])(
+    'keeps (angle 180) before the layer on a text box, so two flips restore it: %s',
+    (shape) => {
+      for (const sep of [' ', '\n\t\t\t']) {
+        const board = oneFootprint(`(fp_text_box "B" ${shape}${sep}(angle 180)${sep}(layer "F.SilkS")${sep}(effects ${FONT}))`);
+        const once = flipFootprint(board, 'R1');
+        expect(once).not.toContain('(angle');
+        expect(flipFootprint(once, 'R1')).toBe(board);
+      }
+    },
+  );
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

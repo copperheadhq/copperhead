@@ -1139,6 +1139,14 @@ function insertChildEdit(text: string, end: number, child: string): Edit {
   return { start: close, end: close, text: ` ${child}` };
 }
 
+/** Insert a child just before a sibling node, on its own line when the sibling has one. */
+function insertBeforeEdit(text: string, start: number, child: string): Edit {
+  const lineStart = text.lastIndexOf('\n', start - 1);
+  const indent = text.slice(lineStart + 1, start);
+  if (lineStart >= 0 && /^[ \t]*$/.test(indent)) return { start: lineStart, end: lineStart, text: `\n${indent}${child}` };
+  return { start, end: start, text: `${child} ` };
+}
+
 /** The effects block a mirrored text gets when it had none: 1.27 mm, the size KiCad loads such text at. */
 const MIRRORED_EFFECTS = '(effects (font (size 1.27 1.27)) (justify mirror))';
 
@@ -1209,7 +1217,9 @@ function flipTextLike(text: string): string {
         edits.push(next === 0 ? removeNodeEdit(text, angle.start, angle.end) : { start: angle.start, end: angle.end, text: `(angle ${nm(next)})` });
       }
     } else {
-      edits.push(insertChildEdit(text, text.length, '(angle 180)'));
+      // where KiCad writes it, so removing it on the flip back restores the bytes
+      const before = kids.find((k) => k.tag === 'layer');
+      edits.push(before ? insertBeforeEdit(text, before.start, '(angle 180)') : insertChildEdit(text, text.length, '(angle 180)'));
     }
   }
   const layer = kids.find((k) => k.tag === 'layer');
