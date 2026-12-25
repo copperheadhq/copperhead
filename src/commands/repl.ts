@@ -37,6 +37,7 @@ import {
   formatSyncInspect,
 } from './repl-inspect.js';
 import { runExplain } from './explain.js';
+import { fireHook, loadHooks } from '../util/hooks.js';
 
 export interface ReplOptions {
   repoRoot: string;
@@ -400,15 +401,24 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   const firstRun = !existsSync(path.join(path.resolve(opts.repoRoot), '.copperhead'));
   for (const line of banner(opts)) log(line);
 
+  // Load lifecycle hooks (user-level takes precedence over repo-level)
+  const hooks = await loadHooks(opts.repoRoot);
+
   let turns = 0;
   const handleRequest = async (request: string): Promise<void> => {
+    // Fire turnStart hook
+    fireHook(hooks, 'turnStart', opts.repoRoot, { request });
     try {
       const res = await runOne(request, log, opts.renderer);
       turns++;
+      // Fire turnEnd hook with verification outcome
+      const verifyOutcome = res.outcome === 'success' ? 'passed' : 'failed';
+      fireHook(hooks, 'turnEnd', opts.repoRoot, { request, turns, verifyOutcome });
       if (res.outcome === 'failure') {
         log(dim('(session continues — fix the issue or try another request)'));
       }
     } catch (e) {
+      fireHook(hooks, 'turnEnd', opts.repoRoot, { request, turns: turns + 1, verifyOutcome: 'failed' });
       log(err((e as Error).message));
       log(dim('(session continues)'));
     }
@@ -655,6 +665,10 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
         );
       }
       const raw = await pending;
+      // Fire waitingForInput hook before blocking on user input
+      if (raw === null) {
+        fireHook(hooks, 'waitingForInput', opts.repoRoot);
+      }
       if (raw === null) break;
       const line = raw.trim();
       if (!line) continue;
@@ -696,6 +710,9 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   if (logFilePath) log(dim(`  session log: ${shortPath(logFilePath)}`));
   // Cast: TS narrows the closure-assigned handle to its initializer here.
   (logFile as { end(): void } | null)?.end();
+
+  // Fire sessionEnd hook
+  fireHook(hooks, 'sessionEnd', opts.repoRoot);
 
   return { ok: true, turns };
 }

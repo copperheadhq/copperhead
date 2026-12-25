@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
@@ -130,6 +131,43 @@ export interface CopperheadConfig {
    * init-only / hand-maintained repos.
    */
   origin?: 'create' | 'init';
+  /**
+   * Lifecycle hooks: commands to run on agent lifecycle events.
+   * Spec-gated: hooks only observe and cannot influence the agent's behavior.
+   * Keys: turnStart, turnEnd, waitingForInput, sessionEnd.
+   * Values: shell command strings to execute.
+   */
+  hooks?: HooksUserConfig;
+}
+
+/**
+ * Lifecycle hooks configuration. Hooks run outside the agent's tool set,
+ * non-blocking with a short timeout, and failures are ignored.
+ */
+export interface HooksUserConfig {
+  /** Fired when the agent begins working on a request. */
+  turnStart?: string;
+  /** Fired when the agent finishes and returns to the prompt. Context env vars: HOOK_VERIFY_OUTCOME (passed|failed|skipped). */
+  turnEnd?: string;
+  /** Fired when the agent is paused waiting for user input. */
+  waitingForInput?: string;
+  /** Fired when the shell exits. */
+  sessionEnd?: string;
+}
+
+/** Keep only well-formed hook keys (non-empty strings). */
+export function sanitizeHooksConfig(raw: unknown): HooksUserConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim() : undefined;
+  const out: HooksUserConfig = {
+    ...(text(r.turnStart) ? { turnStart: text(r.turnStart)! } : {}),
+    ...(text(r.turnEnd) ? { turnEnd: text(r.turnEnd)! } : {}),
+    ...(text(r.waitingForInput) ? { waitingForInput: text(r.waitingForInput)! } : {}),
+    ...(text(r.sessionEnd) ? { sessionEnd: text(r.sessionEnd)! } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
 }
 
 export const CONFIG_DIR = '.copperhead';
@@ -161,6 +199,11 @@ export const DEFAULTS: Omit<CopperheadConfig, 'schematic' | 'board'> = {
 
 export function configPath(repoRoot: string): string {
   return path.join(repoRoot, CONFIG_DIR, 'config.json');
+}
+
+/** User-level config path (for hooks that shouldn't be committed to each repo). */
+export function userConfigPath(): string {
+  return path.join(os.homedir(), '.copperhead', 'config.json');
 }
 
 /**
@@ -215,6 +258,54 @@ export async function loadConfig(repoRoot: string): Promise<CopperheadConfig> {
     ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
     ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
     ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
+    ...(sanitizeHooksConfig(raw.hooks) ? { hooks: sanitizeHooksConfig(raw.hooks)! } : {}),
+  };
+}
+
+// REPLACE loadConfig with merged hooks logic
+export async function loadConfigWithHooks(repoRoot: string): Promise<CopperheadConfig> {
+  const p = configPath(repoRoot);
+  let raw: Partial<CopperheadConfig> = {};
+  if (existsSync(p)) {
+    raw = JSON.parse(await readFile(p, 'utf8')) as Partial<CopperheadConfig>;
+  }
+
+  const userPath = userConfigPath();
+  let userRaw: Partial<CopperheadConfig> = {};
+  if (existsSync(userPath)) {
+    try { userRaw = JSON.parse(await readFile(userPath, 'utf8')); } catch { /* ignore */ }
+  }
+
+  const stageMaxTurns = Object.fromEntries(
+    Object.entries(raw.stageMaxTurns ?? {}).filter(([, v]) => Number.isInteger(v) && v > 0),
+  );
+
+  const repoHooks = sanitizeHooksConfig(raw.hooks);
+  const userHooks = sanitizeHooksConfig(userRaw.hooks);
+  const mergedHooks = userHooks ?? repoHooks;
+
+  return {
+    schematic: portablePath(raw.schematic),
+    board: portablePath(raw.board),
+    docs: raw.docs ?? DEFAULTS.docs,
+    model: raw.model ?? null,
+    maxTurns: raw.maxTurns ?? DEFAULTS.maxTurns,
+    ...(Object.keys(stageMaxTurns).length ? { stageMaxTurns } : {}),
+    maxRepairCycles: raw.maxRepairCycles ?? DEFAULTS.maxRepairCycles,
+    budgets: raw.budgets ?? {},
+    turnTimeoutMs: typeof raw.turnTimeoutMs === 'number' ? raw.turnTimeoutMs : DEFAULTS.turnTimeoutMs,
+    turnMaxMs: typeof raw.turnMaxMs === 'number' ? raw.turnMaxMs : typeof raw.turnTimeoutMs === 'number' && raw.turnTimeoutMs <= 0 ? 0 : DEFAULTS.turnMaxMs,
+    heartbeatMs: typeof raw.heartbeatMs === 'number' ? raw.heartbeatMs : DEFAULTS.heartbeatMs,
+    maxStageRetries: Number.isInteger(raw.maxStageRetries) && raw.maxStageRetries! >= 0 ? raw.maxStageRetries! : DEFAULTS.maxStageRetries,
+    llmCache: raw.llmCache !== false,
+    ...(raw.baseURL?.trim() ? { baseURL: raw.baseURL.trim() } : {}),
+    ...(raw.apiKeyEnv?.trim() ? { apiKeyEnv: raw.apiKeyEnv.trim() } : {}),
+    ...(raw.compatApi?.trim() ? { compatApi: raw.compatApi.trim() } : {}),
+    ...(raw.generatedHashes ? { generatedHashes: raw.generatedHashes } : {}),
+    ...(raw.origin === 'create' || raw.origin === 'init' ? { origin: raw.origin } : {}),
+    ...(raw.legibility && typeof raw.legibility === 'object' ? { legibility: raw.legibility } : {}),
+    ...(sanitizeRouterConfig(raw.router) ? { router: sanitizeRouterConfig(raw.router)! } : {}),
+    ...(mergedHooks ? { hooks: mergedHooks } : {}),
   };
 }
 
