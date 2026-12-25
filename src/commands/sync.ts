@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { loadConfig } from '../config.js';
 import { checkDrift } from '../memory/drift.js';
+import { MANIFEST_FILENAME } from '../kicad/parts/manifest.js';
 import { manifestDrift } from '../kicad/parts/render.js';
 import { loadConstraints, checkForbiddenPins } from '../memory/constraints.js';
 import { pinNets } from '../kicad/sexp.js';
@@ -49,7 +50,11 @@ export async function syncVerify(repoRoot: string): Promise<SyncReport> {
         doc: m.doc,
         claim: m.claim,
         actual: m.actual,
-        resolution: `update ${m.doc} to match the as-built schematic (KiCad files are truth for as-built facts)`,
+        // the manifest is never rewritten to match a symbol (design D18): a stale MPN field is not an as-built fact
+        resolution:
+          m.doc === MANIFEST_FILENAME
+            ? `fix the manifest if it is invalid; otherwise it is the source for which part is ordered: correct the symbol, or correct ${MANIFEST_FILENAME} only where the design docs show it is wrong, and render BOM.md from it with draft_bom`
+            : `update ${m.doc} to match the as-built schematic (KiCad files are truth for as-built facts)`,
       });
     }
   } else {

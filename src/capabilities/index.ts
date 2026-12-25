@@ -2,6 +2,7 @@ import { outcomeResult, textResult, type ViewHint } from '../agent/envelope.js';
 import { defineTool, type CatalogEntry, type CatalogTool } from './define.js';
 import { HANDLERS } from './handlers.js';
 import generateReport from './skills/generate-report.js';
+import { RESEARCH_TOOLS } from './research.js';
 
 export type { CatalogEntry, CatalogSkill, CatalogTool } from './define.js';
 export { defineTool, defineSkill } from './define.js';
@@ -55,4 +56,4 @@ function wrap(def: (typeof HANDLERS)[number]): CatalogTool {
 }
 
 /** Tools from HANDLERS + every skill module imported below (conformance checks skills/). */
-export const catalog: CatalogEntry[] = [...HANDLERS.map(wrap), generateReport];
+export const catalog: CatalogEntry[] = [...HANDLERS.map(wrap), ...RESEARCH_TOOLS, generateReport];

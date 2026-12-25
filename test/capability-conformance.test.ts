@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { catalog, defineSkill } from '../src/capabilities/index.js';
 import { HANDLERS } from '../src/capabilities/handlers.js';
+import { RESEARCH_TOOLS } from '../src/capabilities/research.js';
 import { registry } from '../src/agent/tools.js';
 import { ToolRegistry } from '../src/agent/registry.js';
 import type { RunContext } from '../src/agent/context.js';
@@ -51,7 +52,8 @@ describe('capability conformance', () => {
 
   it('catalog tools match HANDLERS and the barrel imports every skills/ file', async () => {
     const toolNames = catalog.filter((e) => e.kind === 'tool').map((e) => e.name).sort();
-    expect(toolNames).toEqual(HANDLERS.map((h) => h.schema.name).sort());
+    // HANDLERS plus the research tools, which carry their own gate (add-part-research-tools D2)
+    expect(toolNames).toEqual([...HANDLERS.map((h) => h.schema.name), ...RESEARCH_TOOLS.map((t) => t.name)].sort());
     const index = await readFile(path.join(ROOT, 'src/capabilities/index.ts'), 'utf8');
     const skills = (await readdir(path.join(ROOT, 'src/capabilities/skills'))).filter((f) => f.endsWith('.ts'));
     expect(skills.length).toBeGreaterThan(0);

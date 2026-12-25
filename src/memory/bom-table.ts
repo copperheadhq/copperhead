@@ -16,11 +16,11 @@ export interface TableRow {
    * doc may legitimately be written either way.
    */
   function splitRow(line: string): string[] {
-    return line
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
+    // `\|` is a literal pipe inside a cell (GFM), which is how the manifest
+    // renderer escapes one: splitting on it would shift every later cell.
+    let s = line.replace(/^\|/, '');
+    if (/(?<!\\)\|$/.test(s)) s = s.slice(0, -1);
+    return s.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
   }
 
   /** `|---|:--:|` and friends: the row separating a header from its data. */
@@ -263,14 +263,28 @@ export interface TableRow {
   }
 
   /**
+   * The one vocabulary for a BOM.md cell that holds no real value yet: blank,
+   * a run of dashes (hyphen, en dash, em dash: `-`, `--`, `—`), "N/A", "NA" or
+   * "n.a." (a trailing dot allowed), "TBD", "TBA", "TBC", "TODO", "none", a run
+   * of "?", or the scaffold's "UNVERIFIED". The Footprint reader below and the
+   * supplier export's MPN and LCSC columns share it, so a placeholder one of
+   * them recognises can never pass as a real identifier in another (#535).
+   */
+  const PLACEHOLDER_CELL_RE = /^([-—–]+|n\.?\/?a\.?|tb[adc]\.?|todo|none\.?|\?+|unverified)?$/i;
+
+  export function isPlaceholderCell(cell: string | undefined): boolean {
+    return PLACEHOLDER_CELL_RE.test((cell ?? '').replace(/[`*\s]/g, ''));
+  }
+
+  /**
    * A BOM.md Footprint cell as a `Lib:Name` id (#314): markdown backticks and
-   * spacing dropped, and a placeholder ("-", "N/A", "TBD", "none") read as no
+   * spacing dropped, and a placeholder (see `isPlaceholderCell`) read as no
    * footprint at all, so it is reported as unassigned rather than looked up.
    */
   export function bomFootprintId(cell: string | undefined): string {
     if (isOffBoardCell(cell)) return '';
     const s = normalizeFootprint((cell ?? '').replace(/`/g, ''));
-    return /^(-|—|–|n\/?a|tbd|none)?$/i.test(s) ? '' : s;
+    return isPlaceholderCell(s) ? '' : s;
   }
 
   /**
