@@ -4,6 +4,7 @@ import path from 'node:path';
 import { runInit } from '../src/memory/scaffold.js';
 import { runCheck } from '../src/commands/check.js';
 import { checkDrift } from '../src/memory/drift.js';
+import { runExportBom } from '../src/commands/export.js';
 import { tempFixtureRepo } from './helpers.js';
 
 const SCH = 'hardware/open-key.kicad_sch';
@@ -50,5 +51,12 @@ describe('drift: a doc table that is not there', () => {
     withRepo(async (repo) => {
       const drift = await checkDrift(repo, 'dcos/', SCH);
       expect(drift.map((m) => m.actual)).toEqual(['dcos/BOM.md not found', 'dcos/PINOUT.md not found']);
+    }));
+
+  it('does not stop export bom when only PINOUT.md is missing', () =>
+    withRepo(async (repo) => {
+      await rm(path.join(repo, 'docs', 'PINOUT.md'));
+      const opts = { repoRoot: repo, supplier: 'digikey', boards: 1, spares: 10, includeUnverified: true } as const;
+      await expect(runExportBom(opts)).resolves.toBeDefined();
     }));
 });
