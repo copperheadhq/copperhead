@@ -330,6 +330,19 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flipFootprint(once, 'R1')).toBe(board);
   });
 
+  it.each([
+    ['fp_line', '(start 1 2) (end 3 4)'],
+    ['fp_rect', '(start 1 2) (end 3 4)'],
+    ['fp_circle', '(center 1 2) (end 3 4)'],
+    ['fp_arc', '(start 1 2) (mid 2 3) (end 3 4)'],
+    ['fp_poly', '(pts (xy 1 2) (xy 3 4) (xy 5 6))'],
+  ])('swaps a plural (layers …) list on %s', (tag, points) => {
+    const board = oneFootprint(`(${tag} ${points} (layers "F.Cu" "F.Mask"))`);
+    const once = flipFootprint(board, 'R1');
+    expect(once).toContain('(layers "B.Cu" "B.Mask")');
+    expect(flipFootprint(once, 'R1')).toBe(board);
+  });
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

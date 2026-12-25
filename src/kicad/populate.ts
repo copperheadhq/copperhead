@@ -1119,7 +1119,7 @@ function flipPad(text: string): string {
 
 /** Mirror a graphic's points and swap its layer. */
 function flipGraphic(text: string): string {
-  return mirrorPoints(swapLayer(text), negateY);
+  return mirrorPoints(swapLayers(swapLayer(text)), negateY);
 }
 
 /** Remove a node, taking its whole line when it sits alone on one, else one leading space. */
