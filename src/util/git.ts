@@ -13,10 +13,16 @@ import { PreflightError } from './preflight.js';
  * aborts with `error: '.history/' does not have a commit checked out` (exit
  * 128) — which fails the commit at the end of every KiCad-touching stage
  * (schematic, layout, outputs). Ignoring it is both correct (local history is
- * never a project artifact) and the fix for that abort. Kept as a list so other
- * KiCad transients can join it if they surface.
+ * never a project artifact) and the fix for that abort.
+ *
+ * `.copperhead/runs/` holds each run's transcript and summary: the whole model
+ * conversation, which is redacted for keys but not for anything else, and which
+ * the scaffolded `.copperhead/README.md` promises is gitignored. `.env` is where
+ * the CLI reads API keys from (src/util/env.ts). Without these two lines, the
+ * `git add -A` at the end of every `do` and `create` stage committed both into
+ * the user's history (copperhead 0.15.0 test report, bug 3).
  */
-const GIT_ADD_EXCLUDES = ['.history/'];
+export const GIT_ADD_EXCLUDES = ['.history/', '.copperhead/runs/', '.env'];
 
 /**
  * Ensure the repo's root .gitignore lists each entry, appending only the
@@ -25,18 +31,41 @@ const GIT_ADD_EXCLUDES = ['.history/'];
  * git-backed KiCad `.history/` (or similar nested repo) is skipped instead of
  * aborting the add.
  */
-export async function ensureIgnored(repo: string, entries: string[]): Promise<void> {
+export async function ensureIgnored(repo: string, entries: string[]): Promise<string[]> {
   try {
     const p = path.join(repo, '.gitignore');
     const text = existsSync(p) ? await readFile(p, 'utf8') : '';
     const present = new Set(text.split('\n').map((l) => l.trim()));
     const missing = entries.filter((e) => !present.has(e));
-    if (!missing.length) return;
+    if (!missing.length) return [];
     const prefix = text.length && !text.endsWith('\n') ? '\n' : '';
     await writeFile(p, text + prefix + missing.join('\n') + '\n', 'utf8');
+    return missing;
   } catch {
     // best-effort: .gitignore maintenance must never be the thing that fails a run
+    return [];
   }
+}
+
+/**
+ * Whether git can name the author and committer of a new commit here. Asks git
+ * itself (`git var`), so it follows git's own rules: `user.name`/`user.email`
+ * in any config, the GIT_AUTHOR_ and GIT_COMMITTER_ variables, `user.useConfigOnly`,
+ * and the fallback to the login name and host name, which fails on a host whose
+ * name has no domain (most Linux desktops). Null when it can, else git's reason.
+ */
+export async function commitIdentityProblem(repo: string): Promise<string | null> {
+  for (const v of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const res = await execa('git', ['var', v], { cwd: repo, reject: false });
+    if (res.exitCode !== 0) {
+      const fatal = String(res.stderr ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('fatal:'));
+      return fatal?.replace(/^fatal:\s*/, '') ?? `git var ${v} exited ${res.exitCode}`;
+    }
+  }
+  return null;
 }
 
 export interface GitSnapshot {
@@ -214,6 +243,16 @@ export async function gitPreflight(repo: string, opts: { allowDirty?: boolean } 
       ['git add -A && git commit -m "initial commit"', 'rerun the same copperhead command'],
     );
   }
+  // Before any model work: a run that cannot commit does all of it, passes
+  // verification, then fails at the last step and rolls back (test report bug 4).
+  const identity = await commitIdentityProblem(repo);
+  if (identity) {
+    throw new PreflightError(
+      `git cannot make a commit here: ${identity}`,
+      'copperhead commits each verified change, so a run without a git name and email would do all its work, pass every check, then fail at the commit and roll back',
+      ['git config --global user.name "Your Name"', 'git config --global user.email "you@example.com"', 'rerun the same copperhead command'],
+    );
+  }
   if ((await isDirty(repo)) && !opts.allowDirty) {
     throw new PreflightError(
       'working tree is dirty; copperhead refuses to run on uncommitted changes by default',
@@ -336,6 +375,94 @@ export async function preserveFailedRun(repo: string, runId: string): Promise<st
   }
 }
 
+/** Whether `preserveFailedRun` left an entry for `runId`. */
+export async function hasFailedRun(repo: string, runId: string): Promise<boolean> {
+  try {
+    const marker = `copperhead failed run ${runId}`;
+    return (await git(repo, ['stash', 'list'])).split('\n').some((l) => l.endsWith(marker));
+  } catch {
+    return false;
+  }
+}
+
+export type AppliedRun = { ok: true; files: string[] } | { ok: false; files: string[]; error: string };
+
+/**
+ * Put a preserved run's work back on the tree (design D5): find the stash entry
+ * `preserveFailedRun` left for `runId`, apply it, and drop it on success so the
+ * list does not grow with every retry. `files` names what the entry touched. An
+ * entry that does not apply cleanly is kept, the tree is put back as it was, and
+ * the conflict is reported, so a retry never starts from a half-applied draft.
+ * No entry for the run is not an error: nothing to restore, no files.
+ */
+export async function applyFailedRun(repo: string, runId: string): Promise<AppliedRun> {
+  const marker = `copperhead failed run ${runId}`;
+  let ref: string | undefined;
+  try {
+    const list = await git(repo, ['stash', 'list']);
+    const line = list.split('\n').find((l) => l.endsWith(marker));
+    if (!line) return { ok: true, files: [] };
+    ref = line.slice(0, line.indexOf(':'));
+  } catch (err) {
+    return { ok: false, files: [], error: (err as Error).message };
+  }
+  // The entry was taken against a commit; on any other HEAD its files could
+  // overwrite work that was committed since, so it is kept and reported.
+  let base: string;
+  let head: string;
+  try {
+    base = await git(repo, ['rev-parse', `${ref}^`]);
+    head = await git(repo, ['rev-parse', 'HEAD']);
+  } catch (err) {
+    return { ok: false, files: [], error: (err as Error).message };
+  }
+  if (base !== head) {
+    return {
+      ok: false,
+      files: [],
+      error: `stash entry "${marker}" was taken on ${base.slice(0, 10)} and HEAD is now ${head.slice(0, 10)}; not applied`,
+    };
+  }
+  const snap = await snapshot(repo);
+  let files: string[] = [];
+  try {
+    // The entry's tree is the whole draft as it stood, newer than anything on the
+    // tree from an earlier attempt (the rollback puts the previous draft back as
+    // an untracked file). A three-way `stash apply` would see that earlier draft
+    // as "ours" and stop on an add/add conflict, so the entry's files are checked
+    // out of its tree directly: each path takes the entry's bytes, a path the
+    // entry dropped is removed. Staging first lets `git diff` name exactly the
+    // paths that change, so untouched files earlier stages left uncommitted are
+    // not reported as restored; the index is emptied again at the end, and the
+    // audit trail stays out of it, as in preservation.
+    await ensureIgnored(repo, GIT_ADD_EXCLUDES);
+    await git(repo, ['add', '-A']);
+    await git(repo, ['reset', '-q', '--', '.copperhead/runs']);
+    files = (await git(repo, ['diff', '--name-only', ref])).split('\n').filter(Boolean);
+    if (files.length) {
+      const inEntry = new Set((await git(repo, ['ls-tree', '-r', '--name-only', ref])).split('\n').filter(Boolean));
+      const take = files.filter((f) => inEntry.has(f));
+      const drop = files.filter((f) => !inEntry.has(f));
+      if (take.length) await git(repo, ['checkout', ref, '--', ...take]);
+      for (const f of drop) await rm(path.join(repo, f), { force: true });
+    }
+    await git(repo, ['reset', '-q']);
+  } catch (err) {
+    try {
+      await restore(repo, snap);
+    } catch {
+      // the failure is reported either way; the entry is kept
+    }
+    return { ok: false, files, error: `stash entry "${marker}" could not be applied: ${(err as Error).message.split('\n')[0]}` };
+  }
+  try {
+    await git(repo, ['stash', 'drop', ref]);
+  } catch {
+    // a stale entry is harmless; the work is on the tree
+  }
+  return { ok: true, files };
+}
+
 /** Current branch name, or "HEAD" when detached. Read-only metadata probe. */
 export async function branchName(repo: string): Promise<string> {
   return git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
@@ -357,9 +484,24 @@ export async function uncommittedCount(repo: string): Promise<number> {
   return status ? status.split('\n').length : 0;
 }
 
+/**
+ * Untracked files under `.env` and `.copperhead/runs/` that `.gitignore` does
+ * not cover. Empty once ensureIgnored has written its lines; not when it could
+ * not (a read-only `.gitignore`, say), which it never reports.
+ */
+async function unignoredSecrets(repo: string): Promise<string[]> {
+  const out = await git(repo, ['ls-files', '--others', '--exclude-standard', '--', '.env', '.copperhead/runs']);
+  return out.split('\n').filter(Boolean);
+}
+
 export async function commitAll(repo: string, message: string): Promise<string> {
   await ensureIgnored(repo, GIT_ADD_EXCLUDES);
+  // the ignore lines are best-effort, so the commit itself keeps a new .env or
+  // run log out: they are unstaged after `add -A` (an exclude pathspec would
+  // also skip a copy the user deliberately tracks)
+  const keepOut = await unignoredSecrets(repo);
   await git(repo, ['add', '-A']);
+  if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
   await git(repo, ['commit', '-m', message]);
   return git(repo, ['rev-parse', 'HEAD']);
 }

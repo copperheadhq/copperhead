@@ -6,6 +6,7 @@ import { withRetry, isRateLimit } from '../util/retry.js';
 import { MAX_TURN_TIMEOUTS, TurnTimeoutError, withWatchdog } from './recovery.js';
 import type { RunContext } from './context.js';
 import type { Msg, Provider, Turn } from './types.js';
+import { renderUndispatched } from './providers/tool-protocol.js';
 
 export type { RunContext, FinishRequest } from './context.js';
 export type { CatalogEntry, CatalogSkill };
@@ -62,7 +63,14 @@ export async function runSkillSubRun(opts: {
 }): Promise<ToolResult> {
   const { ctx, skill, args, provider } = opts;
   const savedFinish = ctx.finishRequest;
+  const savedReadOnly = ctx.readOnly;
   const only = new Set(skill.tools.filter((n) => n !== 'finish'));
+  // a skill that holds no mutation tool is read-only all through: run_drc
+  // in it never writes refilled pours, even on a board the parent run edited
+  const catalogHint = new Map(registry.all().map((e) => [e.name, e.viewHint]));
+  if (![...only].some((n) => catalogHint.get(n) === 'mutation')) ctx.readOnly = true;
+  // a report DRC from an earlier sub-run may predate edits since: each sub-run runs its own
+  ctx.reportDrc = null;
   const results: { name: string; result: ToolResult }[] = [];
   const messages: Msg[] = [
     { role: 'system', content: skill.prompt(ctx, args) },
@@ -129,9 +137,18 @@ export async function runSkillSubRun(opts: {
         messages.push({ role: 'tool', toolCallId: call.id, content: flat });
       }
       if (res.notice) messages.push({ role: 'user', content: res.notice });
+      // #306, as in the main loop: calls written next to the ones that ran but never
+      // dispatched (a tool outside the skill's set, a call a brace short) are named
+      // after the real results. A sub-run has no finish, so there is nothing to hold.
+      if (res.undispatched) {
+        const available = new Set(registry.list(ctx).filter((e) => e.kind === 'tool' && only.has(e.name)).map((e) => e.name));
+        await ctx.transcript.event('undispatched-calls', { skill: skill.name, ...res.undispatched });
+        messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
+      }
     }
   } finally {
     ctx.finishRequest = savedFinish;
+    ctx.readOnly = savedReadOnly;
   }
 
   const detail = results.map(({ name, result }) => `${name}:\n${flatten(result)}`).join('\n\n') || 'no tool results';

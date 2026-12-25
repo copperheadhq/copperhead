@@ -195,3 +195,46 @@ export function renderEnvironmentSection(meta: RunMeta): string[] {
     `- **Memory:** ${meta.openConstraints ?? 'unknown'} open constraint(s) · ${meta.priorRuns ?? 'unknown'} prior run(s)`,
   ];
 }
+
+/**
+ * One router run (add-autoroute-stage, design D9, AC-24.25): who routed, with
+ * what settings, on which interchange files, and how it ended. Recorded in the
+ * run's directory beside its transcript, whether the pipeline's route step or
+ * the `auto_route` tool ran it.
+ */
+export interface RouterRecord {
+  source: 'layout-draft' | 'auto_route' | 'route';
+  outcome: 'routed' | 'partial' | 'failed' | 'unavailable' | 'blocked';
+  engine: string;
+  version: string | null;
+  threads: number | null;
+  maxPasses: number | null;
+  dsnSha256: string | null;
+  sesSha256: string | null;
+  unroutedBefore: number | null;
+  unroutedAfter: number | null;
+  /** Why it did not route, for anything but `routed`. */
+  detail?: string;
+}
+
+/** Append a router record to the run's transcript.jsonl and its summary.md. Never throws. */
+export async function recordRouterRun(runDir: string, record: RouterRecord): Promise<void> {
+  if (!runDir) return;
+  try {
+    const { appendFile, mkdir } = await import('node:fs/promises');
+    const { existsSync } = await import('node:fs');
+    const { redactSecrets } = await import('../util/redact.js');
+    await mkdir(runDir, { recursive: true });
+    await appendFile(path.join(runDir, 'transcript.jsonl'), redactSecrets(JSON.stringify({ ts: new Date().toISOString(), type: 'router', data: record })) + '\n', 'utf8');
+    const summary = path.join(runDir, 'summary.md');
+    if (existsSync(summary)) {
+      const counts = record.unroutedBefore === null ? '' : `, unrouted ${record.unroutedBefore} -> ${record.unroutedAfter ?? '?'}`;
+      const ident = record.version ? `${record.engine} ${record.version}, threads ${record.threads}, passes ${record.maxPasses}` : record.engine;
+      const hashes = record.dsnSha256 ? `\n- DSN sha256 ${record.dsnSha256}\n- SES sha256 ${record.sesSha256}` : '';
+      const detail = record.detail ? `\n- ${record.detail}` : '';
+      await appendFile(summary, redactSecrets(`\n## Router (${record.source})\n\n- ${record.outcome}: ${ident}${counts}${hashes}${detail}\n`), 'utf8');
+    }
+  } catch {
+    // telemetry must never break a run
+  }
+}

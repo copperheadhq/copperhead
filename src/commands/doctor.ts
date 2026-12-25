@@ -10,12 +10,15 @@ import {
   loadConfig,
   resolveCompatSettings,
   resolveModel,
+  unknownCompatApiError,
   type CompatSettings,
   type CopperheadConfig,
 } from '../config.js';
+import { discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
 import { kicadCliVersion, MIN_KICAD_MAJOR } from '../kicad/cli.js';
 import { redactSecrets } from '../util/redact.js';
 import { isNotFoundError } from '../util/preflight.js';
+import { commitIdentityProblem } from '../util/git.js';
 
 const execFileP = promisify(execFile);
 
@@ -46,8 +49,12 @@ export interface DoctorDeps {
   nodeVersion: string;
   kicadVersion: () => Promise<string>;
   gitVersion: () => Promise<string>;
+  /** Why git cannot name a commit's author in `repo` (null: it can); see commitIdentityProblem. */
+  gitIdentity: (repo: string) => Promise<string | null>;
   openspecVersion: () => Promise<string>;
   env: NodeJS.ProcessEnv;
+  /** Router discovery (add-autoroute-stage); injectable so tests never depend on Java or KiCad. */
+  router: (config: CopperheadConfig) => Promise<RouterAvailability>;
 }
 
 function defaultDeps(): DoctorDeps {
@@ -57,6 +64,7 @@ function defaultDeps(): DoctorDeps {
     // `git --version` prints "git version 2.34.1"; keep only the number, the
     // report already labels the row "git".
     gitVersion: async () => (await execFileP('git', ['--version'])).stdout.trim().replace(/^git version\s+/, ''),
+    gitIdentity: commitIdentityProblem,
     /**
      * Probes `openspec --version` via execa, the same probe shape as the real
      * call site (src/openspec/cli.ts): execa resolves Windows .cmd/.bat shims
@@ -67,6 +75,31 @@ function defaultDeps(): DoctorDeps {
      */
     openspecVersion: async () => (await execa('openspec', ['--version'])).stdout.trim(),
     env: process.env,
+    router: (config) => discoverRouter(config.router ?? {}),
+  };
+}
+
+/**
+ * The board router (add-autoroute-stage, AC-24.26): optional, so it reports
+ * `ok` or `info` and never fails `doctor`. Each piece is named, present or
+ * missing, with how to install what is missing.
+ */
+export function routerCheck(a: RouterAvailability): DoctorCheck {
+  if (a.ok) {
+    return { name: 'router', status: 'ok', detail: `${a.engine} ${a.version}; KiCad pcbnew ${a.python.version} with Specctra export/import; Java found` };
+  }
+  const missing = new Map(a.missing.map((m) => [m.what, m]));
+  const piece = (what: 'pcbnew' | 'java' | 'freerouting', label: string): string => {
+    const m = missing.get(what);
+    return m ? `${label} missing (${m.why})` : `${label} found`;
+  };
+  return {
+    name: 'router',
+    status: 'info',
+    detail:
+      `unavailable (optional; create leaves boards unrouted, labelled in Draft quality, until it is installed): ` +
+      `${piece('pcbnew', 'KiCad pcbnew with Specctra')}; ${piece('java', 'Java')}; ${piece('freerouting', a.engine === 'freerouting' ? 'Freerouting jar' : `${a.engine} router`)}`,
+    hint: a.missing.map((m) => `${m.what}: ${m.hint}`).join(' | '),
   };
 }
 
@@ -129,9 +162,10 @@ async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
   }
 }
 
-async function gitCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+async function gitCheck(probe: () => Promise<string>, identity: () => Promise<string | null>): Promise<DoctorCheck> {
+  let version: string;
   try {
-    return { name: 'git', status: 'ok', detail: await probe() };
+    version = await probe();
   } catch {
     return {
       name: 'git',
@@ -140,6 +174,18 @@ async function gitCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
       hint: 'install git; copperhead snapshots and commits its work.',
     };
   }
+  // every do/create/sync run commits its verified work, and refuses up front
+  // when git cannot (gitPreflight), so doctor says so instead of "ready"
+  const problem = await identity().catch(() => null);
+  if (problem) {
+    return {
+      name: 'git',
+      status: 'fail',
+      detail: `${version}; cannot commit: ${problem}`,
+      hint: 'set a name and email: git config --global user.name "Your Name" && git config --global user.email "you@example.com"',
+    };
+  }
+  return { name: 'git', status: 'ok', detail: version };
 }
 
 /**
@@ -229,6 +275,16 @@ export function checkCredential(
         status: 'fail',
         detail: `${shownModel} -> compat: no endpoint configured`,
         hint: 'set COPPERHEAD_BASE_URL, or "baseURL" in .copperhead/config.json.',
+      };
+    }
+    // Mirrors makeProvider: an API the route does not speak fails the run
+    // before its first request, so doctor must not report it ready.
+    if (settings.unknownApi) {
+      return {
+        name: 'provider',
+        status: 'fail',
+        detail: `${shownModel} -> compat: ${unknownCompatApiError(redactSecrets(settings.unknownApi))}`,
+        hint: 'set COPPERHEAD_COMPAT_API (or "compatApi") to chat or responses, or unset it for chat.',
       };
     }
     if (isLocalEndpoint(settings.baseURL)) {
@@ -457,7 +513,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [
     nodeCheck(deps.nodeVersion),
     await kicadCheck(deps.kicadVersion),
-    await gitCheck(deps.gitVersion),
+    await gitCheck(deps.gitVersion, () => deps.gitIdentity(opts.repoRoot)),
     await openspecCheck(deps.openspecVersion),
     providerCheck(opts.model, config, deps.env),
   ];
@@ -466,6 +522,8 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
     if (privacy) checks.push(privacy);
   }
   checks.push(configError ?? projectCheck(config, opts.repoRoot));
+  // optional: never a `fail`, so it cannot make doctor exit non-zero (AC-24.26)
+  checks.push(await deps.router(config).then(routerCheck, (e: unknown) => ({ name: 'router', status: 'info' as const, detail: `could not check: ${(e as Error).message}` })));
   // `warn` and `info` never block: only a hard failure means "not ready".
   return { ok: checks.every((c) => c.status !== 'fail'), checks };
 }
