@@ -8,6 +8,7 @@
  * Plain mode never emits color (AC-8.9).
  */
 
+import { interruptOwned } from '../util/interrupt.js';
 import { copper, dim, setColorEnabled, styleOutcome, toolLine, warn } from './theme.js';
 import type { ViewHint } from './envelope.js';
 
@@ -101,6 +102,8 @@ export class InteractiveRenderer implements ProgressRenderer {
   private idle = true;
   private readonly cleanup = (): void => this.teardown();
   private readonly onSigint = (): void => {
+    // A run that can roll back is handling this signal; its outcome line releases the status line.
+    if (interruptOwned()) return;
     this.teardown();
     process.exit(130);
   };

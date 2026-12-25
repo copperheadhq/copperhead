@@ -82,6 +82,10 @@ export class CursorProvider implements Provider {
     const prompt = resume ? renderDelta(messages, this.sentCount) : renderConversation(messages);
     const catalog = new Set(tools.map((t) => t.name));
     const workspace = await this.ensureWorkspace();
+    // close() or an abort during setup finds no subprocess to stop, so none may start after it.
+    if (generation !== this.generation || opts.signal?.aborted) {
+      throw new Error('cursor: turn cancelled before launch');
+    }
 
     const aborter = new AbortController();
     this.inFlight.add(aborter);
