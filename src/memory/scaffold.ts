@@ -93,6 +93,12 @@ function configuredFile(repoRoot: string, rel: string | null): string | null {
   }
 }
 
+/** Whether the config file has a `board` key: loadConfig reads a missing one as null. */
+async function namesBoard(repoRoot: string): Promise<boolean> {
+  const text = await readFile(configPath(repoRoot), 'utf8');
+  return 'board' in (JSON.parse(text.replace(/^\uFEFF/, '')) as object);
+}
+
 function bomTable(symbols: SchematicSymbol[]): string {
   const rows = symbols.map(
     (s) => `| ${s.ref} | ${s.value} | ${s.footprint} | UNVERIFIED | extracted from schematic by copperhead init |`,
@@ -368,8 +374,10 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   }
 
   // beside a kept schematic, `board: null` is a choice too, not a gap to fill
-  const excluded = kept !== null && config.board === null;
-  const pcb = excluded ? null : ((kept ? configuredFile(repoRoot, config.board) : null) ?? (await pickBoard(sch, files)));
+  const excluded = kept !== null && config.board === null && (await namesBoard(repoRoot));
+  // a configured board that still exists is kept even when its schematic is gone
+  const keptBoard = opts.searchPath === undefined ? configuredFile(repoRoot, config.board) : null;
+  const pcb = excluded ? null : (keptBoard ?? (await pickBoard(sch, files)));
   config.schematic = toConfigRel(repoRoot, sch);
   config.board = pcb ? toConfigRel(repoRoot, pcb) : null;
 

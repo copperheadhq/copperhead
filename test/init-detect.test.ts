@@ -122,4 +122,25 @@ describe('copperhead init: which KiCad files it picks', () => {
       await rm(path.join(repo, 'rev2'), { recursive: true });
       expect((await detected(repo))[0]).toBe('hardware/open-key.kicad_sch');
     }));
+
+  it('keeps the configured board when the configured schematic is gone', () =>
+    withRepo(async (repo) => {
+      await rm(path.join(repo, 'hardware'), { recursive: true, force: true });
+      const fixture = await tempFixtureRepo();
+      for (const [rel, ext] of [['new.kicad_sch', 'kicad_sch'], ['x/other.kicad_sch', 'kicad_sch'], ['main.kicad_pcb', 'kicad_pcb']] as const) {
+        await mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
+        await copyFile(path.join(fixture.repo, 'hardware', `open-key.${ext}`), path.join(repo, rel));
+      }
+      await fixture.cleanup();
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ schematic: 'old.kicad_sch', board: 'main.kicad_pcb' }));
+      expect(await detected(repo)).toEqual(['new.kicad_sch', 'main.kicad_pcb']);
+    }));
+
+  it('fills the board for a config that names a schematic and has no board key', () =>
+    withRepo(async (repo) => {
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ schematic: 'hardware/open-key.kicad_sch' }));
+      expect(await detected(repo)).toEqual(['hardware/open-key.kicad_sch', 'hardware/open-key.kicad_pcb']);
+    }));
 });
