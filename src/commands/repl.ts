@@ -209,7 +209,8 @@ function metaRow(label: string, value: string): string {
 }
 
 /** The idle footer hint: the fullest wording that fits `width`, so the quit key is never cut off. */
-export function idleHint(width = Infinity): string {
+export function idleHint(columns = Infinity): string {
+  const width = columns || Infinity; // an unsized pty reports 0
   const quit = 'ctrl+c twice to quit';
   const fits = [`/ for commands · pgup history · ${quit}`, `/ for commands · ${quit}`];
   // Two columns of indent and the empty last column.
@@ -262,7 +263,8 @@ function isKnownModel(name: string): boolean {
  * Exported for tests. Claude Code-style lockup: mark left, three meta lines right.
  * With a terminal `width`, every row stays inside it so nothing wraps into the mark.
  */
-export function banner(opts: ReplOptions, width = Infinity): string[] {
+export function banner(opts: ReplOptions, columns = Infinity): string[] {
+  const width = columns || Infinity; // an unsized pty reports 0
   const repo = shortPath(path.resolve(opts.repoRoot));
   const mark = fiducialMark();
   // The last column is left empty: writing into it makes some terminals wrap.

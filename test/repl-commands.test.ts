@@ -117,3 +117,11 @@ describe('banner in a narrow terminal', () => {
     expect(rows.join('\n')).toContain('usb-c-breakout');
   });
 });
+
+describe('a terminal that reports 0 columns', () => {
+  it('is treated as width unknown, not as a one-column terminal', () => {
+    const opts = { ...base, repoRoot: '/tmp/repo', model: 'claude-code', renderer: plainRenderer(() => {}) };
+    expect(banner(opts, 0)).toEqual(banner(opts));
+    expect(idleHint(0)).toBe(idleHint());
+  });
+});
