@@ -42,7 +42,22 @@ Status (2026-12-17): rewritten after add-part-verification (PR #585). Not starte
 ## 7. Scenario tests and docs
 
 - [ ] 7.1 One test per scenario in `specs/part-research`, `specs/safety-rails`, `specs/part-verification` and `specs/create-pipeline`
-- [ ] 7.2 SPEC.md at archive: §4.2 tool table (three research tools), §3 `datasheets fetch`, §7 the `research` profile and search session, §8 roadmap item pulled forward, AC-27.1 (gating), AC-27.2 (`search_parts`), AC-27.3 (`web_search` session), AC-27.4 (datasheet cache and index), AC-27.5 (citation check), AC-27.6 (datasheet evidence tier), AC-27.7 (sourcing snapshots), AC-27.8 (egress and budgets)
+- [ ] 7.2 SPEC.md at archive: §4.2 tool table (three research tools), §3 `datasheets fetch`, §2.6 manifest `requirements` (rails, assembly) and the build-readiness check, §7 the `research` profile and search session, §8 roadmap item pulled forward, AC-27.1 (gating), AC-27.2 (`search_parts`), AC-27.3 (`web_search` session), AC-27.4 (datasheet cache and index), AC-27.5 (citation check), AC-27.6 (datasheet evidence tier), AC-27.7 (sourcing snapshots), AC-27.8 (egress and budgets)
 - [ ] 7.3 README and docs site: enabling research, which tools appear with which keys, what is committed and what stays local, why PDFs are not committed by default
 - [ ] 7.4 `.env.example`: `BRAVE_API_KEY` (optional)
 - [ ] 7.5 `openspec validate add-part-research-tools`; `npm test`, typecheck, lint
+
+## 8. Build readiness (design D14 to D21, amended 2026-12-25)
+
+- [ ] 8.1 `src/research/readiness.ts`: one offline function, manifest + symbols + footprints + evidence → findings with ref, rule, severity, detail and evidence; "not checked" with a reason for every rule that cannot run; import-graph test that it reaches no network code
+- [ ] 8.2 `src/research/package.ts`: footprint-name and supplier-package parsers to `{pins, body, pitch, exposedPad, mounting}`, a table of named outlines, the D15 rules; fixtures from the #573 run (SHTC3, MCP73831, TPS63900) and the KiCad naming convention
+- [ ] 8.3 Pinout evidence rule (D16): read `ki_fp_filters`, `extends`, project-local libraries and uncovered pads; require #589's pinout record; tests per condition, including `BSS138` and `USBLC6-2SC6` from #635
+- [ ] 8.4 Rails and ratings (D17): `requirements.rails`, component `rails`, capacitor margin, diode/MOSFET/TVS rules, IC supply range and absolute maximum; stage-4 rule mapping nets to rails
+- [ ] 8.5 Temperature (D18): require `requirements.tempRange` and every orderable part's `tempRange` with research on; backing from supplier facts or `tempRange` citations; refuse storage, soldering and junction quotes; `tempRangeConditions`
+- [ ] 8.6 Assembler (D19): LCSC number, catalog and assemblable, stock, verification record; part snapshot gains `package`, `pins`, `mounting`, `jlcAssembly`, `tempRange` at each source's commit level
+- [ ] 8.7 Wiring: `draft_bom` (stage 3 cannot complete on an error), `draft_schematic` and `check` (exit 1), `export bom` (supplier package mismatch refused), `parts accept --readiness`, `parts check` output; byte-identical behaviour with research off (snapshot test)
+- [ ] 8.8 Show the temperature range: "Temp range" column in the version 2 BOM.md render, and each part's range and source in `parts check` (coordinate with add-structured-part-specs)
+- [ ] 8.9 Coordinate with add-part-verification: its D6 compares IC packages through `package.ts` geometry, so `parts verify` and the readiness check agree
+- [ ] 8.10 Coordinate with add-structured-part-specs: registry fields `supplyMin`, `supplyMax`, `absMaxSupply` for ICs, and the `requirements` keys of the docs-memory delta
+- [ ] 8.11 Coordinate with #589: the pinout record shape and check are shared (D16), and #589 targets the version 2 manifest
+- [ ] 8.12 Field check: rerun the `create` briefs behind #196, #325, #573 and #635 with research on and record which findings stage 3 now raises
