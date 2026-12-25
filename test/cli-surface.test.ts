@@ -9,6 +9,9 @@ import {
   repoOf,
 } from '../src/util/cli-args.js';
 import { setColorEnabled, styleOutcome, styleHeaderLines } from '../src/agent/theme.js';
+import { writeFile } from 'node:fs/promises';
+import { runInit } from '../src/memory/scaffold.js';
+import { tempFixtureRepo } from './helpers.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -139,5 +142,30 @@ describe('demo --tour honours --json', () => {
     expect(res.exitCode).toBe(0);
     expect(() => JSON.parse(res.stdout)).toThrow();
     expect(res.stdout).toContain('copperhead');
+  }, 60_000);
+});
+
+describe('check over a repo whose configured schematic is missing (AC-2.6)', () => {
+  it('exits 1 and names the path in --json', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      await writeFile(
+        path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ docs: 'docs/', schematic: 'hardware/moved-board.kicad_sch', board: null, budgets: {} }, null, 2),
+        'utf8',
+      );
+      const res = await execa('npx', ['tsx', 'src/cli.ts', '--json', '--repo', repo, 'check'], {
+        cwd: ROOT,
+        reject: false,
+        env: { NO_COLOR: '1' },
+      });
+      expect(res.exitCode).toBe(1);
+      const parsed = JSON.parse(res.stdout) as { ok: boolean; schematicMissing: string | null };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.schematicMissing).toBe('hardware/moved-board.kicad_sch');
+    } finally {
+      await cleanup();
+    }
   }, 60_000);
 });
