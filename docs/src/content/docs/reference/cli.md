@@ -56,7 +56,7 @@ copperhead repl --model claude-code
 | `--allow-dirty` | Permit a dirty working tree, same meaning and same default (off) as on `do`. |
 | `--interactive` | Pause for approval after each proposal validates. |
 
-Slash commands inside the shell: `/help`, `/demo`, `/examples`, `/status`, `/check`, `/parts`, `/nets`, `/explain`, `/bom`, `/sync`, `/drift`, `/constraints`, `/openspec`, `/config`, `/git`, `/runs`, `/last`, `/model`, `/version`, `/clear`, `/quit` (`/exit`, `/q`). Type `/` to see live filtered suggestions immediately; ↑/↓ + Enter picks one, Tab completes. `/model` opens an arrow-key picker and switches the session model in place. Requires a TTY (or a seed request for a one-shot non-TTY run). `--json` is refused; use `copperhead do … --json` instead.
+Slash commands inside the shell: `/help`, `/demo`, `/examples`, `/status`, `/check`, `/parts`, `/nets`, `/explain`, `/bom`, `/sync`, `/drift`, `/constraints`, `/openspec`, `/config`, `/git`, `/runs`, `/last`, `/model`, `/version`, `/clear`, `/quit` (`/exit`, `/q`). Type `/` to see live filtered suggestions immediately; ↑/↓ + Enter picks one, Tab completes. `/model` opens an arrow-key picker and switches the session model in place; `/model <id>` switches without the picker and refuses an unknown id (a picker choice, `claude*`, `gpt-*`, `chatgpt-*`, `o<digit>*`, `ft:`, or a `codex:`, `claude-code:`, `cursor:` or `compat:` id is known). When ERC, DRC and drift pass but legibility reports an error, `/check` says so in place of "all green". Requires a TTY (or a seed request for a one-shot non-TTY run). `--json` is refused; use `copperhead do … --json` instead.
 
 ## `copperhead demo`
 
