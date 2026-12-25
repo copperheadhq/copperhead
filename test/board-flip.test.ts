@@ -357,6 +357,17 @@ describe('footprintSide and flipFootprint (#544)', () => {
     },
   );
 
+  it.each([
+    ['(tenting (front yes) (back none))', '(tenting (front none) (back yes))'],
+    ['(tenting front)', '(tenting back)'],
+    ['(tenting front back)', '(tenting front back)'],
+  ])('moves pad %s to the other side', (before, after) => {
+    const board = oneFootprint(`(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu") ${before})`);
+    const once = flipFootprint(board, 'R1');
+    expect(once).toContain(after);
+    expect(flipFootprint(once, 'R1')).toBe(board);
+  });
+
   it.each(['-90', '-45', '-135', '90', '270'])('restores a footprint and pad written at %s degrees', (angle) => {
     const board = oneFootprint(`(pad "1" smd rect (at 1 0 ${angle}) (size 1 1) (layers "F.Cu"))`, `(at 120 60 ${angle})`);
     const once = flipFootprint(board, 'R1');

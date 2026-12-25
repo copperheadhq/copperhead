@@ -1113,6 +1113,9 @@ function flipPad(text: string): string {
     const toks = body.trim().split(/\s+/).filter(Boolean).map((t) => CHAMFER_FLIP[t] ?? t);
     return `(chamfer ${toks.join(' ')})`;
   });
+  // KiCad 10 writes `(tenting (front yes) (back no))`, older files `(tenting front)`
+  out = out.replace(/(\(tenting\s*\(front\s+)(\w+)(\)\s*\(back\s+)(\w+)/, (_, a: string, front: string, b: string, back: string) => `${a}${back}${b}${front}`);
+  out = out.replace(/\(tenting\s+(front|back)\)/, (_, side: string) => `(tenting ${side === 'front' ? 'back' : 'front'})`);
   // custom-pad primitives (and any `(offset (xy …))`) mirror y in the pad frame
   return mirrorPoints(out, negateY);
 }
