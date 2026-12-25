@@ -306,11 +306,13 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
     }
 
     try {
-      await git(repo, ['reset', '--hard', snap.head]);
-      await git(repo, ['clean', '-fd', '-e', '.copperhead/runs']);
-      if (snap.stash) {
-        await git(repo, ['stash', 'apply', snap.stash]);
-      }
+      await againIfInterrupted(async () => {
+        await git(repo, ['reset', '--hard', snap.head]);
+        await git(repo, ['clean', '-fd', '-e', '.copperhead/runs']);
+        if (snap.stash) {
+          await git(repo, ['stash', 'apply', snap.stash]);
+        }
+      });
       // The clean above deleted every untracked file; put back the ones that
       // were there before the run. Never fatal: a rollback that restored the
       // tracked state is still better than one that threw halfway.
@@ -354,7 +356,7 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
  * must not be able to block the rollback itself.
  */
 export async function preserveFailedRun(repo: string, runId: string): Promise<string | null> {
-  try {
+  const preserve = async (): Promise<string | null> => {
     if (!(await isDirty(repo))) return null;
     await ensureIgnored(repo, GIT_ADD_EXCLUDES);
     // Never leave the audit trail staged: a staged-but-not-in-HEAD path is
@@ -370,6 +372,9 @@ export async function preserveFailedRun(repo: string, runId: string): Promise<st
     if (!sha) return null;
     await git(repo, ['stash', 'store', '-m', `copperhead failed run ${runId}`, sha]);
     return sha;
+  };
+  try {
+    return await againIfInterrupted(preserve);
   } catch {
     return null;
   }
@@ -506,6 +511,24 @@ export async function commitAll(repo: string, message: string): Promise<string> 
   return git(repo, ['rev-parse', 'HEAD']);
 }
 
+const killedByInterrupt = (err: unknown): boolean => {
+  const { signal } = err as { signal?: string };
+  return signal === 'SIGINT' || signal === 'SIGTERM';
+};
+
+/**
+ * Runs a rollback step again when Ctrl+C killed its git: in a run that failed on
+ * its own, the first press lands on the rollback. A second one ends the process.
+ */
+async function againIfInterrupted<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (err) {
+    if (!killedByInterrupt(err)) throw err;
+    return step();
+  }
+}
+
 /**
  * commitAll for a run that may no longer be rolled back by an interrupt. A
  * terminal sends Ctrl+C to git as well as to us, so a commit killed that way is
@@ -515,8 +538,7 @@ export async function commitAllThroughInterrupt(repo: string, message: string, b
   try {
     return await commitAll(repo, message);
   } catch (err) {
-    const { signal } = err as { signal?: string };
-    if (signal !== 'SIGINT' && signal !== 'SIGTERM') throw err;
+    if (!killedByInterrupt(err)) throw err;
     const head = await git(repo, ['rev-parse', 'HEAD']);
     if (head !== before && !(await isDirty(repo))) return head;
     return commitAll(repo, message);

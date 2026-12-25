@@ -360,3 +360,37 @@ describe('SIGTERM in the shell during a run', () => {
     expect((await done).exitCode).toBe(143);
   }, 15_000);
 });
+
+describe('ctrl+c reaching the rollback of a run that failed on its own', () => {
+  /** A `git` on PATH that dies of SIGINT, as a terminal's Ctrl+C would kill it, the first time `match` is run. */
+  async function interruptingGit(match: string, fn: () => Promise<void>): Promise<void> {
+    const bin = await mkdtemp(path.join(tmpdir(), 'copperhead-git-'));
+    const real = (await execa('which', ['git'])).stdout;
+    const fake = path.join(bin, 'git');
+    await writeFile(
+      fake,
+      `#!/bin/sh\ncase "$*" in "${match}"*) [ -f "${bin}/hit" ] || { touch "${bin}/hit"; kill -INT $$; } ;; esac\nexec "${real}" "$@"\n`,
+    );
+    await chmod(fake, 0o755);
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+    try {
+      await fn();
+      expect(existsSync(path.join(bin, 'hit'))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  }
+  const broken = (): Promise<Turn> => Promise.reject(new Error('boom'));
+
+  it.each(['stash create', 'reset --hard'])('still preserves the work and restores the tree (git %s killed)', async (match) => {
+    await repoWith(async (repo) => {
+      await interruptingGit(match, async () => {
+        const res = await run(repo, script(unlock, write, broken), new AbortController().signal);
+        expect(res.exitPath).toBe('provider-error');
+      });
+      expect(await status(repo)).toBe('');
+      expect(await stashes(repo)).toContain('copperhead failed run');
+    });
+  }, 60_000);
+});
