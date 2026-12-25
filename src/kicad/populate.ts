@@ -136,7 +136,8 @@ interface Edit {
 
 const applyEdits = (text: string, edits: Edit[]): string => {
   let out = text;
-  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  // at one offset the replacement applies first, so an insertion there lands before it
+  for (const e of edits.sort((a, b) => b.start - a.start || b.end - a.end)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   return out;
 };
 

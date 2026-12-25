@@ -259,7 +259,7 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(once).toContain('(property "Value" "VAL" (at 0 -2 0) (layer "B.Fab")');
     expect(once).toContain('(fp_text user "NOTE" (at 1 -3 0) (layer "Cmts.User")');
     expect(once).toContain('(fp_text user "KO" (at 0 -2 0) (layer "B.SilkS" knockout)');
-    expect(once).toContain('(fp_text_box "BOX" (start -2 1) (end 2 -3) (layer "B.SilkS")');
+    expect(once).toContain('(fp_text_box "BOX" (start -2 1) (end 2 -3) (angle 180) (layer "B.SilkS")');
     expect(once).toContain('(angle 180)');
     expect(once).toContain('(fp_text_box "ROT" (pts (xy -2 1) (xy 1 3) (xy 3 1) (xy 0 -1)) (angle 135) (layer "B.SilkS")');
     expect(once).toContain('(fp_line (start -1 -2) (end 1 3) (stroke (width 0.12)) (layer "B.SilkS"))');
