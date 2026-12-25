@@ -11,7 +11,7 @@ Parts of the back side already work: routing uses both copper layers, and the PC
 ## What Changes
 
 - **Optional `side` on `move_footprint`.** `side: "front" | "back"` flips the part when it names the other side; omitted keeps the current side. The flip happens before the move, so `rotation` is the final footprint rotation.
-- **A deterministic flip writer** in `src/kicad/populate.ts`. It mirrors the part the way KiCad's own left-right flip does, using anchored splices only: every `F.*` layer becomes its `B.*` match and the reverse on the footprint, pad layer lists, graphics, text and zones; pad and graphic positions mirror; pad and text angles become `180 - angle`; text on a back layer gains `(justify mirror)`. A flip followed by a flip back restores the board bytes.
+- **A deterministic flip writer** in `src/kicad/populate.ts`. It mirrors the part the way KiCad's own left-right flip does, using anchored splices only: every `F.*` layer becomes its `B.*` match and the reverse on the footprint, pad layer lists, graphics, text and zones; pad and graphic positions mirror; pad and text angles become `180 - angle`; text on a copper or side layer toggles `(justify mirror)`. A flip followed by a flip back restores the board bytes.
 - **Stage-5 prompt guidance.** The layout stage learns that a part may go on the back with `move_footprint`, for example a decoupling cap under an IC on a two-layer board.
 - **Tests.** Flip a fixture part, confirm DRC stays clean and the pcb-ir importer reads it as `back`, confirm flip-twice byte identity, and compare the result with a KiCad-flipped board where practical.
 

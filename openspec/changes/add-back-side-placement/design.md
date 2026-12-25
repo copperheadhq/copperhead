@@ -15,7 +15,8 @@ The transform, verified against KiCad 10.0.8 `pcbnew` on the fixture:
 - stored pad angle `A' = (180 - A) mod 360`;
 - stored text angle `A' = 180 - A`, kept in the input's half-turn (D5);
 - `F.*` <-> `B.*` on the footprint, pad layer lists, graphics, text and zones;
-- text on a back layer gains `(justify mirror)`.
+- text on a copper or side layer toggles `(justify mirror)`;
+- `(layers ...)` lists on graphics and pad tenting change sides too.
 
 Pad `rect_delta` and drill `offset` y values negate. Pad chamfer corners use KiCad's top-bottom mapping (`top_left` <-> `bottom_left`, `top_right` <-> `bottom_right`), which is what KiCad writes because the corners live in the pad's own frame. Custom-pad primitives mirror their points. Footprint zones are stored in board coordinates, so their points mirror about the footprint origin (`x -> 2*px - x`), and so does a footprint `(point ...)`, which is stored the same way. The `(model ...)` block is unchanged.
 
@@ -46,13 +47,13 @@ KiCad stores a text angle in a half-turn: `0..180` on a canonical board. Flippin
 
 For keep-upright text at an angle in `(0, 180]`, KiCad's `180 - angle` flip crosses the half turn, so it also swaps left with right and top with bottom in `justify`; the writer does the same. Text unlocked from keep-upright (`(unlocked yes)`, or a trailing `unlocked` in its `at`) is drawn at its stored angle, so it takes `360 - angle` and keeps its justification. A negative angle stays negative.
 
-## D6. Text mirroring follows the new layer
+## D6. Text mirroring toggles
 
-`(justify mirror)` is added only when the new layer is a `B.*` layer. A user-layer text (`Cmts.User`) mirrors its position but keeps its justification, as KiCad does. A hidden property on `F.Fab` becomes `B.Fab` and gains the mirror token, matching KiCad's own flip.
+KiCad's flip toggles the mirror flag of every text on a copper or side layer, so the writer does the same: canonical front text gains `(justify mirror)` on the back, and text written with the opposite flag keeps the opposite flag, which also restores its bytes on the flip back. A user-layer text (`Cmts.User`) mirrors its position but keeps its justification.
 
 ## D7. Refuse what the writer cannot flip
 
-KiCad's flip swaps the per-layer copper of a `padstack` and moves a footprint `dimension` to the other side. Both are rare in the stock library, so the writer refuses such a footprint, and `move_footprint` reports it as not moved, instead of writing a part that no longer matches its library.
+KiCad's flip swaps the per-layer copper of a `padstack` and moves a footprint `dimension` to the other side. Both are rare in the stock library, so the writer refuses such a footprint, and `move_footprint` reports it as not moved, instead of writing a part that no longer matches its library. Images, barcodes and tables are refused for the same reason. So is a footprint that uses `In*.Cu` on a board with inner copper layers, since the matching layer depends on the stackup.
 
 ## Risks
 

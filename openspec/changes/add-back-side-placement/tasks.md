@@ -11,10 +11,11 @@
 - [x] 2.1 Extract the footprint lookup shared by `moveFootprint` and the new writer; keep the existing error messages.
 - [x] 2.2 `footprintSide(boardText, ref)` reads the footprint's `(layer ...)` and returns `front` or `back`, refusing a footprint with no copper side.
 - [x] 2.3 `flipFootprint(boardText, ref)` mirrors the part left-right with anchored splices: footprint layer and rotation, pad `at`/`layers`/`rect_delta`/`offset`/`chamfer`/primitives, property and `fp_text` `at`/`layer`/`effects`, `fp_line`/`fp_rect`/`fp_circle`/`fp_arc`/`fp_poly`, and footprint zones in board coordinates.
-- [x] 2.4 Text on a `B.*` layer gains `(justify mirror)`; flipping back removes the token, the empty justify list, or the effects block the writer added.
+- [x] 2.4 Side-layer text toggles `(justify mirror)`; removing it drops the token, the empty justify list, or the effects block the writer added.
 - [x] 2.5 Unit tests: fixture flip, flip-twice byte identity, synthetic graphics/custom pads/chamfers/text/zone, text with existing justify and no effects.
 
 - [x] 2.6 Match KiCad's flip of unlocked and justified text, keep the sign of a negative angle, give an added effects block the 1.27 mm font, and refuse padstacks and dimensions, with tests for each.
+- [x] 2.7 Flip plural graphic layer lists, pad tenting and text-box angle order as KiCad does; refuse images, barcodes, tables and inner-layer use on multi-layer boards.
 
 ## 3. Tool (`src/capabilities/handlers.ts`)
 
