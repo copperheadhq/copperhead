@@ -1154,30 +1154,26 @@ function swapJustify(text: string): string {
 }
 
 /**
- * Set or clear `(justify mirror)` on a side-specific text so `B.*` text is
- * mirrored and `F.*` text is not. Text on a user layer (`Cmts.User`) keeps
- * its justification. The add/remove pair is its own inverse on the bytes.
+ * Toggle `(justify mirror)` on a side-specific text, as KiCad's flip does. Text
+ * on a user layer (`Cmts.User`) keeps its justification. The add/remove pair is
+ * its own inverse on the bytes.
  */
-function setMirror(text: string, mirror: boolean): string {
+function toggleMirror(text: string): string {
   const kids = childSpans(text, text.indexOf('('));
   const effects = kids.find((k) => k.tag === 'effects');
   if (!effects) {
-    if (!mirror) return text;
     const m = /\n([ \t]*)\)$/.exec(text);
     if (m) return applyEdits(text, [{ start: m.index, end: m.index, text: `\n${m[1]}\t${MIRRORED_EFFECTS}` }]);
     return `${text.slice(0, -1)} ${MIRRORED_EFFECTS})`;
   }
   const ekids = childSpans(text, effects.start);
   const justify = ekids.find((k) => k.tag === 'justify');
-  if (!justify) return mirror ? applyEdits(text, [insertChildEdit(text, effects.end, '(justify mirror)')]) : text;
+  if (!justify) return applyEdits(text, [insertChildEdit(text, effects.end, '(justify mirror)')]);
   const jt = text.slice(justify.start, justify.end);
-  const hasMirror = /\bmirror\b/.test(jt);
-  if (mirror) {
-    if (hasMirror) return text;
+  if (!/\bmirror\b/.test(jt)) {
     const inner = jt.slice(1, -1).trim();
     return applyEdits(text, [{ start: justify.start, end: justify.end, text: `(${inner === 'justify' ? 'justify mirror' : `${inner} mirror`})` }]);
   }
-  if (!hasMirror) return text;
   const rest = jt.slice(1, -1).trim().split(/\s+/).filter((t) => t && t !== 'justify' && t !== 'mirror');
   if (rest.length) return applyEdits(text, [{ start: justify.start, end: justify.end, text: `(justify ${rest.join(' ')})` }]);
   // the justify held only `mirror`: drop it, and the effects block if it is now
@@ -1217,19 +1213,20 @@ function flipTextLike(text: string): string {
     }
   }
   const layer = kids.find((k) => k.tag === 'layer');
-  let mirrorTarget: boolean | null = null;
+  let sideText = false;
   if (layer) {
     const lt = text.slice(layer.start, layer.end);
     const name = readLayerName(lt);
     if (name) {
       const nextLayer = flipLayer(name);
-      if (isSideLayer(nextLayer)) mirrorTarget = nextLayer.startsWith('B.');
+      // inner copper text is mirrored by KiCad's flip too, though it keeps its layer
+      sideText = isSideLayer(nextLayer) || /^In\d+\.Cu$/.test(nextLayer);
       edits.push({ start: layer.start, end: layer.end, text: swapLayer(lt) });
     }
   }
   let out = applyEdits(text, edits);
   if (swap) out = swapJustify(out);
-  return mirrorTarget === null ? out : setMirror(out, mirrorTarget);
+  return sideText ? toggleMirror(out) : out;
 }
 
 /** Mirror a footprint's own zone, whose points are in board coordinates. */
@@ -1259,7 +1256,7 @@ export function footprintSide(boardText: string, ref: string): 'front' | 'back' 
  * reverse on the footprint, pad layer lists, graphics, text and zones; child
  * local positions mirror in y; pad angles become `180 - angle`; text angles
  * become `180 - angle` in the input's half turn (`360 - angle` for unlocked
- * text) and gain `(justify mirror)`, and upright text turned past the half turn
+ * text) and toggle `(justify mirror)`, and upright text turned past the half turn
  * swaps its justification;
  * footprint zones and points mirror about the footprint origin in board coordinates.
  * Pad chamfers, shape offsets, custom primitives and the footprint rotation

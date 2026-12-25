@@ -178,7 +178,7 @@ describe('footprintSide and flipFootprint (#544)', () => {
     expect(flipFootprint(once, 'R7')).toBe(board);
   });
 
-  it('aligns (justify mirror) with the destination layer instead of inverting mismatched inputs', () => {
+  it('toggles (justify mirror) on side-layer text as KiCad does, restoring mismatched inputs', () => {
     const frontWithMirror = `(kicad_pcb
 \t(footprint "Test:Part"
 \t\t(layer "F.Cu")
@@ -190,7 +190,8 @@ describe('footprintSide and flipFootprint (#544)', () => {
 )\n`;
     const flippedToBack = flipFootprint(frontWithMirror, 'R1');
     expect(flippedToBack).toContain('(layer "B.SilkS")');
-    expect(flippedToBack).toContain('(justify mirror)');
+    expect(flippedToBack).not.toContain('mirror');
+    expect(flipFootprint(flippedToBack, 'R1')).toBe(frontWithMirror);
 
     const backWithoutMirror = `(kicad_pcb
 \t(footprint "Test:Part"
@@ -203,7 +204,8 @@ describe('footprintSide and flipFootprint (#544)', () => {
 )\n`;
     const flippedToFront = flipFootprint(backWithoutMirror, 'R1');
     expect(flippedToFront).toContain('(layer "F.SilkS")');
-    expect(flippedToFront).not.toContain('mirror');
+    expect(flippedToFront).toContain('(justify mirror)');
+    expect(flipFootprint(flippedToFront, 'R1')).toBe(backWithoutMirror);
   });
 
   it('mirrors graphics, custom pads, chamfers, text variants, and board-coordinate zones', () => {
