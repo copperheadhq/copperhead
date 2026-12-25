@@ -42,6 +42,7 @@ Re-running `init` SHALL exit 0 and change no hand-edited file; with modified doc
 #### Scenario: Doc table missing (AC-2.6)
 - **WHEN** the schematic has symbols and `BOM.md` or `PINOUT.md` is not in the configured docs directory
 - **THEN** the drift check fails and names the missing path
+- **AND** `export bom` still works when only `PINOUT.md` is missing
 
 #### Scenario: Clean state
 - **WHEN** docs and schematic agree
