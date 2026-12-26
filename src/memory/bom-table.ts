@@ -281,7 +281,7 @@ export interface TableRow {
   export const OFF_BOARD_MARKER = '(off-board)';
 
   export function isOffBoardCell(cell: string | undefined): boolean {
-    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === OFF_BOARD_MARKER.replace(/\s/g, '');
+    return (cell ?? '').replace(/[`*_~\s]/g, '').toLowerCase() === OFF_BOARD_MARKER.replace(/\s/g, '');
   }
 
   /**
@@ -292,7 +292,7 @@ export interface TableRow {
   export const NO_PART_MARKER = '(no part)';
 
   export function isNoPartCell(cell: string | undefined): boolean {
-    return (cell ?? '').replace(/[`*\s]/g, '').toLowerCase() === NO_PART_MARKER.replace(/\s/g, '');
+    return (cell ?? '').replace(/[`*_~\s]/g, '').toLowerCase() === NO_PART_MARKER.replace(/\s/g, '');
   }
 
   /**
@@ -341,6 +341,23 @@ export interface TableRow {
   }
 
   /**
+   * A BOM.md cell as the text it shows: code or emphasis that wraps the whole cell
+   * (`R1`, **10k**, __x__, *x*, _x_, ~~x~~, and these inside each other) is dropped, so a
+   * hand- or LLM-formatted table compares equal to the schematic (#663). A marker that
+   * does not wrap the whole cell, or that has a space inside it (`2*3`, `a_b_c`, `* x *`),
+   * is part of the text and stays.
+   */
+  export function plainCell(cell: string): string {
+    let s = cell.trim();
+    for (let i = 0; i < 8; i++) {
+      const m = /^(`+|\*\*|__|~~|\*|_)(\S(?:[^]*\S)?)\1$/.exec(s);
+      if (!m) break;
+      s = m[2]!;
+    }
+    return s;
+  }
+
+  /**
    * A typed BOM.md data row, per the fixed column contract that `init` writes
    * (Refdes | Value | Footprint | MPN | Rationale — see scaffold.ts's
    * `bomTable`). `flags` holds `UNVERIFIED` (the MPN column literally says so),
@@ -383,10 +400,10 @@ export interface TableRow {
       const fpI = col(/^footprint$/i, 2);
       const mpnI = col(/^mpn$/i, 3);
       for (const row of rows) {
-        const refdes = row.cells[refI];
+        const refdes = plainCell(row.cells[refI] ?? '');
         if (!refdes) continue;
-        const value = row.cells[valI];
-        const footprint = row.cells[fpI];
+        const value = plainCell(row.cells[valI] ?? '');
+        const footprint = plainCell(row.cells[fpI] ?? '');
         const mpn = row.cells[mpnI];
         const flags: string[] = [];
         // the flag word anywhere in the cell: the bare placeholder, the
@@ -401,7 +418,7 @@ export interface TableRow {
           footprint: footprint || undefined,
           mpn: mpn || undefined,
           flags,
-          ...(isOffBoardCell(footprint) ? { offBoard: true as const } : {}),
+          ...(isOffBoardCell(row.cells[fpI]) ? { offBoard: true as const } : {}),
           ...(noPart ? { noPart: true as const } : {}),
         });
       }
