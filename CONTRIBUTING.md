@@ -18,6 +18,20 @@ npm run build           # compile to dist/
 
 The offline test suite runs without any credentials. Integration tests that call an LLM are skipped automatically unless an API key environment variable is present, so `npm test` is safe to run anywhere.
 
+## Documentation website
+
+The docs site has its own package and lockfile under `docs/`. Installing the
+CLI dependencies at the repository root does not install the docs dependencies.
+The site requires Node.js 22.12 or newer and npm 10.8.2 or newer.
+
+From the repository root:
+
+```bash
+npm --prefix docs ci
+npm run docs:dev     # local preview while editing
+npm run docs:build   # check the production build
+```
+
 ## Manual testing
 
 For exercising the CLI by hand against a real repository, see [manual-tests/README.md](manual-tests/README.md). It provides two sandbox variants: `create` (full pipeline from a product brief) and `edit` (`init`, `check`, and the `do` loop on an existing KiCad project).
