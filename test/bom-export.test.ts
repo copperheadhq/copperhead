@@ -99,6 +99,29 @@ describe('quantity arithmetic (supplier-bom-export)', () => {
 describe('supplier format emitters (golden, supplier-bom-export)', () => {
   const rows = parseBom(FIXTURE_BOM);
 
+  it('ignores supporting designators and resolves Refdes even after a Reference column', () => {
+    const md = [
+      '| Reference | Refdes | MPN |', '|---|---|---|', '| note | U1 | ABC |', '',
+      '| Designator | MPN |', '|---|---|', '| U99 | ABC |',
+    ].join('\n');
+    expect(parseBom(md).map((row) => row.refdes)).toEqual(['U1']);
+  });
+
+  it.each(['digikey', 'mouser', 'jlcpcb'] as const)('rejects duplicate placements for %s', (supplier) => {
+    const duplicate = parseBom(FIXTURE_BOM + '\n' + FIXTURE_BOM);
+    expect(() => buildExport(duplicate, supplier, { boards: 10, spares: 0, includeUnverified: false }))
+      .toThrow(/Duplicate reference R1/);
+  });
+
+  it.each(['digikey', 'mouser'] as const)('preserves manufacturers sharing an MPN for %s', (supplier) => {
+    const parts = parseBom([
+      '| Refdes | MPN | Manufacturer |', '|---|---|---|',
+      '| U1 | NE555 | Maker A |', '| U2 | NE555 | Maker B |', '| U3 | NE555 | Maker A |',
+    ].join('\n'));
+    const { csv } = buildExport(parts, supplier, { boards: 10, spares: 0, includeUnverified: false });
+    expect(csv.trim().split('\n').slice(1)).toEqual(['NE555,Maker A,20,"U1,U3"', 'NE555,Maker B,10,U2']);
+  });
+
   it('JLCPCB assembly CSV: Comment/Designator/Footprint/LCSC, verified rows only', () => {
     const { csv } = buildExport(rows, 'jlcpcb', { boards: 1, spares: 10, includeUnverified: false });
     expect(csv).toBe(
