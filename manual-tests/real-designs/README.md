@@ -23,6 +23,12 @@ The corpus defaults to `/usr/share/kicad/demos`, which ships with KiCad and hold
 
 Requires `kicad-cli`. PNG rendering additionally needs ImageMagick `convert` and is best effort: some of the larger sheets defeat its default resource limits, and when that happens the schematic and netlists are still written, with a note in the output.
 
+## Comparing scores
+
+Run `npm run scoresheets -- path/to/project another.kicad_sch` to compare wiring style and composite scores. A project directory uses the root sheet named by its `.kicad_pro`. For several projects, the one named after the directory wins. Without a project file, the directory name or a single schematic identifies the root. Pass a sheet directly to resolve an ambiguity or score a child on purpose.
+
+Missing or ambiguous roots get an error row. The other inputs still run, and the command exits with status 1 if a row failed.
+
 ## What each project leaves behind
 
 ```
