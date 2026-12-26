@@ -1,6 +1,7 @@
 import type { Bounds } from '../sexp.js';
 import { knum, CAPTION_SIZE, type PlacementModel, type EmitSymbol, type EmitLabel, type LabelShape } from '../emit.js';
 import { strokeTextExtent, strokeTextHeight, wrapTwoLines } from '../strokefont.js';
+import { packGroups } from './packing.js';
 import { powerSymbolSource, pwrFlagSource, type ResolvedSymbol, type DraftPin } from './symsource.js';
 import type { SchematicIntent, IntentNet, IntentPart, ValidatedIntent } from './ir.js';
 
@@ -232,6 +233,29 @@ const FRAME = 10;
 const TITLE_STRIP = 34;
 /** The title block's width along the bottom edge, as the checker measures it. */
 const TITLE_BLOCK_W = 110;
+
+/** Round the usable frame inwards before packing. Return absolute grid
+ * positions in mm, centred as far as the title block allows. */
+function packOnPaper(paper: { w: number; h: number }, boxes: { w: number; h: number }[]) {
+  const origin = ceilU(FRAME);
+  const limit = (edge: number): number => Math.floor((edge - FRAME) / U) - origin;
+  const w = limit(paper.w);
+  const h = limit(paper.h);
+  const cornerX = limit(paper.w - TITLE_BLOCK_W);
+  const cornerY = limit(paper.h - TITLE_STRIP);
+  const points = packGroups(boxes, { w, h, cornerX, cornerY }, BOX_LINE_GAP);
+  if (!points) return null;
+
+  const right = points.map((p, i) => p.x + boxes[i]!.w);
+  const bottom = points.map((p, i) => p.y + boxes[i]!.h);
+  // A tall layout starts at the top and can only slide as far right
+  // as the boxes beside the title block allow.
+  const beside = right.filter((_, i) => bottom[i]! > cornerY);
+  const dx = Math.min(Math.floor((w - Math.max(...right)) / 2), cornerX - Math.max(...beside));
+  const dy = Math.max(0, Math.floor((cornerY - Math.max(...bottom)) / 2));
+  return points.map(({ x, y }) => ({ x: grid(origin + dx + x), y: grid(origin + dy + y) }));
+}
+
 /** Max pin-to-pin gap, grid units, for chaining a passive bank on one trunk
  * (#233): wide enough for two-pin parts sitting in adjacent COLUMNS (cell
  * width plus the channel, ~23 units), tight enough that a trunk never spans
@@ -274,6 +298,8 @@ export interface SchematicDraftReport {
     inkUtilization: number;
     compaction: 'not-needed' | 'compacted' | 'banded' | 'failed' | 'pinned' | 'overflow';
     misses: string[];
+    /** True when the final layout uses the measured 2D packing fallback. */
+    packed?: true;
     /** The squeeze: cells re-sized from what they drew, round by round. */
     squeeze?: { rounds: number; boxAreaBefore: number; boxAreaAfter: number };
     /**
@@ -1102,7 +1128,7 @@ export function draftSchematicPlacement(validated: ValidatedIntent, projectName:
     (d.report.mergedNets.length ? 4 : 0) + (d.report.labelOverlapBudgetExceeded ? 2 : 0) + (d.report.notes.some((n) => /still wrong/.test(n)) ? 1 : 0);
   // and no more refused placements than the unturned draft: the trials were
   // held to it on one pass each, the full fit is held to it too
-  if (gates(final) > gates(fitted) || paperIdx(final) > paperIdx(fitted) || refusals(final) > refusals(fitted) || !better(fs, fb)) {
+  if (losesAlignment(final.report, fitted.report) || gates(final) > gates(fitted) || paperIdx(final) > paperIdx(fitted) || refusals(final) > refusals(fitted) || !better(fs, fb)) {
     trace(`placement search: the full fit of ${flips.size} orientation(s) is no better (${fs.overlaps}/${fs.crossings}/${fs.length.toFixed(0)} against ${fb.overlaps}/${fb.crossings}/${fb.length.toFixed(0)}); kept as drafted`);
     return fitted;
   }
@@ -1276,6 +1302,14 @@ function wireCrossings(model: PlacementModel): { x: number; y: number }[] {
   return out;
 }
 
+// Keep a working aligned wrap when an orientation or measurement trial
+// would need the 2D fallback to fit the very same paper.
+function losesAlignment(trial: SchematicDraftReport, current: SchematicDraftReport): boolean {
+  return trial.paper === current.paper && !!trial.sheetFit.packed && !current.sheetFit.packed &&
+    !current.mergedNets.length && !current.labelOverlapBudgetExceeded &&
+    current.sheetFit.compaction !== 'overflow' && !current.notes.some((n) => /still wrong/.test(n));
+}
+
 function draftFitted(validated: ValidatedIntent, projectName: string, today: string, flips: ReadonlyMap<string, Orient>, labelled: ReadonlySet<string> = new Set()): { model: PlacementModel; report: SchematicDraftReport } {
   const reserves = new Map<string, { left: number; right: number }>();
   let frameSlack = 0;
@@ -1361,7 +1395,9 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
         trace(`group boxes "${a.name}" and "${b.name}" overlap by ${ox.toFixed(2)} mm; "${right.name}" reserves ${r.left.toFixed(2)} mm more on its left and the sheet is drafted again`);
       }
     }
-    if (widened && retries < 3) {
+    // A severe overflow can consume the entire next height budget. Keep
+    // this miss (or advance the paper) instead of re-tiling a negative frame.
+    if (widened && retries < 3 && (!paper || paper.h - 2 * FRAME - TITLE_STRIP - frameSlack >= U)) {
       retries++;
       continue; // the same cells, re-tiled: not a squeeze round
     }
@@ -1386,7 +1422,7 @@ function draftFitted(validated: ValidatedIntent, projectName: string, today: str
     // a round whose boxes still overlap or cross the frame after three
     // re-tilings is not a sheet to keep; nor one that lost a hung part, or
     // needs a larger sheet, or shrank by less than three percent
-    const passes = !widened && report.mergedNets.length === 0 && !report.labelOverlapBudgetExceeded;
+    const passes = !widened && report.mergedNets.length === 0 && !report.labelOverlapBudgetExceeded && (!best || !losesAlignment(report, best.report));
     if (widened) report.notes.push(`group boxes still wrong after ${retries} re-tilings (${stillWrong.join('; ')}); the sheet is drawn as it stands`);
     retries = 0;
     reserves.clear();
@@ -4164,6 +4200,7 @@ function draftOnce(
   /** Closest miss per sheet a budgeted attempt could not fit, for the notes. */
   const budgetMisses: string[] = [];
   const tryPaperBudgeted = (p: (typeof PAPERS)[number]): { fit: SheetFit; bands: Map<string, number> } | null => {
+    if (usableH(p) < U) return null;
     let best: { w: number; h: number } | null = null;
     // finer fractions re-row a tall group's columns until the groups are
     // short enough for two or three rows of them to stack on the sheet
@@ -4188,6 +4225,7 @@ function draftOnce(
     return null;
   };
 
+  const layoutNotes: string[] = [];
   let compaction: SchematicDraftReport['sheetFit']['compaction'] = hinted ? 'pinned' : 'not-needed';
   let bands = placeAllGroups(Infinity);
   let fit = bestFit();
@@ -4214,7 +4252,7 @@ function draftOnce(
       const largest = candidates[candidates.length - 1]!;
       bands = placeAllGroups(Math.floor(usableW(largest) / U), Math.floor(usableH(largest) / U));
       fit = { paper: largest, wrap: groupRects.length > 1 ? wrapTo(usableW(largest)) : null };
-      notes.push(
+      layoutNotes.push(
         `content does not fit the ${hinted ? 'hinted' : 'largest standard'} sheet (${largest.name}) even with groups and columns wrapped; the drawing will overflow the frame`,
       );
     }
@@ -4253,7 +4291,7 @@ function draftOnce(
         compaction = 'compacted';
         bands = compactedBands;
         fit = compacted;
-        notes.push(
+        layoutNotes.push(
           `sheet compacted: the natural layout fit ${naturalPaper.name} at ${Math.round(naturalUtil * 100)}% utilization; reflowed onto ${fit.paper.name}`,
         );
         for (const [g, n] of bands) {
@@ -4263,7 +4301,7 @@ function draftOnce(
         // nothing smaller holds the reflowed content: say so, with how far
         // each sheet missed, then restore the natural placement byte for byte
         compaction = 'failed';
-        notes.push(
+        layoutNotes.push(
           `sheet not compacted: the natural layout fits ${naturalPaper.name} at ${Math.round(naturalUtil * 100)}% utilization, but no smaller sheet holds the reflowed content (${budgetMisses.join('; ')})`,
         );
         bands = placeAllGroups(Infinity);
@@ -4275,15 +4313,15 @@ function draftOnce(
     const wrap = fit.wrap;
     if (wrap.kind === 'columns') {
       const cols = new Set(wrap.deltas.map((d, i) => Math.round((groupRects[i]!.x1 + d.dx) / U))).size;
-      notes.push(`groups wrapped onto ${cols} columns to fit the sheet (declared order runs down each column)`);
+      layoutNotes.push(`groups wrapped onto ${cols} columns to fit the sheet (declared order runs down each column)`);
     } else if (wrap.kind === 'masonry') {
       const cols = new Set(wrap.deltas.map((d, i) => Math.round((groupRects[i]!.x1 + d.dx) / U))).size;
-      notes.push(`groups laid in ${cols} columns to fit the sheet (declared order runs along the rows; each column stacks its own groups)`);
+      layoutNotes.push(`groups laid in ${cols} columns to fit the sheet (declared order runs along the rows; each column stacks its own groups)`);
     } else {
       // rows, like columns above, are counted by where their boxes land, not
       // by the shift each took to get there (every group starts elsewhere)
       const rows = new Set(wrap.deltas.map((d, i) => Math.round((groupRects[i]!.y1 + d.dy) / U))).size;
-      if (rows > 1) notes.push(`groups wrapped onto ${rows} rows to fit the sheet`);
+      if (rows > 1) layoutNotes.push(`groups wrapped onto ${rows} rows to fit the sheet`);
     }
     groupRects.forEach((r, i) => {
       const d = wrap.deltas[i]!;
@@ -5956,6 +5994,8 @@ function draftOnce(
   // what the wrap was fitted on, to measure how far the text grew each box
   const rectsBeforeText = groupRects.map((r) => ({ name: r.name, x1: r.x1, x2: r.x2, y1: r.y1, y2: r.y2 }));
   const reachOut = new Map<string, Reach>();
+  let place: (r: (typeof groupRects)[number], x: number, y: number) => void;
+  let tight: { w: number; h: number }[];
   // A box drawn from bodies plus a fixed margin cuts through the text its
   // parts carry: with the IC in the leftmost column, its left-facing pin
   // labels ran out through the box edge (EN, BTN_PLAY, SPK_L+ on esp32-amp),
@@ -6196,9 +6236,12 @@ function draftOnce(
           r.x2 -= dx;
         }
       }
+      // Latching to a neighbour is optional. Keep the actual sizes for
+      // packing before stretching any edge to match a row or column.
+      tight = groupRects.map((r) => ({ w: Math.round((r.x2 - r.x1) / U), h: Math.round((r.y2 - r.y1) / U) }));
       const left0 = Math.min(...groupRects.map((r) => r.x1));
       const top0 = Math.min(...groupRects.map((r) => r.y1));
-      const place = (r: (typeof groupRects)[number], x: number, y: number): void => moveGroup(r, snap(x - r.x1), snap(y - r.y1));
+      place = (r, x, y) => moveGroup(r, snap(x - r.x1), snap(y - r.y1));
       // The title-block corner as the sheet pass will see it once it centres
       // the content on the paper: a box reaching into it cannot keep a
       // stretched edge there.
@@ -6441,11 +6484,8 @@ function draftOnce(
   const allY = [...groupRects.map((r) => r.y1), ...groupRects.map((r) => r.y2)];
   const contentW = allX.length ? Math.max(...allX) - Math.min(...allX) : 0;
   const contentH = allY.length ? Math.max(...allY) - Math.min(...allY) : 0;
-  // The sheet was already decided by the wrap-and-band pass above: `fit` names
-  // the smallest candidate the final group rects fit (or the largest, noted,
-  // when nothing holds them). Re-deriving it from content here could only
-  // disagree with the budget the columns were banded to.
-  const paper = fit.paper;
+  let paper = fit.paper;
+  let packed = false;
 
   // offset so content sits centered in the usable area (whitespace balance,
   // design D11), snapped to the grid so origins stay grid-true
@@ -6495,6 +6535,36 @@ function draftOnce(
   // content that fills the sheet's height exactly would otherwise carry the
   // centering pass's 4-unit downward offset into the reserved corner
   dy = clampShift(dy, fullMinY, fullMaxY, FRAME, fit.intoStrip ? paper.h - FRAME : paper.h - FRAME - TITLE_STRIP);
+  // The wrap was chosen on estimated cells. Keep a working layout on
+  // the same paper, but try the measured boxes on every smaller candidate
+  // and rescue a wrap that would overflow after the final sheet shift.
+  if (groupRects.length > 1) {
+    const overflow = compaction === 'overflow' || groupRects.some((r) =>
+      r.x1 + dx < FRAME || r.y1 + dy < FRAME || r.x2 + dx > paper.w - FRAME || r.y2 + dy > paper.h - FRAME ||
+      (r.x2 + dx > paper.w - FRAME - TITLE_BLOCK_W && r.y2 + dy > paper.h - FRAME - TITLE_STRIP));
+    for (const p of candidates) {
+      if (p === paper && !overflow) break;
+      const positions = packOnPaper(p, tight);
+      if (positions) {
+        positions.forEach(({ x, y }, i) => {
+          const r = groupRects[i]!;
+          place(r, x, y);
+          r.x2 = r.x1 + grid(tight[i]!.w);
+          r.y2 = r.y1 + grid(tight[i]!.h);
+        });
+        dx = dy = 0; // packOnPaper has already centred the groups
+        packed = true;
+        paper = p;
+        compaction = hinted ? 'pinned' : 'compacted';
+        layoutNotes.length = 0;
+        layoutNotes.push(`${hinted ? '' : 'sheet compacted: '}groups packed in 2D on ${paper.name} using measured boxes`);
+        budgetMisses.length = 0;
+        break;
+      }
+      if (p === paper) break;
+    }
+  }
+  notes.push(...layoutNotes);
   const shift = <T extends { x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }>(o: T): T => {
     if (o.x !== undefined) o.x += dx;
     if (o.y !== undefined) o.y += dy;
@@ -6603,8 +6673,11 @@ function draftOnce(
     noConnects: noConnects.length,
     sheetFit: {
       paper: paper.name,
-      inkUtilization: [...placed.values()].reduce((a, p) => a + p.cellW * p.cellH * U * U, 0) / (usableW(paper) * usableH(paper)),
+      // Retry slack reserves space while fitting. The paper itself never shrinks.
+      inkUtilization: [...placed.values()].reduce((a, p) => a + p.cellW * p.cellH * U * U, 0) /
+        ((paper.w - 2 * FRAME) * (paper.h - 2 * FRAME - TITLE_STRIP)),
       compaction,
+      ...(packed ? { packed: true } : {}),
       misses: [...budgetMisses],
     },
     paper: paper.name,
