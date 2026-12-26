@@ -1,12 +1,17 @@
 name: PR lint
 
 # Checks that a PR description follows .github/pull_request_template.md, using
-# .github/scripts/pr-lint.mjs.
+# .github/scripts/pr-lint.mjs: the required sections are present and filled in (no template
+# placeholders left), visual evidence is attached when src/ changed, a feature PR describes its
+# architecture, and every invariant line is ticked or marked N/A. It verifies presence, not
+# truth. A reviewer (see the pr-review skill) still confirms the content is honest and the
+# ticked invariants actually hold.
 #
-# Uses pull_request_target so the job holds a writable token and can post its result
-# as a comment on fork PRs (a plain pull_request run gets a read-only token on forks).
-# This is safe here only because the workflow never checks out or runs PR code: the lint
-# script comes from the repository default branch, and the PR body and title arrive as env vars.
+# Uses pull_request_target so the job holds a writable token and can post its result as a
+# comment on fork PRs (a plain pull_request run gets a read-only token on forks). This is safe
+# here only because the workflow never checks out or runs PR code: the lint script comes from
+# the repository default branch, the PR body and title arrive as env vars, and the changed-file
+# list is read from the API as data. Do not check out the PR head.
 on:
   pull_request_target:
     types: [opened, edited, synchronize, reopened, ready_for_review]
@@ -34,6 +39,8 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # A rename lists its old path too, so a file moved out of src/ still counts as a src/ change.
+          # On failure the list is left out and the lint treats the PR as changing src/.
           if ! gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/pr-files.txt"; then
             rm -f "$RUNNER_TEMP/pr-files.txt"
             echo "::warning::Could not list the PR's changed files."
@@ -42,6 +49,7 @@ jobs:
       - name: Check PR description
         id: check
         env:
+          # Passed via env, never interpolated into the script, so a crafted body cannot inject shell.
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_FILES: ${{ runner.temp }}/pr-files.txt

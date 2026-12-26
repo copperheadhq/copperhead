@@ -11,6 +11,7 @@ import { RouteError, RouterUnavailableError } from '../src/routing-engine/errors
 import type { KicadPython, RouterAdapter, RouterAvailability } from '../src/routing-engine/types.js';
 import { footprintSearchDirs } from '../src/kicad/footprints.js';
 import { seededKicadConfig } from './helpers.js';
+import { dsnDifferences } from './dsn-compare.js';
 import { runCheck } from '../src/commands/check.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -75,7 +76,8 @@ describe('routeBoard against KiCad (design D2-D4)', () => {
       expect(reply.fixed).toBe(0);
       const dsn = await readFile(path.join(dir, 'out.dsn'), 'utf8');
       const recorded = await readFile(path.join(FIX, 'placed.dsn'), 'utf8');
-      expect(dsnHash(dsn)).toBe(dsnHash(recorded));
+      // structurally, not by hash: KiCad patch releases redraw their own pad geometry (#627)
+      expect(dsnDifferences(dsn, recorded)).toEqual([]);
       expect(dsn).toMatch(/\(class Power GND VCC[\s\S]*?\(width 500\)\s*\(clearance 300\)/);
     } finally {
       await cleanup();
@@ -461,6 +463,16 @@ describe('runProcess timeout (AC-24.8)', () => {
     const r = await runProcess('sleep', ['30'], { timeoutMs: 300 });
     expect(r.timedOut).toBe(true);
     expect(Date.now() - t0).toBeLessThan(10_000);
+  });
+});
+
+describe('runProcess timeout limit', () => {
+  it('does not stop a program at once when router.timeoutSec is past what a timer can hold', async () => {
+    if (process.platform === 'win32') return;
+    // 3,000,000 s is 3e9 ms: Node's timers hold at most 2^31 - 1, and fire at once past it
+    const r = await runProcess('sleep', ['1'], { timeoutMs: 3_000_000 * 1000 });
+    expect(r.timedOut).toBeUndefined();
+    expect(r.exitCode).toBe(0);
   });
 });
 
