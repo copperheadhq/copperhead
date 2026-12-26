@@ -936,8 +936,16 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       }
       const disposition = commit
         ? `committed ${commit.slice(0, 10)}`
-        : 'changes left uncommitted for review because the working tree started dirty';
-      await transcript.event(commit ? 'run-committed' : 'commit-skipped', { commit, files });
+        : [
+            'Changes left uncommitted for review because the working tree started dirty.',
+            files.length ? `Files touched: ${files.join(', ')}` : '',
+            ctx.changeId ? `OpenSpec change ${ctx.changeId} is still active.` : '',
+            ctx.changeId && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ctx.changeId)
+              ? `After committing, run: openspec archive ${ctx.changeId} --yes`
+              : '',
+          ].filter(Boolean).join(' ');
+      if (commit) await transcript.event('run-committed', { commit, files });
+      else await transcript.event('commit-skipped', { changeId: ctx.changeId, files, commit });
       const runStats = stats('done');
       await transcript.event('run-end', runStats);
       await transcript.writeSummary({

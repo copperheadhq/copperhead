@@ -99,7 +99,7 @@ The ledger state is written into `summary.md`, so an aborted run shows exactly w
 
 For human edits outside the agent: `init` installs a git pre-commit hook that runs `copperhead check` (ERC + DRC + drift + openspec validate + mechanical constraints), so a hand edit that desyncs docs fails at commit time too. Opt-out via `init --no-hooks`; the hook script is a two-liner calling the installed CLI, never a copy of logic.
 
-`docs/CHANGELOG.md` is the design changelog: append-only, one entry per committed run, newest first — the narrative "what changed and why" companion to git history, written for hardware reviewers who won't read diffs of s-expressions.
+`docs/CHANGELOG.md` is the design changelog: append-only, one entry per successful run, newest first — the narrative "what changed and why" companion to git history, written for hardware reviewers who won't read diffs of s-expressions.
 
 ### D14 — `copperhead sync`: verify everything, resolve what's safe, flag what isn't
 

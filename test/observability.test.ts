@@ -175,7 +175,7 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
     }
   });
 
-  it('leaves verified edits for review on a dirty tree, including edits to a partially staged file (#625)', async () => {
+  it.each(['do', 'repl'] as const)('%s preserves partially staged work and reports the open change (#625)', async (command) => {
     const { repo, cleanup } = await tempFixtureRepo();
     const git = async (...args: string[]) => (await execa('git', args, { cwd: repo })).stdout;
     const validate = vi.spyOn(openspec, 'openspecValidate').mockResolvedValue({ ok: true, output: '' });
@@ -216,7 +216,7 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
         finishTurn('done', 'docs updated'),
       ]);
       const lines: string[] = [];
-      const res = await runAgentLoop(loopOpts(repo, provider, lines, { allowDirty: true, maxTurns: 3 }));
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { allowDirty: true, maxTurns: 3, meta: { command } }));
       expect(res.outcome).toBe('success');
       expect(res.commit).toBeNull();
       expect(await git('rev-parse', 'HEAD')).toBe(head);
@@ -227,8 +227,35 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       expect(archive).not.toHaveBeenCalled();
       expect(lines.join('\n')).toContain('left uncommitted');
       expect(lines.join('\n')).not.toContain('will commit');
-      expect((await transcriptEvents(res.transcriptDir)).map((e) => e.type)).toContain('commit-skipped');
-      expect(await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8')).toContain('left uncommitted');
+      const event = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'commit-skipped');
+      expect(event?.data).toMatchObject({ changeId: 'edit-docs', files: ['docs/SPEC.md', 'docs/agent.md'] });
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      for (const output of [lines.at(-1), summary]) {
+        expect(output).toContain('Files touched: docs/SPEC.md, docs/agent.md');
+        expect(output).toContain('OpenSpec change edit-docs is still active');
+        expect(output).toContain('After committing, run: openspec archive edit-docs --yes');
+      }
+
+      if (command === 'repl') {
+        // Exhaust the next turn's budget after editing the same line again.
+        const next = new ScriptedProvider([
+          { text: null, usage, toolCalls: [
+            { id: 'p', name: 'propose_change', args: { id: 'retry-docs', why: 'w', what_changes: '- docs', tasks: '- [ ] edit' } },
+            { id: 'v', name: 'validate_change', args: {} },
+          ] },
+          { text: null, usage, toolCalls: [
+            { id: 'e', name: 'edit_file', args: { path: 'docs/SPEC.md', old_string: 'updated', new_string: 'discard' } },
+          ] },
+        ]);
+        const failed = await runAgentLoop(loopOpts(repo, next, [], { allowDirty: true, maxTurns: 2, meta: { command } }));
+        expect(failed.exitPath).toBe('turn-budget-exhausted');
+        expect(await git('show', 'stash@{0}:docs/SPEC.md')).toBe('discard\nuser draft');
+        expect(await git('write-tree')).toBe(index);
+        expect(await git('rev-parse', 'HEAD')).toBe(head);
+        expect(await readFile(spec, 'utf8')).toBe('updated\nuser draft\n');
+        expect(await readFile(path.join(repo, 'docs/agent.md'), 'utf8')).toBe('agent work\n');
+        expect(await git('status', '--short', 'notes.txt')).toBe('?? notes.txt');
+      }
     } finally {
       validate.mockRestore();
       archive.mockRestore();
@@ -246,7 +273,7 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       await mkdir(path.join(repo, 'docs'));
       if (dirty) {
         await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
-        await writeFile(path.join(repo, 'draft.txt'), 'draft\n');
+        await writeFile(path.join(repo, command === 'create' ? 'docs/SPEC.md' : 'draft.txt'), 'draft\n');
       }
       const provider = new ScriptedProvider([finishTurn('done', 'done')]);
       const res = await runAgentLoop(loopOpts(repo, provider, [], { allowDirty: true, meta: { command } }));

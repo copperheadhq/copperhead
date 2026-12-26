@@ -1,6 +1,6 @@
 /**
  * docs/CHANGELOG.md (SPEC.md user-visible memory): the per-run design
- * changelog, append-only and newest first. One entry per committed run, and
+ * changelog, append-only and newest first. One entry per successful run, and
  * one for the pipeline's routing commit (add-autoroute-stage).
  */
 import { readFile, writeFile } from 'node:fs/promises';
@@ -34,7 +34,7 @@ export async function appendChangelog(
   try {
     text = await readFile(p, 'utf8');
   } catch {
-    text = '# Design changelog\n\nAppend-only, newest first. One entry per committed copperhead run.\n';
+    text = '# Design changelog\n\nAppend-only, newest first. One entry per successful copperhead run.\n';
   }
   // newest first: insert right after the header block (first blank line after content start)
   const lines = text.split('\n');
