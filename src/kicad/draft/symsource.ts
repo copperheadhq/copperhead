@@ -83,31 +83,22 @@ export interface ResolvedSymbol {
   commonUnitPins?: string[];
 }
 
-/** Extract the top-level `(symbol "name" …)` block from library text, verbatim. */
+/** Extract a direct symbol entry from a library or schematic's embedded library, verbatim. */
 export function extractSymbolBlock(libText: string, name: string): string | null {
-  const needle = `(symbol "${name}"`;
-  let idx = -1;
-  // match only top-level entries: preceded by newline + whitespace, depth 1
-  for (let from = 0; ; ) {
-    idx = libText.indexOf(needle, from);
-    if (idx === -1) return null;
-    const lineStart = libText.lastIndexOf('\n', idx) + 1;
-    if (libText.slice(lineStart, idx).trim() === '') break;
-    from = idx + needle.length;
-  }
-  let depth = 0;
-  let inString = false;
-  for (let i = idx; i < libText.length; i++) {
-    const c = libText[i]!;
-    if (inString) {
-      if (c === '\\') i++;
-      else if (c === '"') inString = false;
-    } else if (c === '"') inString = true;
-    else if (c === '(') depth++;
-    else if (c === ')') {
-      depth--;
-      if (depth === 0) return libText.slice(idx, i + 1);
+  const root = /^\s*\(\s*(kicad_symbol_lib|kicad_sch)(?=[\s()])/.exec(libText);
+  if (!root) return null;
+  try {
+    const top = childSpans(libText, root[0].indexOf('('));
+    const embedded = root[1] === 'kicad_sch' ? top.find((span) => span.tag === 'lib_symbols') : undefined;
+    const entries = root[1] === 'kicad_sch' ? (embedded ? childSpans(libText, embedded.start) : []) : top;
+    for (const span of entries) {
+      if (span.tag !== 'symbol') continue;
+      const block = libText.slice(span.start, span.end);
+      const quotedName = /^\(\s*symbol\s+("(?:[^"\\]|\\.)*")/.exec(block)?.[1];
+      if (quotedName && parseSexp(quotedName)[0] === name) return block;
     }
+  } catch {
+    return null; // malformed library or schematic
   }
   return null;
 }
