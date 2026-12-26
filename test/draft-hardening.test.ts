@@ -23,6 +23,33 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SYMLIB = path.join(HERE, 'fixtures', 'symlib');
 const DRAFT_FIXTURE = path.join(HERE, 'fixtures', 'draft');
 
+describe('symbol block extraction', () => {
+  it('resolves a symbol from a compact KiCad library without rewriting its bytes', async () => {
+    const project = await mkdtemp(path.join(tmpdir(), 'copperhead-compact-lib-'));
+    try {
+      const block = '(symbol "R" (property "Value" "R (compact)") (symbol "R_1_1"))';
+      const library = `(kicad_symbol_lib (version 20231120) (generator "test") ${block})`;
+      await writeFile(path.join(project, 'Compact.kicad_sym'), library, 'utf8');
+
+      const source = new SymbolSource(project, [project], false);
+      expect((await source.resolve('Compact:R')).sourceText).toBe(block);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('does not mistake nested unit blocks for library entries', () => {
+    const library = '(kicad_symbol_lib\n (symbol "R"\n  (symbol "R_1_1")\n )\n)';
+    expect(extractSymbolBlock(library, 'R_1_1')).toBeNull();
+  });
+
+  it('finds embedded library symbols, not placed schematic instances', () => {
+    const block = '(symbol "Device:R" (property "Value" "R"))';
+    const sheet = `(kicad_sch (lib_symbols ${block}) (symbol (lib_id "Device:R")))`;
+    expect(extractSymbolBlock(sheet, 'Device:R')).toBe(block);
+  });
+});
+
 describe('derived (extends) symbols', () => {
   /**
    * Stage 4 refused outright when a real part resolved to a derived symbol:
