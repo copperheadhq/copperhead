@@ -108,7 +108,7 @@ decision, rationale, and what it affects. Entries are never rewritten.
 `,
     'CHANGELOG.md': `# Design changelog
 
-Append-only, newest first. One entry per committed copperhead run.
+Append-only, newest first. One entry per successful copperhead run.
 `,
   };
 }

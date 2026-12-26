@@ -16,6 +16,10 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 - **WHEN** the repo has uncommitted changes and `do` or `repl` runs without `--allow-dirty`
 - **THEN** it refuses to start and suggests `--allow-dirty`
 
+#### Scenario: Successful edit on a dirty tree (AC-3.8)
+- **WHEN** `do` or `repl` starts with local changes under `--allow-dirty` and verification passes
+- **THEN** edits remain in the working tree for review, HEAD and the index stay unchanged, and the run skips OpenSpec archive and reports no commit
+
 #### Scenario: Untracked work survives a rollback (AC-3.8)
 - **WHEN** a run started with `--allow-dirty` fails unrecoverably and the tree held untracked, non-ignored files before the run
 - **THEN** the rollback restores those files along with the tracked modifications, and gitignored paths are neither captured nor disturbed
@@ -26,7 +30,7 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 
 #### Scenario: Snapshot restore
 - **WHEN** a run fails unrecoverably
-- **THEN** `git status` is clean and all files are byte-identical to the pre-run state
+- **THEN** the index and working tree match their pre-run state
 
 ### Requirement: Secret hygiene
 API keys SHALL exist only in environment variables; `.env` and `.copperhead/runs/` SHALL be in `.gitignore` from the first commit; transcripts SHALL redact anything matching `sk-[A-Za-z0-9_-]+` at write time.

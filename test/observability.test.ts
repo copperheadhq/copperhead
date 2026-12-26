@@ -7,6 +7,7 @@ import type { ChatOpts, Msg, Provider, Turn } from '../src/agent/types.js';
 import { InteractiveRenderer, makeRenderer, plainRenderer } from '../src/agent/render.js';
 import { isColorEnabled, setColorEnabled, stageLine, toolLine } from '../src/agent/theme.js';
 import { tempFixtureRepo } from './helpers.js';
+import * as openspec from '../src/openspec/cli.js';
 import { parseToolCalls } from '../src/agent/providers/tool-protocol.js';
 import { fromResponsesOutput } from '../src/agent/providers/openai.js';
 
@@ -169,6 +170,115 @@ describe('exit paths and run-end addenda (task 4.6)', () => {
       expect(res.exitPath).toBe('refused');
       const events = await transcriptEvents(res.transcriptDir);
       expect(events.find((e) => e.type === 'run-end')!.data.exitPath).toBe('refused');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each(['do', 'repl'] as const)('%s preserves partially staged work and reports the open change (#625)', async (command) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const git = async (...args: string[]) => (await execa('git', args, { cwd: repo })).stdout;
+    const validate = vi.spyOn(openspec, 'openspecValidate').mockResolvedValue({ ok: true, output: '' });
+    const archive = vi.spyOn(openspec, 'openspecArchive').mockResolvedValue({ ok: true, output: '' });
+    try {
+      await mkdir(path.join(repo, 'openspec'));
+      await writeFile(path.join(repo, 'openspec/config.yaml'), 'schema: spec-driven\n');
+      await mkdir(path.join(repo, 'docs'));
+      const spec = path.join(repo, 'docs/SPEC.md');
+      await writeFile(spec, 'initial\n');
+      await git('add', '-A');
+      await git('commit', '-qm', 'docs');
+      await writeFile(spec, 'staged\n');
+      await git('add', 'docs/SPEC.md');
+      await writeFile(spec, 'staged\nuser draft\n');
+      await writeFile(path.join(repo, 'notes.txt'), 'private\n');
+      const head = await git('rev-parse', 'HEAD');
+      const index = await git('write-tree');
+      const usage = { inputTokens: 10, outputTokens: 5 };
+      const provider = new ScriptedProvider([
+        {
+          text: null,
+          usage,
+          toolCalls: [
+            { id: 'p', name: 'propose_change', args: { id: 'edit-docs', why: 'w', what_changes: '- docs', tasks: '- [ ] edit' } },
+            { id: 'v', name: 'validate_change', args: {} },
+          ],
+        },
+        {
+          text: null,
+          usage,
+          toolCalls: [
+            { id: 'e', name: 'edit_file', args: { path: 'docs/SPEC.md', old_string: 'staged', new_string: 'updated' } },
+            { id: 'w', name: 'write_file', args: { path: 'docs/agent.md', content: 'agent work\n' } },
+            { id: 'd', name: 'check_drift', args: {} },
+          ],
+        },
+        finishTurn('done', 'docs updated'),
+      ]);
+      const lines: string[] = [];
+      const res = await runAgentLoop(loopOpts(repo, provider, lines, { allowDirty: true, maxTurns: 3, meta: { command } }));
+      expect(res.outcome).toBe('success');
+      expect(res.commit).toBeNull();
+      expect(await git('rev-parse', 'HEAD')).toBe(head);
+      expect(await git('write-tree')).toBe(index);
+      expect(await readFile(spec, 'utf8')).toBe('updated\nuser draft\n');
+      expect(await readFile(path.join(repo, 'docs/agent.md'), 'utf8')).toBe('agent work\n');
+      expect(await git('status', '--short', 'notes.txt')).toBe('?? notes.txt');
+      expect(archive).not.toHaveBeenCalled();
+      expect(lines.join('\n')).toContain('left uncommitted');
+      expect(lines.join('\n')).not.toContain('will commit');
+      const event = (await transcriptEvents(res.transcriptDir)).find((e) => e.type === 'commit-skipped');
+      expect(event?.data).toMatchObject({ changeId: 'edit-docs', files: ['docs/SPEC.md', 'docs/agent.md'] });
+      const summary = await readFile(path.join(res.transcriptDir, 'summary.md'), 'utf8');
+      for (const output of [lines.at(-1), summary]) {
+        expect(output).toContain('Files touched: docs/SPEC.md, docs/agent.md');
+        expect(output).toContain('OpenSpec change edit-docs is still active');
+        expect(output).toContain('After committing, run: openspec archive edit-docs --yes');
+      }
+
+      if (command === 'repl') {
+        // Exhaust the next turn's budget after editing the same line again.
+        const next = new ScriptedProvider([
+          { text: null, usage, toolCalls: [
+            { id: 'p', name: 'propose_change', args: { id: 'retry-docs', why: 'w', what_changes: '- docs', tasks: '- [ ] edit' } },
+            { id: 'v', name: 'validate_change', args: {} },
+          ] },
+          { text: null, usage, toolCalls: [
+            { id: 'e', name: 'edit_file', args: { path: 'docs/SPEC.md', old_string: 'updated', new_string: 'discard' } },
+          ] },
+        ]);
+        const failed = await runAgentLoop(loopOpts(repo, next, [], { allowDirty: true, maxTurns: 2, meta: { command } }));
+        expect(failed.exitPath).toBe('turn-budget-exhausted');
+        expect(await git('show', 'stash@{0}:docs/SPEC.md')).toBe('discard\nuser draft');
+        expect(await git('write-tree')).toBe(index);
+        expect(await git('rev-parse', 'HEAD')).toBe(head);
+        expect(await readFile(spec, 'utf8')).toBe('updated\nuser draft\n');
+        expect(await readFile(path.join(repo, 'docs/agent.md'), 'utf8')).toBe('agent work\n');
+        expect(await git('status', '--short', 'notes.txt')).toBe('?? notes.txt');
+      }
+    } finally {
+      validate.mockRestore();
+      archive.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['do', false, true],
+    ['repl', true, false],
+    ['create', true, true],
+  ] as const)('%s with allowDirty and untracked work = %s commits = %s (#625)', async (command, dirty, commits) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await mkdir(path.join(repo, 'docs'));
+      if (dirty) {
+        await execa('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repo });
+        await writeFile(path.join(repo, command === 'create' ? 'docs/SPEC.md' : 'draft.txt'), 'draft\n');
+      }
+      const provider = new ScriptedProvider([finishTurn('done', 'done')]);
+      const res = await runAgentLoop(loopOpts(repo, provider, [], { allowDirty: true, meta: { command } }));
+      expect(res.outcome).toBe('success');
+      expect(Boolean(res.commit)).toBe(commits);
     } finally {
       await cleanup();
     }

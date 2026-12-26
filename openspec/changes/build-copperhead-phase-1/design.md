@@ -51,7 +51,7 @@ Tools are defined once as `{ name, description, jsonSchema, handler }` in `src/a
 
 ### D6 — Run lifecycle: git snapshot, transcript, structured commit
 
-`do` and `repl` refuse a dirty tree unless `--allow-dirty` (whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked, non-ignored files the stash cannot capture, so the rollback's `git clean -fd` cannot destroy them; clean trees snapshot via the current HEAD). Every run writes a JSONL transcript to `.copperhead/runs/<timestamp>/`, with a redaction pass (`sk-[A-Za-z0-9_-]+` and generic bearer-token patterns) applied at write time, not post-hoc (AC-4.1). Success path: single `git commit` with the structured message; failure path: hard restore to snapshot, print transcript path, exit 1.
+`do` and `repl` refuse a dirty tree unless `--allow-dirty` (whose snapshot pairs a `git stash create` object for tracked changes with a tree object for the untracked, non-ignored files the stash cannot capture, so the rollback's `git clean -fd` cannot destroy them; clean trees snapshot via the current HEAD). Every run writes a JSONL transcript to `.copperhead/runs/<timestamp>/`, with a redaction pass (`sk-[A-Za-z0-9_-]+` and generic bearer-token patterns) applied at write time, not post-hoc (AC-4.1). A clean start leads to a structured commit. On a dirty start, `do` and `repl` leave verified edits for review because the user and the agent can edit the same file. Failure restores the snapshot including the index, prints the transcript path and exits 1.
 
 ### D7 — Spec-gating: OpenSpec as subprocess, proposal-as-plan
 
@@ -99,7 +99,7 @@ The ledger state is written into `summary.md`, so an aborted run shows exactly w
 
 For human edits outside the agent: `init` installs a git pre-commit hook that runs `copperhead check` (ERC + DRC + drift + openspec validate + mechanical constraints), so a hand edit that desyncs docs fails at commit time too. Opt-out via `init --no-hooks`; the hook script only finds and calls the installed CLI (from the PATH, else the copperhead that ran `init`), never a copy of logic.
 
-`docs/CHANGELOG.md` is the design changelog: append-only, one entry per committed run, newest first — the narrative "what changed and why" companion to git history, written for hardware reviewers who won't read diffs of s-expressions.
+`docs/CHANGELOG.md` is the design changelog: append-only, one entry per successful run, newest first — the narrative "what changed and why" companion to git history, written for hardware reviewers who won't read diffs of s-expressions.
 
 ### D14 — `copperhead sync`: verify everything, resolve what's safe, flag what isn't
 
