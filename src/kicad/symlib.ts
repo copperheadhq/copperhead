@@ -22,6 +22,7 @@ import { readFile, readdir, access, stat } from 'node:fs/promises';
 import { libraryCache } from './cache.js';
 import path from 'node:path';
 import { parseSexp, children, child, isList, type SexpNode } from './sexp.js';
+import { childSpans } from './spans.js';
 
 /** Numeric-aware, case-insensitive pin-number ordering ("2" < "10", "a1" ~ "A1")
  * shared by every pin-table renderer so orderings never diverge. */
@@ -42,7 +43,17 @@ async function libSymbolNames(file: string): Promise<string[] | null> {
     const hit = symbolNameCache.get(file);
     if (hit && hit.mtimeMs === mtimeMs) return hit.names;
     const text = await readFile(file, 'utf8');
-    const names = [...text.matchAll(/^\s*\(symbol\s+"([^"]+)"/gm)].map((m) => m[1]!);
+    const root = /^\s*\(\s*kicad_symbol_lib(?=[\s()])/.exec(text);
+    if (!root) return null;
+    // Index only direct library entries, regardless of line formatting. Avoid
+    // parsing all pin geometry in the library just to read its symbol names.
+    const names: string[] = [];
+    for (const span of childSpans(text, root[0].indexOf('('))) {
+      if (span.tag !== 'symbol') continue;
+      const quoted = /^\(\s*symbol\s+("(?:[^"\\]|\\.)*")/.exec(text.slice(span.start, span.end))?.[1];
+      const name = quoted ? parseSexp(quoted)[0] : undefined;
+      if (typeof name === 'string' && name) names.push(name);
+    }
     symbolNameCache.set(file, { mtimeMs, names });
     return names;
   } catch {
