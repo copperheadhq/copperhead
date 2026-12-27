@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { damageOf } from '../kicad/damage.js';
 import { child, children, isList, parseSexp, type SexpNode } from '../kicad/sexp.js';
 import { contentHash } from './canonical.js';
 import { compareRefdes } from './diff.js';
@@ -121,9 +122,11 @@ function field(text: string): string {
   return text === '' ? '-' : /\s/.test(text) ? JSON.stringify(text) : text;
 }
 
-export function boardText(source: string): string {
+export function boardText(source: string, file?: string): string {
   const root = parseSexp(source).find((n): n is List => isList(n) && n[0] === 'kicad_pcb');
   if (!root) throw new Error('not a KiCad board: no kicad_pcb root');
+  const damage = damageOf(source);
+  if (damage) throw new Error(`${file ? `${file}: ` : ''}not a KiCad board (${damage})`);
 
   const netNames = new Map<string, string>();
   for (const n of children(root, 'net')) {
@@ -283,5 +286,5 @@ export function boardText(source: string): string {
 }
 
 export async function boardTextOfFile(file: string): Promise<string> {
-  return boardText(await readFile(file, 'utf8'));
+  return boardText(await readFile(file, 'utf8'), file);
 }
