@@ -50,7 +50,7 @@ import { plainRenderer, fmtDuration, fmtTokens, type ProgressRenderer } from './
 import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
 import { markTouched } from '../capabilities/helpers.js';
-import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
+import { gitPreflight, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
 import { openspecArchive } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
@@ -377,6 +377,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     ctx.ledger.add('affects-revisit', `${key} affects ${item}`, key),
   );
   if (reopened.length) {
+    // Reopening deferred constraints updates the persisted registry as well as
+    // the in-memory ledger; include that generated file in the run commit.
+    markTouched(ctx, constraintsRel);
     await transcript.event('deferred-affects-reopened', { reopened });
     log(`re-opened ${reopened.length} deferred constraint revisit obligation(s)`);
   }
@@ -914,7 +917,14 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // (AC-8.6): roll back per the snapshot contract and report commit-failed.
       let commit: string;
       try {
-        commit = await commitAll(repoRoot, commitMsg);
+        // A successful allow-dirty run must not commit the user's starting
+        // index or unrelated worktree changes. The changelog and a clean
+        // .gitignore are this run's bookkeeping; the other paths came through
+        // mutation tools and are recorded in filesTouched.
+        const changelogPath = path.relative(repoRoot, path.join(repoRoot, config.docs, 'CHANGELOG.md'));
+        const commitPaths = [...files, changelogPath];
+        if (!snap.dirtyPaths.includes('.gitignore')) commitPaths.push('.gitignore');
+        commit = await commitAll(repoRoot, commitMsg, { paths: commitPaths, protectPaths: snap.dirtyPaths });
       } catch (err) {
         return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');
       }
@@ -922,10 +932,20 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
         // The verified commit already exists; discarding it because archive
         // housekeeping failed would be the worse trade, so this is a warning.
         try {
+          const beforeArchive = new Set(await changedFiles(repoRoot, commit));
           const arch = await openspecArchive(repoRoot, ctx.changeId);
           await transcript.event('openspec-archive', { changeId: ctx.changeId, ok: arch.ok });
-          if (arch.ok && (await isDirty(repoRoot))) {
-            await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`);
+          if (arch.ok) {
+            const afterArchive = await changedFiles(repoRoot, commit);
+            const archivePaths = afterArchive.filter((f) => !beforeArchive.has(f));
+            if (archivePaths.length) {
+              await commitAll(repoRoot, `copperhead: archive change ${ctx.changeId}`, {
+                paths: archivePaths,
+                protectPaths: snap.dirtyPaths,
+              });
+            } else if (afterArchive.length) {
+              log('warning: OpenSpec archive changes overlap paths that were already dirty before the run; leaving them uncommitted');
+            }
           }
         } catch (err) {
           const message = (err as Error).message;

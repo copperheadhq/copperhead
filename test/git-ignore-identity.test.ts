@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
-import { commitAll, commitIdentityProblem, gitPreflight } from '../src/util/git.js';
+import { commitAll, commitIdentityProblem, gitPreflight, snapshot } from '../src/util/git.js';
 import { runInit } from '../src/memory/scaffold.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -95,6 +95,91 @@ describe('stage commits leave the run logs and .env out (bug 3)', () => {
       expect(ignore).toEqual(expect.arrayContaining(['.copperhead/runs/', '.env']));
       const again = await runInit({ repoRoot: repo, installHooks: false });
       expect(again.created.some((f) => f.startsWith('.gitignore'))).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('do commits isolate pre-existing user work (#625)', () => {
+  it('commits only run paths and preserves the user index, modified files, and untracked files', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const staged = path.join(repo, 'user-wip.txt');
+      await writeFile(staged, 'staged user version\n', 'utf8');
+      await execa('git', ['add', '--', 'user-wip.txt'], { cwd: repo });
+      await writeFile(staged, 'staged user version\nunstaged follow-up\n', 'utf8');
+      await writeFile(path.join(repo, 'my-notes.txt'), 'untracked user note\n', 'utf8');
+
+      const snap = await snapshot(repo);
+      expect(snap.dirtyPaths).toEqual(expect.arrayContaining(['user-wip.txt', 'my-notes.txt']));
+
+      await writeFile(path.join(repo, 'run-output.md'), 'authored by this run\n', 'utf8');
+      const commit = await commitAll(repo, 'copperhead: scoped run', {
+        paths: ['run-output.md', '.gitignore'],
+        protectPaths: snap.dirtyPaths,
+      });
+
+      const committed = (
+        await execa('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', commit], { cwd: repo })
+      ).stdout.split('\n').filter(Boolean);
+      expect(committed.sort()).toEqual(['.gitignore', 'run-output.md']);
+      expect(await readFile(path.join(repo, 'my-notes.txt'), 'utf8')).toBe('untracked user note\n');
+      expect(await readFile(staged, 'utf8')).toBe('staged user version\nunstaged follow-up\n');
+      expect((await execa('git', ['diff', '--cached', '--name-only'], { cwd: repo })).stdout).toContain('user-wip.txt');
+      expect((await execa('git', ['diff', '--name-only'], { cwd: repo })).stdout).toContain('user-wip.txt');
+      expect((await execa('git', ['ls-files', '--others', '--exclude-standard'], { cwd: repo })).stdout).toContain('my-notes.txt');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('refuses to commit a run-touched file that was already dirty at startup', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    const rel = 'hardware/open-key.kicad_sch';
+    try {
+      const file = path.join(repo, rel);
+      const original = await readFile(file, 'utf8');
+      const userEdit = original.replace('KEY_DAH', 'USER_KEY');
+      await writeFile(file, userEdit, 'utf8');
+      const snap = await snapshot(repo);
+      const runEdit = userEdit.replace('USER_KEY', 'RUN_KEY');
+      await writeFile(file, runEdit, 'utf8');
+      const head = (await execa('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout;
+
+      await expect(
+        commitAll(repo, 'copperhead: overlapping edit', {
+          paths: [rel],
+          protectPaths: snap.dirtyPaths,
+        }),
+      ).rejects.toThrow(/already dirty before this run/);
+
+      expect((await execa('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout).toBe(head);
+      expect(await readFile(file, 'utf8')).toBe(runEdit);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not append ignore rules to a pre-existing dirty .gitignore during a scoped commit', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const ignore = path.join(repo, '.gitignore');
+      const userText = `${await readFile(ignore, 'utf8')}# user note\n`;
+      await writeFile(ignore, userText, 'utf8');
+      const snap = await snapshot(repo);
+
+      await writeFile(path.join(repo, 'run-output.md'), 'authored by this run\n', 'utf8');
+      const commit = await commitAll(repo, 'copperhead: scoped run', {
+        paths: ['run-output.md'],
+        protectPaths: snap.dirtyPaths,
+      });
+
+      expect((await execa('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', commit], { cwd: repo })).stdout).toBe(
+        'run-output.md',
+      );
+      expect(await readFile(ignore, 'utf8')).toBe(userText);
+      expect((await execa('git', ['diff', '--name-only'], { cwd: repo })).stdout).toContain('.gitignore');
     } finally {
       await cleanup();
     }

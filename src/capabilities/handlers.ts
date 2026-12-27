@@ -275,6 +275,8 @@ export const HANDLERS: HandlerDef[] = [
         'utf8',
       );
       await writeFile(path.join(dir, 'tasks.md'), `# Tasks\n\n${str(args, 'tasks')}\n`, 'utf8');
+      markTouched(ctx, `openspec/changes/${id}/proposal.md`);
+      markTouched(ctx, `openspec/changes/${id}/tasks.md`);
       ctx.changeId = id;
       return `proposal written to openspec/changes/${id}/ — now call validate_change`;
     },
@@ -988,6 +990,7 @@ export const HANDLERS: HandlerDef[] = [
         ...(nets !== undefined ? { nets } : {}),
         ...(deferred.length ? { deferred } : {}),
       });
+      markTouched(ctx, '.copperhead/constraints.json');
       ctx.ledger.onConstraintChange(key, openNow);
       ctx.ledger.clear('constraint-dual-write', key);
       const parts = [`constraint ${key} recorded`];
