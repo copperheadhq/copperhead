@@ -7,10 +7,12 @@ import { tempFixtureRepo } from './helpers.js';
 
 // End-to-end coverage for the 8-stage `copperhead create` pipeline (issue #66):
 // a brief must drive ALL stages — spec-seed → architecture → part-selection →
-// schematic → layout-draft → outputs → firmware → devplan — to a committed
-// final stage, with the per-stage gates satisfied. The agent loop and every
-// KiCad-backed gate are mocked; the pipeline logic itself (stage ordering,
-// completion contracts, commits, cost accounting, run report) runs for real.
+// schematic → layout-draft → outputs → firmware → devplan -- in order, with the
+// per-stage gates satisfied. The agent loop and every KiCad-backed gate are
+// mocked; the pipeline logic itself (stage ordering, completion contracts, cost
+// accounting, run report) runs for real. Commit coverage is NOT exercised here:
+// the mocked agent loop returns `commit: null`, and runCreate only commits a
+// stage itself when resuming past one already complete.
 
 const mockRunAgentLoop = vi.hoisted(() => vi.fn<(opts: RunOptions) => Promise<RunResult>>());
 const mockDiagnose = vi.hoisted(() => vi.fn());
@@ -116,16 +118,15 @@ async function satisfyStage(stage: string, repoRoot: string): Promise<void> {
   const write = (p: string, c: string) => writeFile(path.join(repoRoot, p), c, 'utf8');
   switch (stage) {
     case 'spec-seed':
-      await write('docs/SPEC.md', '# spec\n\n## Budgets\n\n- sleep_current_uA: 25\n', 'utf8');
+      await write('docs/SPEC.md', '# spec\n\n## Budgets\n\n- sleep_current_uA: 25\n');
       break;
     case 'architecture':
-      await write('docs/SUBSYSTEMS.md', '# subsystems\n\n## Power\n\nLDO regulator 3.3 V.\n', 'utf8');
+      await write('docs/SUBSYSTEMS.md', '# subsystems\n\n## Power\n\nLDO regulator 3.3 V.\n');
       break;
     case 'part-selection':
       await write(
         'docs/BOM.md',
         '# bom\n\n| Refdes | Value | Footprint | MPN | Rationale |\n|---|---|---|---|---|\n| R1 | 10k | Resistor_SMD:R_0603_1608Metric | RC0603FR-0710KL | bias |\n',
-        'utf8',
       );
       break;
     case 'schematic':
@@ -139,12 +140,12 @@ async function satisfyStage(stage: string, repoRoot: string): Promise<void> {
           ? JSON.parse(await readFile(cfgPath, 'utf8'))
           : {};
         cfg.schematic = 'mock-project.kicad_sch';
-        await write(cfg.schematic, '(kicad_sch (version 20231120))\n', 'utf8');
+        await write(cfg.schematic, '(kicad_sch (version 20231120))\n');
 
         cfg.board = 'mock-project.kicad_pcb';
         await write(cfg.board,
           '(kicad_pcb (version 20231120) (footprint "Resistor_SMD:R_0603_1608Metric" (at 0 0) (property "Reference" "R1"))',
-          'utf8');
+          );
         await writeFile(cfgPath, JSON.stringify(cfg), 'utf8');
       }
       break;
@@ -155,22 +156,21 @@ async function satisfyStage(stage: string, repoRoot: string): Promise<void> {
       const cfg = existsSync(cfgPath) ? JSON.parse(await readFile(cfgPath, 'utf8')) : {};
       cfg.schematic = 'mock-project.kicad_sch';
       await writeFile(cfgPath, JSON.stringify(cfg), 'utf8');
-      await write('docs/LAYOUT.md', '# layout\n\n## Draft quality\n\nAll fine.\n', 'utf8');
+      await write('docs/LAYOUT.md', '# layout\n\n## Draft quality\n\nAll fine.\n');
       break;
     }
     case 'outputs':
       await mkdir(path.join(repoRoot, 'outputs'), { recursive: true });
-      await write('outputs/pcb.gbr', '%FSLAX46Y46*%\n', 'utf8');
+      await write('outputs/pcb.gbr', '%FSLAX46Y46*%\n');
       break;
     case 'firmware':
       await mkdir(path.join(repoRoot, 'firmware'), { recursive: true });
-      await write('firmware/main.c', 'int main(void) { return 0; }\n', 'utf8');
+      await write('firmware/main.c', 'int main(void) { return 0; }\n');
       break;
     case 'devplan':
       await write(
         'docs/DEVPLAN.md',
         '# dev plan\n\n## Bring-up\n\n1. Power first.\n\nMeasure the 3V3 rail before flashing.\n',
-        'utf8',
       );
       break;
   }
