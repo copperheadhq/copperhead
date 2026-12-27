@@ -58,4 +58,6 @@ A short verdict first (approve / approve with nits / request changes), then the 
 
 After presenting the report to the user, post the same report to the PR automatically with `gh pr comment <n> --body <report>`, opening it with a line that marks it as an automated pr-review pass (so a human review is not implied). Announce that you posted it and link the comment. Only if the user then explicitly asks to submit a formal review, use `gh pr review <n>` with the appropriate `--approve` / `--request-changes` / `--comment` flag and the findings as body.
 
+**Triage label, after posting.** Offer, in one line, to label the reviewed PR with its triage priority: if the user agrees, follow step 5 of the pr-triage skill for this one PR (`node .claude/skills/pr-triage/scripts/apply.mjs --pr <n> --dry-run`, show it, confirm, then apply). If the review found a severity the score cannot see (for example a high finding that breaks a safety rail in a PR triage scored P2), say so and suggest the label the user may want to set by hand before applying; triage keeps a hand-set label. Skip this for a draft.
+
 If the host exposes a `ReportFindings` structured-output tool, also emit the verified findings through it (most severe first, empty when none survived), in addition to the GitHub comment, so a host UI can render them.
