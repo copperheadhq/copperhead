@@ -307,7 +307,17 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
 
     try {
       await git(repo, ['reset', '--hard', snap.head]);
-      await git(repo, ['clean', '-fd', '-e', '.copperhead/runs']);
+      // `git clean` exits 1 when it cannot remove a path (a read-only directory,
+      // a file another program holds open) after removing what it could. Carry
+      // on: stopping here would leave the user's uncommitted work, which only the
+      // stash object and the untracked tree below hold, unrestored and
+      // unreachable once this process exits. The failure is still reported, last.
+      let cleanFailure: unknown = null;
+      try {
+        await git(repo, ['clean', '-fd', '-e', '.copperhead/runs']);
+      } catch (err) {
+        cleanFailure = err;
+      }
       if (snap.stash) {
         await git(repo, ['stash', 'apply', snap.stash]);
       }
@@ -323,6 +333,7 @@ export async function restore(repo: string, snap: GitSnapshot): Promise<void> {
           );
         }
       }
+      if (cleanFailure) throw cleanFailure;
     } finally {
       if (backup && existsSync(backup)) {
         try {
