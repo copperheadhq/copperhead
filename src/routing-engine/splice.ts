@@ -26,6 +26,24 @@ import type { CopperAdded } from './types.js';
  */
 export const MIN_SPLICE_VERSION = 20231120;
 
+const tooOld = (version: number): RouteError =>
+  new RouteError(`the board is in a format older than KiCad 8 (version ${version}); open and save it in KiCad 8 or later before routing`);
+
+/**
+ * Refuse a board older than KiCad 8's format by the version its header
+ * declares, with the message the splice gives. The splice refuses such a
+ * board only after the export and the router have run (the router for up to
+ * router.timeoutSec), so routeBoard asks this as soon as it holds the text. A
+ * text that declares no version in its first 2 KB is not refused here: the
+ * later steps judge it.
+ */
+export function assertSpliceFormat(boardText: string): void {
+  const declared = /\(version\s+(\d+)\)/.exec(boardText.slice(0, 2048));
+  if (!declared) return;
+  const version = Number(declared[1]);
+  if (version < MIN_SPLICE_VERSION) throw tooOld(version);
+}
+
 const COPPER = new Set(['segment', 'arc', 'via']);
 
 type Item = SexpNode[];
@@ -150,11 +168,7 @@ export interface CopperSplice {
  */
 export function spliceRoutedCopper(original: string, imported: string): CopperSplice {
   const orig = readBoard(original, 'original');
-  if (orig.version < MIN_SPLICE_VERSION) {
-    throw new RouteError(
-      `the board is in a format older than KiCad 8 (version ${orig.version}); open and save it in KiCad 8 or later before routing`,
-    );
-  }
+  if (orig.version < MIN_SPLICE_VERSION) throw tooOld(orig.version);
   const imp = readBoard(imported, 'routed');
 
   // multiset of the import's copper; the original's items each claim one

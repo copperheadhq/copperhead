@@ -456,6 +456,32 @@ describe('routeBoard without a router', () => {
   });
 });
 
+describe('routeBoard on a board older than KiCad 8', () => {
+  // the refusal comes before the export and the router, so this needs neither KiCad's Python nor a router
+  it('refuses it before the export and the router, which the splice would only do after them', async () => {
+    const { pcb, cleanup } = await project();
+    try {
+      let calls = 0;
+      const router: RouterAdapter = {
+        name: 'fake',
+        discover: async () => ({ ok: true, version: 'fake-1' }),
+        route: async () => {
+          calls += 1;
+          throw new Error('the router was started');
+        },
+      };
+      // the fixture with the header KiCad 7 writes
+      const kicad7 = (await readFile(pcb, 'utf8')).replace('(version 20240108)', '(version 20221018)');
+      const err = await routeBoard(pcb, kicad7, { adapter: router, availability: available() }).catch((e: unknown) => e);
+      expect(calls, 'the router was started').toBe(0);
+      expect(err).toBeInstanceOf(RouteError);
+      expect((err as Error).message).toMatch(/format older than KiCad 8 \(version 20221018\); open and save it in KiCad 8 or later before routing/);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+});
+
 describe('runProcess timeout (AC-24.8)', () => {
   it('kills a program that runs past its limit', async () => {
     if (process.platform === 'win32') return;
