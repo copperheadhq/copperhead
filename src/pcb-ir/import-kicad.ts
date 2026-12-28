@@ -349,21 +349,26 @@ function property(fp: List, name: string): string | undefined {
 }
 
 /**
- * A zone's definition as the file writes it, less its fill: the cached
- * `filled_polygon` and `fill_segments` are derived by refilling, never stored
- * (RFC 11 Section 6.6), so a refill alone does not change the board.
+ * A zone's definition as the file writes it, less its derived fill state: the
+ * cached `filled_polygon` and `fill_segments`, the `filled_areas_thickness`
+ * marker added on KiCad 8 zones, and the `yes` flag inside `(fill yes ...)`
+ * (RFC 11 Section 6.6), so a refill or first fill alone does not change the
+ * zone definition.
  */
 function zoneDefinition(source: string, span: { start: number; end: number }): string {
   let text = source.slice(span.start, span.end);
-  const fills = childSpans(source, span.start).filter((c) => c.tag === 'filled_polygon' || c.tag === 'fill_segments');
-  for (const c of fills.reverse()) {
-    // Take the fill's own line with it: the whitespace before it, back to the line break.
+  const derived = childSpans(source, span.start).filter(
+    (c) => c.tag === 'filled_polygon' || c.tag === 'fill_segments' || c.tag === 'filled_areas_thickness',
+  );
+  for (const c of derived.reverse()) {
+    // Take the child's own leading whitespace (and its line break if it starts a line).
     let from = c.start - span.start;
     while (from > 0 && (text[from - 1] === ' ' || text[from - 1] === '\t')) from--;
     if (from > 0 && text[from - 1] === '\n') from--;
     text = text.slice(0, from) + text.slice(c.end - span.start);
   }
-  return text;
+  // A pour's first fill changes `(fill ...)` to `(fill yes ...)`; strip only that flag.
+  return text.replace(/(\(fill)\s+yes(?=\s|\))/, '$1');
 }
 
 /** An object's KiCad identifier: `uuid` since KiCad 6, `tstamp` before it. */
