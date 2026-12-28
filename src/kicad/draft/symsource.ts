@@ -171,10 +171,16 @@ function parseSymbolNode(block: string): SexpNode[] {
   return node;
 }
 
+function isAlternateBodyStyle(n: SexpNode[]): boolean {
+  if (tag(n) !== 'symbol') return false;
+  const m = /_(\d+)_(\d+)$/.exec(atomAt(n, 1) ?? '');
+  return m !== null && Number(m[2]) >= 2;
+}
+
 function pinsOf(sym: SexpNode[]): DraftPin[] {
   const pins: DraftPin[] = [];
   const walk = (n: SexpNode): void => {
-    if (!isList(n)) return;
+    if (!isList(n) || isAlternateBodyStyle(n)) return;
     if (tag(n) === 'pin') {
       const at = child(n, 'at');
       const numAtom = atomAt(child(n, 'number'), 1);
@@ -207,7 +213,7 @@ function bodyOf(sym: SexpNode[]): Bounds | null {
     }
   };
   const walk = (n: SexpNode): void => {
-    if (!isList(n)) return;
+    if (!isList(n) || isAlternateBodyStyle(n)) return;
     const t = tag(n);
     if (t === 'rectangle') {
       const s = child(n, 'start');

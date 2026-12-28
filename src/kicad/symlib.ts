@@ -401,6 +401,10 @@ export function pinsOfSymbolNode(sym: SexpNode[]): LibPin[] {
   const pins: LibPin[] = [];
   const walk = (n: SexpNode): void => {
     if (!isList(n)) return;
+    if (tag(n) === 'symbol') {
+      const m = /_(\d+)_(\d+)$/.exec(atomAt(n, 1) ?? '');
+      if (m && Number(m[2]) >= 2) return; // de Morgan alternate body style
+    }
     if (tag(n) === 'pin') {
       const num = atomAt(child(n, 'number'), 1);
       if (num !== undefined) {

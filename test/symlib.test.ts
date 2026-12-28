@@ -11,6 +11,7 @@ import {
   searchInstalledSymbols,
   findLibraryFile,
 } from '../src/kicad/symlib.js';
+import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { symbolAvailabilityFacts } from '../src/agent/recovery.js';
 
 // A minimal stand-in for /usr/share/kicad/symbols/Device.kicad_sym: R (2 pins)
@@ -449,5 +450,79 @@ describe('cross-library discovery and refusal fact-checking (#195, #196, #197)',
 
   it('produces no facts block when the text names no lib_ids', async () => {
     expect(await symbolAvailabilityFacts('turn timed out after 300s; see create.ts:311', [dir])).toBe('');
+  });
+});
+
+describe('de Morgan alternate body styles (style >= 2)', () => {
+  const DEMORGAN_LIB = `(kicad_symbol_lib (version 20251024) (generator test)
+  (symbol "NandGate" (pin_names (offset 1.016))
+    (symbol "NandGate_0_1" (rectangle (start -2.54 -2.54) (end 2.54 2.54)))
+    (symbol "NandGate_0_2" (rectangle (start -10 -10) (end 10 10)))
+    (symbol "NandGate_1_1"
+      (pin input line (at -5.08 1.27 0) (length 2.54) (name "A") (number "1"))
+      (pin input line (at -5.08 -1.27 0) (length 2.54) (name "B") (number "2"))
+      (pin output line (at 5.08 0 180) (length 2.54) (name "Y") (number "3"))
+    )
+    (symbol "NandGate_1_2"
+      (pin input line (at -5.08 1.27 0) (length 2.54) (name "A") (number "1"))
+      (pin input line (at -5.08 -1.27 0) (length 2.54) (name "B") (number "2"))
+      (pin output line (at 5.08 0 180) (length 2.54) (name "Y") (number "3"))
+    )
+  )
+)`;
+
+  it('resolveLibrarySymbol skips style >= 2 so pins are not duplicated', async () => {
+    const libDir = await mkdtemp(path.join(tmpdir(), 'copperhead-demorgan-lib-'));
+    try {
+      await writeFile(path.join(libDir, 'Logic.kicad_sym'), DEMORGAN_LIB, 'utf8');
+      const r = await resolveLibrarySymbol('Logic:NandGate', [libDir]);
+      expect(r.status).toBe('ok');
+      if (r.status !== 'ok') return;
+      expect(r.pins.map((p) => p.number).sort()).toEqual(['1', '2', '3']);
+    } finally {
+      await rm(libDir, { recursive: true, force: true });
+    }
+  });
+
+  it('verifySchematicSymbols matches style-1 schematic against library with de Morgan style 2', async () => {
+    const libDir = await mkdtemp(path.join(tmpdir(), 'copperhead-demorgan-verify-'));
+    try {
+      await writeFile(path.join(libDir, 'Logic.kicad_sym'), DEMORGAN_LIB, 'utf8');
+      const schPath = path.join(libDir, 'board.kicad_sch');
+      await writeFile(
+        schPath,
+        `(kicad_sch (version 20251024) (generator test)
+  (lib_symbols
+    (symbol "Logic:NandGate" (pin_names (offset 1.016))
+      (symbol "NandGate_0_1" (rectangle (start -2.54 -2.54) (end 2.54 2.54)))
+      (symbol "NandGate_1_1"
+        (pin input line (at -5.08 1.27 0) (length 2.54) (name "A") (number "1"))
+        (pin input line (at -5.08 -1.27 0) (length 2.54) (name "B") (number "2"))
+        (pin output line (at 5.08 0 180) (length 2.54) (name "Y") (number "3"))
+      )
+    )
+  )
+)`,
+        'utf8',
+      );
+      const { findings, checked } = await verifySchematicSymbols(schPath, { KICAD_SYMBOL_DIR: libDir });
+      expect(checked).toBe(1);
+      expect(findings).toEqual([]);
+    } finally {
+      await rm(libDir, { recursive: true, force: true });
+    }
+  });
+
+  it('SymbolSource.resolve skips style >= 2 for pins and body bounds', async () => {
+    const libDir = await mkdtemp(path.join(tmpdir(), 'copperhead-demorgan-src-'));
+    try {
+      await writeFile(path.join(libDir, 'Logic.kicad_sym'), DEMORGAN_LIB, 'utf8');
+      const src = new SymbolSource(libDir, [libDir], false);
+      const sym = await src.resolve('Logic:NandGate');
+      expect(sym.pins.map((p) => p.number).sort()).toEqual(['1', '2', '3']);
+      expect(sym.body).toEqual({ minX: -2.54, minY: -2.54, maxX: 2.54, maxY: 2.54 });
+    } finally {
+      await rm(libDir, { recursive: true, force: true });
+    }
   });
 });
