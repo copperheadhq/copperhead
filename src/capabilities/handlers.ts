@@ -267,14 +267,17 @@ export const HANDLERS: HandlerDef[] = [
     handler: async (ctx, args) => {
       const id = str(args, 'id');
       const dir = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id));
+      // The two files are checked too: either one may be a symbolic link that leads out of the repo (AC-4.2).
+      const proposalPath = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id, 'proposal.md'));
+      const tasksPath = resolveInRepo(ctx.repoRoot, path.join('openspec', 'changes', id, 'tasks.md'));
       await mkdir(dir, { recursive: true });
       const auto = ctx.interactive ? '' : '\n> Marker: AUTO (autonomous mode; auto-approved, reviewable after the fact)\n';
       await writeFile(
-        path.join(dir, 'proposal.md'),
+        proposalPath,
         `# Proposal: ${id}\n${auto}\n## Why\n\n${str(args, 'why')}\n\n## What Changes\n\n${str(args, 'what_changes')}\n`,
         'utf8',
       );
-      await writeFile(path.join(dir, 'tasks.md'), `# Tasks\n\n${str(args, 'tasks')}\n`, 'utf8');
+      await writeFile(tasksPath, `# Tasks\n\n${str(args, 'tasks')}\n`, 'utf8');
       ctx.changeId = id;
       return `proposal written to openspec/changes/${id}/ — now call validate_change`;
     },
@@ -1090,7 +1093,9 @@ export const HANDLERS: HandlerDef[] = [
       const affects = (args.affects as string | undefined) ?? '';
       const date = new Date().toISOString().slice(0, 10);
       const entry = `- ${date} [run ${ctx.runId}] ${decision} | why: ${rationale}${affects ? ` | affects: ${affects}` : ''}`;
-      const p = path.join(ctx.repoRoot, ctx.config.docs, 'DECISIONS.md');
+      // The log may be a symbolic link that leads out of the repo (AC-4.2). The path is the same as before: `docs` below the repo root.
+      const root = path.resolve(ctx.repoRoot);
+      const p = resolveInRepo(root, path.join(root, ctx.config.docs, 'DECISIONS.md'));
       await appendFile(p, entry + '\n', 'utf8');
       ctx.decisions.push(`${decision} | why: ${rationale}`);
       ctx.filesTouched.add(path.join(ctx.config.docs, 'DECISIONS.md'));
