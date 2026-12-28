@@ -53,6 +53,8 @@ export interface DoctorDeps {
   gitIdentity: (repo: string) => Promise<string | null>;
   openspecVersion: () => Promise<string>;
   env: NodeJS.ProcessEnv;
+  /** Host platform, for platform-specific install hints; injectable for tests. */
+  platform: NodeJS.Platform;
   /** Router discovery (add-autoroute-stage); injectable so tests never depend on Java or KiCad. */
   router: (config: CopperheadConfig) => Promise<RouterAvailability>;
 }
@@ -75,6 +77,7 @@ function defaultDeps(): DoctorDeps {
      */
     openspecVersion: async () => (await execa('openspec', ['--version'])).stdout.trim(),
     env: process.env,
+    platform: process.platform,
     router: (config) => discoverRouter(config.router ?? {}),
   };
 }
@@ -126,7 +129,21 @@ function nodeCheck(version: string): DoctorCheck {
 // it previously succeeded. The gate mirrors the README's stated requirement and
 // follows the same pattern as MIN_NODE_MAJOR above.
 
-async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+/** Actionable install hint for a missing kicad-cli, per host platform (issue #479). */
+export function kicadInstallHint(platform: NodeJS.Platform): string {
+  switch (platform) {
+    case 'darwin':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. brew install --cask kicad) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.`;
+    case 'linux':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. sudo apt install kicad on Ubuntu/Debian) and ensure kicad-cli is on your PATH; ERC/DRC gates need it.`;
+    case 'win32':
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (e.g. winget install KiCad.KiCad) and add KiCad to PATH; ERC/DRC gates need it.`;
+    default:
+      return `install KiCad >= ${MIN_KICAD_MAJOR} (bundles kicad-cli); ERC/DRC gates need it.`;
+  }
+}
+
+async function kicadCheck(probe: () => Promise<string>, platform: NodeJS.Platform): Promise<DoctorCheck> {
   try {
     const raw = await probe();
     // Anchored match: require a version-shaped token at the start of a line so
@@ -157,7 +174,7 @@ async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
       name: 'kicad-cli',
       status: 'fail',
       detail: 'not found on PATH',
-      hint: 'install KiCad >= 8 (bundles kicad-cli); ERC/DRC gates need it.',
+      hint: kicadInstallHint(platform),
     };
   }
 }
@@ -512,7 +529,7 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
   }
   const checks: DoctorCheck[] = [
     nodeCheck(deps.nodeVersion),
-    await kicadCheck(deps.kicadVersion),
+    await kicadCheck(deps.kicadVersion, deps.platform),
     await gitCheck(deps.gitVersion, () => deps.gitIdentity(opts.repoRoot)),
     await openspecCheck(deps.openspecVersion),
     providerCheck(opts.model, config, deps.env),

@@ -74,6 +74,33 @@ describe('copperhead doctor', () => {
     }
   });
 
+  it.each([
+    ['darwin', 'brew install --cask kicad'],
+    ['linux', 'sudo apt install kicad'],
+    ['win32', 'winget install KiCad.KiCad'],
+    ['freebsd', 'bundles kicad-cli'],
+  ] as const)('gives a %s-specific install hint when kicad-cli is missing', async (platform, expected) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const r = await runDoctor({
+        repoRoot: repo,
+        model: 'claude-code',
+        deps: deps({
+          platform,
+          kicadVersion: async () => {
+            throw new Error('ENOENT');
+          },
+        }),
+      });
+      const kicad = r.checks.find((c) => c.name === 'kicad-cli')!;
+      expect(kicad.status).toBe('fail');
+      expect(kicad.hint).toContain(expected);
+      expect(kicad.hint).toContain('ERC/DRC gates need it');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('fails when KiCad version is below 8 (e.g. KiCad 7.x)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
