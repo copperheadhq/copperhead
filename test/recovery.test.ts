@@ -76,6 +76,23 @@ describe('parseDiagnosis', () => {
     expect(d.reason).toBe('the tool call was dropped silently');
   });
 
+  it.each([
+    '{"verdict":"Abort","reason":"stop"}\nExample of a retry: {"verdict":"retry","reason":"ex"}',
+    '{"verdict":"ABORT","reason":"stop","note":{"verdict":"retry","reason":"example"}}',
+    '{"verdict":null,"reason":"stop"} {"verdict":"retry","reason":"ex"}',
+  ])('aborts on an unrecognized verdict instead of reading a later one: %s', (text) => {
+    expect(parseDiagnosis(text)).toEqual({ verdict: 'abort', reason: 'stop' });
+  });
+
+  it('does not read objects nested in a verdictless object', () => {
+    expect(parseDiagnosis('{"reason":"outer","detail":{"reason":"inner"}}').reason).toBe('outer');
+    expect(parseDiagnosis('{"diagnosis":{"verdict":"retry","reason":"x"}}').verdict).toBe('abort');
+  });
+
+  it('says so when a verdict has a blank reason', () => {
+    expect(parseDiagnosis('{"verdict":"retry","reason":"  "}')).toEqual({ verdict: 'retry', reason: 'no reason given' });
+  });
+
   it('fails safe to abort on non-JSON or missing verdict', () => {
     expect(parseDiagnosis('no json here').verdict).toBe('abort');
     expect(parseDiagnosis(null).verdict).toBe('abort');
