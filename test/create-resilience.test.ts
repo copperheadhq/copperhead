@@ -232,6 +232,29 @@ describe('create pipeline resilience (review F3)', () => {
     }
   });
 
+  it('tells every stage run which dirty files are the user\'s own, so their commits leave them out', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const briefPath = await seedRepo(repo);
+      await execa('git', ['add', 'brief.md'], { cwd: repo });
+      await execa('git', ['commit', '-q', '-m', 'brief'], { cwd: repo });
+      await writeFile(path.join(repo, 'my-notes.txt'), 'do not touch\n', 'utf8');
+      await mkdir(path.join(repo, 'docs'), { recursive: true });
+      await writeFile(path.join(repo, 'docs', 'LEFTOVER.md'), 'a doc of the pipeline\n', 'utf8');
+
+      const seen: (string[] | undefined)[] = [];
+      mockRunAgentLoop.mockImplementation(async (o) => {
+        seen.push(o.commitKeepOut);
+        return ok();
+      });
+      await runCreate({ repoRoot: repo, briefPath, model: 'gpt-5', log: () => {} });
+      expect(seen.length).toBeGreaterThan(0);
+      for (const keep of seen) expect(keep).toEqual(['my-notes.txt']);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('writes BRIEF.sha256 when spec-seed is resumed', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
 
