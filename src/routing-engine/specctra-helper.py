@@ -125,7 +125,8 @@ def add_edge_keepouts(pcbnew, board):
 
     The DSN carries net-class clearances but not the board's copper-to-edge
     clearance, so on the export copy only, every Edge.Cuts edge gets a thin
-    keepout strip that wide, which the router honours. Returns how many.
+    keepout strip that wide, which the router honours. A text or a dimension
+    drawn on Edge.Cuts has no outline, and gets none. Returns how many.
     """
     import math
     w = board.GetDesignSettings().m_CopperEdgeClearance
@@ -135,6 +136,9 @@ def add_edge_keepouts(pcbnew, board):
     count = 0
     for shape in board.GetDrawings():
         if shape.GetLayer() != pcbnew.Edge_Cuts:
+            continue
+        # only a PCB_SHAPE has an outline: a text or a dimension has no GetShape
+        if not hasattr(shape, "GetShape"):
             continue
         for path in outline_paths(pcbnew, shape):
             for a, b in zip(path, path[1:]):

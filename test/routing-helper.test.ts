@@ -67,6 +67,40 @@ describe('the Specctra helper, everywhere', () => {
   });
 });
 
+/** Python for KiCad's own interpreter: puts one item on Edge.Cuts of the board in argv[1], of the kind in argv[2]. */
+const ADD_EDGE_CUTS_ITEM = `
+import sys
+import pcbnew
+
+mm = pcbnew.FromMM
+board = pcbnew.LoadBoard(sys.argv[1])
+if sys.argv[2] == "text":
+    item = pcbnew.PCB_TEXT(board)
+    item.SetText("CUT HERE")
+    item.SetLayer(pcbnew.Edge_Cuts)
+    item.SetPosition(pcbnew.VECTOR2I(mm(115), mm(118)))
+elif sys.argv[2] == "text box":
+    item = pcbnew.PCB_TEXTBOX(board)
+    item.SetText("CUT HERE")
+    item.SetLayer(pcbnew.Edge_Cuts)
+    item.SetPosition(pcbnew.VECTOR2I(mm(110), mm(116)))
+    item.SetEnd(pcbnew.VECTOR2I(mm(120), mm(118)))
+else:
+    item = pcbnew.PCB_DIM_ALIGNED(board)
+    item.SetLayer(pcbnew.Edge_Cuts)
+    item.SetStart(pcbnew.VECTOR2I(mm(100), mm(98)))
+    item.SetEnd(pcbnew.VECTOR2I(mm(130), mm(98)))
+    item.SetHeight(mm(-2))
+board.Add(item)
+pcbnew.SaveBoard(sys.argv[1], board, True)
+`;
+
+/** Put an item of `kind` on Edge.Cuts of `board`, in place. */
+async function addEdgeCutsItem(board: string, kind: 'text' | 'text box' | 'dimension'): Promise<void> {
+  const res = await execa(python!, ['-I', '-c', ADD_EDGE_CUTS_ITEM, board, kind], { reject: false, timeout: 120_000 });
+  expect(res.exitCode, res.stderr).toBe(0);
+}
+
 describe('the Specctra helper under KiCad', { timeout: 300_000 }, () => {
   it('version names pcbnew', async (ctx) => {
     if (!python) return ctx.skip();
@@ -112,6 +146,26 @@ describe('the Specctra helper under KiCad', { timeout: 300_000 }, () => {
     expect(r.reply).toMatchObject({ ok: true, island_vias: 0 });
     expect(Number(r.reply.ground_vias)).toBeGreaterThan(0);
   });
+
+  // KiCad lets text, text boxes and dimensions sit on Edge.Cuts. The strips that
+  // keep tracks off the board edge were made from every drawing there with
+  // GetShape(), which text and dimensions do not have: the export died with an
+  // AttributeError and no reply
+  for (const [what, kind, strips] of [
+    ['a text', 'text', 4],
+    ['a dimension', 'dimension', 4],
+    ['a text box, which has an outline of its own', 'text box', 8],
+  ] as const) {
+    it(`export keeps the outline strips of a board with ${what} on Edge.Cuts`, async (ctx) => {
+      if (!python) return ctx.skip();
+      const dir = await scratch();
+      const board = path.join(dir, 'b.kicad_pcb');
+      await addEdgeCutsItem(board, kind);
+      const { exitCode, reply } = await helper('export', board, path.join(dir, 'b.dsn'));
+      expect(exitCode).toBe(0);
+      expect(reply).toMatchObject({ ok: true, edge_keepouts: strips });
+    });
+  }
 
   it('refuses bad arguments and an unknown layer name, with exit 2 and a reason (review #545, finding 7)', async (ctx) => {
     if (!python) return ctx.skip();
