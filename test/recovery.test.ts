@@ -170,10 +170,47 @@ describe('parseDiagnosis', () => {
     expect(d.guidance).toBeUndefined();
   });
 
+  it('parses retry verdict when leading prose contains stray braces (Fixes #101)', () => {
+    const d = parseDiagnosis('Check {pins.h} before proceeding:\n{"verdict":"retry","reason":"dropped edit","guidance":"apply the edit"}');
+    expect(d.verdict).toBe('retry');
+    expect(d.reason).toBe('dropped edit');
+    expect(d.guidance).toBe('apply the edit');
+  });
+
+  it('skips a verdictless object before a retry diagnosis', () => {
+    const d = parseDiagnosis('{"reason":"ignore"}\n{"verdict":"retry","reason":"dropped edit","guidance":"apply the edit"}');
+    expect(d.verdict).toBe('retry');
+    expect(d.reason).toBe('dropped edit');
+    expect(d.guidance).toBe('apply the edit');
+  });
+
+  it('preserves real reason text on valid JSON missing a recognized verdict', () => {
+    const d = parseDiagnosis('{"reason":"the tool call was dropped silently"}');
+    expect(d.verdict).toBe('abort');
+    expect(d.reason).toBe('the tool call was dropped silently');
+  });
+
+  it.each([
+    '{"verdict":"Abort","reason":"stop"}\nExample of a retry: {"verdict":"retry","reason":"ex"}',
+    '{"verdict":"ABORT","reason":"stop","note":{"verdict":"retry","reason":"example"}}',
+    '{"verdict":null,"reason":"stop"} {"verdict":"retry","reason":"ex"}',
+  ])('aborts on an unrecognized verdict instead of reading a later one: %s', (text) => {
+    expect(parseDiagnosis(text)).toEqual({ verdict: 'abort', reason: 'stop' });
+  });
+
+  it('does not read objects nested in a verdictless object', () => {
+    expect(parseDiagnosis('{"reason":"outer","detail":{"reason":"inner"}}').reason).toBe('outer');
+    expect(parseDiagnosis('{"diagnosis":{"verdict":"retry","reason":"x"}}').verdict).toBe('abort');
+  });
+
+  it('says so when a verdict has a blank reason', () => {
+    expect(parseDiagnosis('{"verdict":"retry","reason":"  "}')).toEqual({ verdict: 'retry', reason: 'no reason given' });
+  });
+
   it('fails safe to abort on non-JSON or missing verdict', () => {
     expect(parseDiagnosis('no json here').verdict).toBe('abort');
     expect(parseDiagnosis(null).verdict).toBe('abort');
-    expect(parseDiagnosis('{"reason":"x"}').verdict).toBe('abort');
+    expect(parseDiagnosis('{"reason":"x"}').reason).toBe('x');
   });
 });
 

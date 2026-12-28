@@ -125,16 +125,24 @@ export interface StageDiagnosis {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
-/** Extract the first brace-balanced JSON object from text, tolerating quoting and
- * escaping, and interpret it as a StageDiagnosis. Anything unparseable is treated
- * as "abort" so an ambiguous diagnosis never loops the pipeline forever. */
+/**
+ * Scans brace-balanced JSON objects in text for a StageDiagnosis. The first one with
+ * a `verdict` key is the diagnosis, and any verdict other than 'retry' means abort. An
+ * object without a verdict only supplies a fallback reason while scanning continues.
+ * Anything unparseable or ambiguous defaults to "abort" so the pipeline never loops.
+ */
 export function parseDiagnosis(text: string | null): StageDiagnosis {
   if (!text) return { verdict: 'abort', reason: 'no diagnosis produced' };
-  const start = text.indexOf('{');
-  if (start >= 0) {
+
+  let fallbackReason: string | undefined;
+
+  for (let start = 0; start < text.length; start++) {
+    if (text[start] !== '{') continue;
+
     let depth = 0;
     let inStr = false;
     let esc = false;
+
     for (let i = start; i < text.length; i++) {
       const ch = text[i];
       if (inStr) {
@@ -147,22 +155,30 @@ export function parseDiagnosis(text: string | null): StageDiagnosis {
       else if (ch === '{') depth++;
       else if (ch === '}' && --depth === 0) {
         try {
-          const o = JSON.parse(text.slice(start, i + 1)) as Partial<StageDiagnosis>;
-          const verdict = o.verdict === 'retry' ? 'retry' : 'abort';
-          return {
-            verdict,
-            reason: typeof o.reason === 'string' ? o.reason : 'no reason given',
-            ...(verdict === 'retry' && typeof o.guidance === 'string' && o.guidance.trim()
-              ? { guidance: o.guidance.trim() }
-              : {}),
-          };
+          const o = JSON.parse(text.slice(start, i + 1)) as Record<string, unknown>;
+          const reason = typeof o.reason === 'string' ? o.reason.trim() : '';
+          if ('verdict' in o) {
+            const verdict = o.verdict === 'retry' ? 'retry' : 'abort';
+            return {
+              verdict,
+              reason: reason || 'no reason given',
+              ...(verdict === 'retry' && typeof o.guidance === 'string' && o.guidance.trim()
+                ? { guidance: o.guidance.trim() }
+                : {}),
+            };
+          }
+          if (reason) fallbackReason = reason;
+          // Resume after this object, so nothing nested in it is read as a diagnosis.
+          start = i;
         } catch {
-          break;
+          // Not valid JSON starting at this brace: try the next '{'
         }
+        break;
       }
     }
   }
-  return { verdict: 'abort', reason: 'diagnosis was not valid JSON' };
+
+  return { verdict: 'abort', reason: fallbackReason ?? 'diagnosis was not valid JSON' };
 }
 
 /** Compact, most-recent-last excerpt of a run's transcript for the diagnostician:
