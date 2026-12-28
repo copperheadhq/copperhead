@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listSymbols, pinNets, type SchematicSymbol, type PinNet } from '../kicad/sexp.js';
+import { kicadLoadError } from '../kicad/cli.js';
 import { configPath, loadConfig, type CopperheadConfig } from '../config.js';
 import { resolveInRepo } from '../util/paths.js';
 import { ROUTER_DEFAULTS } from '../routing-engine/index.js';
@@ -307,6 +308,9 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   const config = await loadConfig(repoRoot);
   config.schematic = toConfigRel(repoRoot, sch);
   config.board = pcb ? toConfigRel(repoRoot, pcb) : null;
+
+  const loadError = await kicadLoadError(sch);
+  if (loadError) throw new InitError(`cannot read schematic ${config.schematic} with KiCad: ${loadError}`);
 
   const symbols = await listSymbols(sch);
   const pins = await pinNets(sch);
