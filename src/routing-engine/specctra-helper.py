@@ -1380,7 +1380,9 @@ def clearance_for_pads(pcbnew, board):
     Returns (classes added, nets moved, keepouts added).
     """
     ns = board.GetDesignSettings().m_NetSettings
-    classes = dict(board.GetAllNetClasses().items())
+    # the keys of a project's own classes are wxStrings (seen on KiCad 10.0.8),
+    # which a str lookup never finds: key by str(), or only Default is found
+    classes = {str(k): v for k, v in board.GetAllNetClasses().items()}
     default = ns.GetDefaultNetclass().GetClearance()
     need, keepouts = {}, 0
     for fp in board.GetFootprints():
@@ -1463,7 +1465,7 @@ def widen_power_nets(pcbnew, board):
     """
     ds = board.GetDesignSettings()
     ns = ds.m_NetSettings
-    classes = dict(board.GetAllNetClasses().items())
+    classes = {str(k): v for k, v in board.GetAllNetClasses().items()}
     offered = sorted(w for w in ds.m_TrackWidthList if w > 0)
     pins, smallest, pads = {}, {}, {}
     for fp in board.GetFootprints():

@@ -4,7 +4,7 @@
 // fixtures (review #545). Without KiCad's Python it says so and skips the
 // subcommands; the syntax and usage checks run everywhere.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -46,6 +46,22 @@ async function helper(...args: string[]): Promise<{ exitCode: number; reply: Rec
   return { exitCode: res.exitCode ?? -1, reply: JSON.parse(line) as Record<string, unknown> };
 }
 
+/** Give pad `number` of `ref` 0.6 mm of clearance of its own, by editing the board's text. */
+async function askClearance(board: string, ref: string, number: string): Promise<void> {
+  const text = await readFile(board, 'utf8');
+  const pad = new RegExp(`(\\(property "Reference" "${ref}"[\\s\\S]*?\\(pad "${number}"[\\s\\S]*?\\(net [^)]*\\))`);
+  const edited = text.replace(pad, '$1\n\t\t\t(clearance 0.6)');
+  expect(edited, `pad ${number} of ${ref} not found in the fixture`).not.toBe(text);
+  await writeFile(board, edited);
+}
+
+/** The `(class ...)` block of a DSN that lists `net`, from the class's name to the next class. */
+const classOf = (dsn: string, net: string): string =>
+  dsn
+    .split('(class ')
+    .slice(1)
+    .find((c) => new RegExp(`^[^\\n]*\\b${net}\\b`).test(c)) ?? '';
+
 describe('the Specctra helper, everywhere', () => {
   it('documents every subcommand it dispatches', () => {
     const dispatched = [...source.matchAll(/if cmd == "([a-z-]+)"/g)].map((m) => m[1]!).sort();
@@ -82,6 +98,34 @@ describe('the Specctra helper under KiCad', { timeout: 300_000 }, () => {
     expect(exitCode).toBe(0);
     expect(reply).toMatchObject({ ok: true, plane_costs: ['In1.Cu'], pad_clearance_nets: 1, locked: 0 });
     expect(await readFile(path.join(dir, 'b.dsn'), 'utf8')).toMatch(/^\(pcb /);
+  });
+
+  // KiCad 10 hands the names of the classes a project defines back as wxStrings,
+  // which no str key finds: the pad-clearance step looked each net's class up
+  // by name, found only Default, and skipped every net in a class of the project
+  it("a pad's own clearance reaches the router when its net is in a class the project defines", async (ctx) => {
+    if (!python) return ctx.skip();
+    const dir = await scratch();
+    const board = path.join(dir, 'b.kicad_pcb');
+    await askClearance(board, 'U1', '1'); // on VCC, in the Power class (0.5 mm tracks, 0.3 mm clearance)
+    const { exitCode, reply } = await helper('export', board, path.join(dir, 'b.dsn'));
+    expect(exitCode).toBe(0);
+    expect(reply).toMatchObject({ ok: true, pad_clearance_classes: 1, pad_clearance_nets: 1 });
+    const dsn = await readFile(path.join(dir, 'b.dsn'), 'utf8');
+    expect(classOf(dsn, 'VCC')).toMatch(/\(rule\s*\(width 500\)\s*\(clearance 600\)/); // the class's width, the pad's clearance
+    expect(classOf(dsn, 'GND')).toMatch(/\(rule\s*\(width 500\)\s*\(clearance 300\)/); // the rest of the class as it was
+  });
+
+  it("a pad's own clearance reaches the router when its net is in the Default class", async (ctx) => {
+    if (!python) return ctx.skip();
+    const dir = await scratch();
+    const board = path.join(dir, 'b.kicad_pcb');
+    await askClearance(board, 'J1', '3'); // on SIG_IN, in Default (0.25 mm tracks, 0.2 mm clearance)
+    const { exitCode, reply } = await helper('export', board, path.join(dir, 'b.dsn'));
+    expect(exitCode).toBe(0);
+    expect(reply).toMatchObject({ ok: true, pad_clearance_classes: 1, pad_clearance_nets: 1 });
+    const dsn = await readFile(path.join(dir, 'b.dsn'), 'utf8');
+    expect(classOf(dsn, 'SIG_IN')).toMatch(/^"Default \(pad clearance 0\.6 mm\)"[\s\S]*?\(rule\s*\(width 250\)\s*\(clearance 600\)/);
   });
 
   it('import, then tidy, keep the board loadable', async (ctx) => {
