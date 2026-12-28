@@ -438,6 +438,14 @@ describe('cross-library discovery and refusal fact-checking (#195, #196, #197)',
     expect(facts).toMatch(/Custom-Parts\.RF:LNA_Frontend: RESOLVES/);
   });
 
+  it('does not treat a sentence period after a lib_id as part of the name', async () => {
+    // A refusal often ends on the id ("absent: Device:R."). The period is
+    // punctuation, and probing "Device:R." reports an installed part as missing.
+    const facts = await symbolAvailabilityFacts('VERIFIED ABSENT: Device:R.', [dir]);
+    expect(facts).toMatch(/^- Device:R: RESOLVES/m);
+    expect(facts).not.toContain('Device:R.');
+  });
+
   it('names the lib_ids it did not probe rather than implying full coverage', async () => {
     const refusal = 'absent: Audio:TLV320AIC23BPW, Driver_LED:TPS61165DBV, Device:R, Device:C';
     const facts = await symbolAvailabilityFacts(refusal, [dir], 2);
