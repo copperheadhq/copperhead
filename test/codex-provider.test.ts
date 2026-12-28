@@ -468,4 +468,83 @@ describe('CodexProvider: a turn answered in more than one agent message (#604)',
     expect(run.mock.calls[1]![0]).toContain('invalid structured output');
     expect(turn.toolCalls).toHaveLength(1);
   });
+
+  // Each agent message of a turn can number its calls from call_1 again, so an id alone does not tell two calls apart.
+  // A call is a repeat only when its id, tool and arguments all match one already kept.
+  const editTool: ToolSchema = {
+    name: 'edit_file',
+    description: 'Edit a file',
+    parameters: { type: 'object', properties: { path: { type: 'string' }, text: { type: 'string' } }, required: ['path'] },
+  };
+  const pairs = (turn: { toolCalls: Array<{ id: string; args: Record<string, unknown> }> }) =>
+    turn.toolCalls.map((call) => [call.id, Object.values(call.args).join('/')]);
+
+  it('keeps a different tool called under an id already used, under a fresh id', async () => {
+    const run = vi.fn().mockResolvedValue(
+      turnOf(
+        structured('Reading.', [['call_1', 'read_file', '{"path":"a"}']]),
+        structured('Editing.', [['call_1', 'edit_file', '{"path":"a"}']]),
+      ),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'go' }], [...tools, editTool]);
+    expect(turn.toolCalls).toEqual([
+      { id: 'call_1', name: 'read_file', args: { path: 'a' } },
+      { id: 'call_1#2', name: 'edit_file', args: { path: 'a' } },
+    ]);
+  });
+
+  it('keeps the same tool called under the same id with other arguments', async () => {
+    const run = vi.fn().mockResolvedValue(
+      turnOf(structured('', [['call_1', 'read_file', '{"path":"a"}']]), structured('', [['call_1', 'read_file', '{"path":"b"}']])),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(pairs(turn)).toEqual([
+      ['call_1', 'a'],
+      ['call_1#2', 'b'],
+    ]);
+  });
+
+  it('drops an exact repeat: the same id, tool and arguments, whatever order the arguments are written in', async () => {
+    const run = vi.fn().mockResolvedValue(
+      turnOf(
+        structured('', [['call_1', 'edit_file', '{"path":"a","text":"x"}']]),
+        structured('', [['call_1', 'edit_file', '{"text":"x","path":"a"}']]),
+      ),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'edit' }], [...tools, editTool]);
+    expect(turn.toolCalls).toEqual([{ id: 'call_1', name: 'edit_file', args: { path: 'a', text: 'x' } }]);
+  });
+
+  it('gives a fresh id that no other call in the turn has, also one that comes later', async () => {
+    const run = vi.fn().mockResolvedValue(
+      turnOf(
+        structured('', [
+          ['call_1', 'read_file', '{"path":"a"}'],
+          ['call_1', 'read_file', '{"path":"b"}'],
+          ['call_1', 'read_file', '{"path":"c"}'],
+          ['call_1#2', 'read_file', '{"path":"d"}'],
+        ]),
+      ),
+    );
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(pairs(turn)).toEqual([
+      ['call_1', 'a'],
+      ['call_1#3', 'b'],
+      ['call_1#4', 'c'],
+      ['call_1#2', 'd'],
+    ]);
+  });
+
+  it('drops a call that is repeated after it was given a fresh id', async () => {
+    const both = structured('', [
+      ['call_1', 'read_file', '{"path":"a"}'],
+      ['call_1', 'read_file', '{"path":"b"}'],
+    ]);
+    const run = vi.fn().mockResolvedValue(turnOf(both, both));
+    const turn = await providerFor(run).chat([{ role: 'user', content: 'read' }], tools);
+    expect(pairs(turn)).toEqual([
+      ['call_1', 'a'],
+      ['call_1#2', 'b'],
+    ]);
+  });
 });
