@@ -1,8 +1,8 @@
 import path from 'node:path';
-import { writeFile, mkdir, appendFile, readFile } from 'node:fs/promises';
+import { writeFile, mkdir, appendFile, readFile, rm } from 'node:fs/promises';
 import { toolReadFile, toolWriteFile, toolEditFile, toolSearch } from '../agent/filetools.js';
 import { resolveInRepo, isKicadFile } from '../util/paths.js';
-import { runErc, runDrc, exportSvg, exportFab, kicadLoadError, isProbeableKicadFile, unroutedCount, exportNetlist } from '../kicad/cli.js';
+import { runErc, runDrc, exportSvg, exportFab, EXPORT_COMPLETE_MARKER, EXPORT_STARTED_MARKER, kicadLoadError, isProbeableKicadFile, unroutedCount, exportNetlist } from '../kicad/cli.js';
 import { formatViolations, type CheckReport } from '../kicad/report.js';
 import { listSymbols, listNets } from '../kicad/sexp.js';
 import { checkLegibility, formatLegibility } from '../kicad/legibility.js';
@@ -871,12 +871,17 @@ export const HANDLERS: HandlerDef[] = [
       if (gap) return { ok: false, text: gap };
       const outDir = path.join(ctx.repoRoot, 'outputs');
       await mkdir(outDir, { recursive: true });
+      // an export that stops half way must not look finished because an earlier one was
+      await rm(path.join(outDir, EXPORT_COMPLETE_MARKER), { force: true });
+      await writeFile(path.join(outDir, EXPORT_STARTED_MARKER), 'an export is running or was stopped before it finished\n', 'utf8');
       const res = await exportFab(
         path.join(ctx.repoRoot, ctx.config.board),
         ctx.config.schematic ? path.join(ctx.repoRoot, ctx.config.schematic) : null,
         outDir,
       );
       ctx.filesTouched.add('outputs/');
+      await rm(path.join(outDir, EXPORT_STARTED_MARKER), { force: true });
+      if (res.failed.length === 0) await writeFile(path.join(outDir, EXPORT_COMPLETE_MARKER), `${res.produced.join('\n')}\n`, 'utf8');
       const lines = [`produced: ${res.produced.join(', ') || '(none)'}`];
       for (const f of res.failed) lines.push(`FAILED ${f.artifact}: ${f.reason}`);
       return { ok: res.failed.length === 0, text: lines.join('\n') };
