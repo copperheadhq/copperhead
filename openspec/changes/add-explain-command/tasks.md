@@ -5,6 +5,7 @@
 - [x] 1.1 Implement `explainQuery` over `listSymbols` / `listNets` / `pinNets` with the D2 resolution order
 - [x] 1.2 Attach BOM.md / PINOUT.md rows and doc mentions when those files exist
 - [x] 1.3 Format prose and a stable JSON hit (`part` | `net` | `pin`)
+- [x] 1.4 Show a net under the name KiCad gives it (`{slash}` is `/`) and find it by either spelling; pin names stay as stored
 
 ## 2. CLI / REPL
 

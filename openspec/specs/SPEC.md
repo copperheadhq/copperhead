@@ -548,7 +548,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 ### AC-17 · `copperhead explain`
 
 - **AC-17.1** `explain U1` on the open-key fixture prints the part value and the GPIO14 pin on KEY_DAH; exit 0; no LLM and no network.
-- **AC-17.2** `explain KEY_DAH` lists the attached pins (U1.GPIO14 and R2.1 among them).
+- **AC-17.2** `explain KEY_DAH` lists the attached pins (U1.GPIO14 and R2.1 among them). A net that a label stores with an escape (`KEY{slash}DAH`) is shown under the name KiCad gives it in a netlist (`KEY/DAH`) and is found by either spelling.
 - **AC-17.3** `explain U1.GPIO14` and `explain R2.1` both name net KEY_DAH.
 - **AC-17.4** `--json explain GND` is parseable with `ok: true` and `hit.kind === "net"`.
 - **AC-17.5** An unknown query exits 1 and suggests nearby names when they exist.

@@ -38,3 +38,22 @@ When no hit is found, the command SHALL return nearby refdes and net names (pref
 #### Scenario: Nearby net suggested
 - **WHEN** the query is `KEY_DAHX` on the open-key fixture
 - **THEN** `ok` is false and `suggestions` includes `KEY_DAH`
+
+### Requirement: Net names as KiCad names them
+`explain` SHALL show a net under the name `kicad-cli` gives it in a netlist: the words in braces that KiCad turns back into a character when it names a net (`{slash}` is `/`, and the others KiCad decodes) SHALL be shown as that character, in every hit and in the suggestions. A query SHALL find the net spelled either way. The name of a pin SHALL be shown as the symbol stores it, because KiCad does not turn it back. PINOUT.md rows and doc mentions SHALL be matched to the net by the same name; the lines of a doc are shown as written.
+
+#### Scenario: A slash stored as {slash}
+- **WHEN** both labels of the net on U1 pin 5 and R2 pin 1 are stored as `KEY{slash}DAH` and the query is `KEY/DAH`
+- **THEN** the hit kind is `net`, the name is `KEY/DAH`, and U1.5 and R2.1 are listed
+
+#### Scenario: The stored spelling finds the net too
+- **WHEN** the query is `KEY{slash}DAH` on the same schematic
+- **THEN** the hit is the same net, named `KEY/DAH`
+
+#### Scenario: Pins and parts show the KiCad name
+- **WHEN** `U1.GPIO14` or `U1` is explained on the same schematic
+- **THEN** the net of the pin is `KEY/DAH`, and no output holds `{slash}`
+
+#### Scenario: A word that is not an escape
+- **WHEN** a label is stored as `A{semicolon}B`, `~{RST}` or `A{SLASH}B`
+- **THEN** the net keeps that name, as it does in the KiCad netlist
