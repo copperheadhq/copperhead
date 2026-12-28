@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn } from './types.js';
 
@@ -29,6 +29,11 @@ const TEXT_PROTOCOL_VERSION = 2;
  * The key is a content hash of the full message history and the advertised tool
  * names, so any change to the conversation or available tools is a fresh call.
  */
+/** Poisoned turn written before claude-code rejected `is_error` results (#533). */
+function isPoisonedErrorTurn(turn: Turn): boolean {
+  return typeof turn.text === 'string' && turn.text.startsWith('API Error:') && (!turn.toolCalls || turn.toolCalls.length === 0);
+}
+
 export class CachingProvider implements Provider {
   readonly name: string;
   private hits = 0;
@@ -78,10 +83,15 @@ export class CachingProvider implements Provider {
     if (existsSync(file)) {
       try {
         const cached = JSON.parse(await readFile(file, 'utf8')) as Turn;
-        this.hits++;
-        this.log?.(`llm-cache: replayed a cached response (hit #${this.hits}, no tokens spent)`);
-        // Report zero usage: replaying a cached turn costs nothing.
-        return { ...cached, usage: { inputTokens: 0, outputTokens: 0 } };
+        if (isPoisonedErrorTurn(cached)) {
+          await unlink(file).catch(() => {});
+          this.log?.('llm-cache: discarded a cached API Error response (#533)');
+        } else {
+          this.hits++;
+          this.log?.(`llm-cache: replayed a cached response (hit #${this.hits}, no tokens spent)`);
+          // Report zero usage: replaying a cached turn costs nothing.
+          return { ...cached, usage: { inputTokens: 0, outputTokens: 0 } };
+        }
       } catch {
         // corrupt/partial cache file — fall through and regenerate
       }
