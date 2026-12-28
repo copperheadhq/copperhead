@@ -10,7 +10,7 @@ name: PR lint
 # Uses pull_request_target so the job holds a writable token and can post its result as a
 # comment on fork PRs (a plain pull_request run gets a read-only token on forks). This is safe
 # here only because the workflow never checks out or runs PR code: the lint script comes from
-# the base commit, the PR body and title arrive as env vars, and the changed-file list is read
+# the default branch, the PR body and title arrive as env vars, and the changed-file list is read
 # from the API as data. Do not check out the PR head.
 on:
   pull_request_target:
@@ -26,10 +26,12 @@ jobs:
     # Drafts are works in progress; Dependabot does not use our template.
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
     steps:
-      - name: Check out the lint script from the base commit
+      # No ref: on pull_request_target the checkout defaults to the default-branch commit this
+      # workflow file was read from, so the script always matches the workflow that runs it.
+      # The PR's base commit does not: a PR based on main before the script existed has none.
+      - name: Check out the lint script from the default branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
 
