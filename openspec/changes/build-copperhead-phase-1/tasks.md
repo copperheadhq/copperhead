@@ -63,7 +63,7 @@
 
 ## 7. `check` command
 
-- [x] 7.1 Implement `copperhead check` (with `verify` alias): ERC + DRC + drift + `openspec validate` + mechanical constraint checks; zero LLM/network calls; non-zero exit on any violation (AC-2.1, AC-2.2)
+- [x] 7.1 Implement `copperhead check` (with `verify` alias): ERC + DRC + drift + `openspec validate` + mechanical constraint checks; zero LLM/network calls; non-zero exit on violations and missing configured PCBs (AC-2.1, AC-2.2, AC-2.7)
 - [x] 7.2 Implement `--json` output with stable keys (AC-2.4)
 - [x] 7.3 Tests: clean fixture passes < 60 s with network guard asserting no api.* calls; broken-pin fixture fails with location; BOM-drift fixture fails naming doc/claim/actual (AC-2.5)
 
@@ -87,6 +87,7 @@
 - [x] 9.4 Stage 5: first-draft layout — rule-driven placement coordinates, power/critical net routing, DRC gate, auto-written `## Draft quality` section in LAYOUT.md
 - [x] 9.5 Stage 6: outputs package via kicad-cli — gerbers+drill zip (JLC/PCBWay profile), DXF/STEP, SVG renders, ordering BOM.csv from BOM.md
 - [x] 9.6 Stage 7: firmware scaffold + pins.h generated from PINOUT.md; vendor toolchain build gate with explicit "not compiled here" fallback in DEVPLAN.md
+- [x] 9.6a Stage 7 on a board with nothing programmable: a `# No firmware` firmware/README.md with a written reason (an HTML comment is not one) completes the stage only when every schematic symbol is from a stock non-programmable library, stock analog and timer libraries included (AC-15.45, #377)
 - [x] 9.7 Stage 8: DEVPLAN.md (bring-up steps, test points, risk list, prototype order plan)
 - [ ] 9.8 Interactive mode: spec-approval and pre-export gates re-enabled with --interactive; resumability test (kill after BOM stage, re-run continues)
 
@@ -96,7 +97,7 @@
 - [x] 10.2 Implement `sync --dry-run`: print the full report (doc, claim, actual, proposed resolution), write nothing (AC-7.4)
 - [x] 10.3 Implement the resolve phase: spec-gated agent run seeded with the report, truth precedence (KiCad = as-built facts, specs/budgets = requirements), single commit with DECISIONS/CHANGELOG entries (AC-7.1, AC-7.2)
 - [x] 10.4 Implement violation flagging: inconsistencies that imply a requirement violation are reported with both sides and the governing spec, never rewritten, exit non-zero (AC-7.3)
-- [ ] 10.5 Tests: doc-drift fixture resolved then `check` clean; dual-write gap repaired both directions; violation fixture flagged not rewritten; clean repo no-op and double-run idempotence (AC-7.5)
+- [x] 10.5 Tests: doc-drift fixture resolved then `check` clean; dual-write gap repaired both directions; violation fixture flagged not rewritten; clean repo no-op and double-run idempotence (AC-7.5). In `test/sync-resolve.test.ts`, the resolve runs driven by a scripted provider through an optional `provider` test seam on `syncResolve`
 
 ## 11. Submission readiness
 

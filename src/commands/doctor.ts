@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { execa } from 'execa';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -9,11 +10,15 @@ import {
   loadConfig,
   resolveCompatSettings,
   resolveModel,
+  unknownCompatApiError,
   type CompatSettings,
   type CopperheadConfig,
 } from '../config.js';
-import { kicadCliVersion } from '../kicad/cli.js';
+import { discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
+import { kicadCliVersion, MIN_KICAD_MAJOR } from '../kicad/cli.js';
 import { redactSecrets } from '../util/redact.js';
+import { isNotFoundError } from '../util/preflight.js';
+import { commitIdentityProblem } from '../util/git.js';
 
 const execFileP = promisify(execFile);
 
@@ -44,7 +49,12 @@ export interface DoctorDeps {
   nodeVersion: string;
   kicadVersion: () => Promise<string>;
   gitVersion: () => Promise<string>;
+  /** Why git cannot name a commit's author in `repo` (null: it can); see commitIdentityProblem. */
+  gitIdentity: (repo: string) => Promise<string | null>;
+  openspecVersion: () => Promise<string>;
   env: NodeJS.ProcessEnv;
+  /** Router discovery (add-autoroute-stage); injectable so tests never depend on Java or KiCad. */
+  router: (config: CopperheadConfig) => Promise<RouterAvailability>;
 }
 
 function defaultDeps(): DoctorDeps {
@@ -54,7 +64,42 @@ function defaultDeps(): DoctorDeps {
     // `git --version` prints "git version 2.34.1"; keep only the number, the
     // report already labels the row "git".
     gitVersion: async () => (await execFileP('git', ['--version'])).stdout.trim().replace(/^git version\s+/, ''),
+    gitIdentity: commitIdentityProblem,
+    /**
+     * Probes `openspec --version` via execa, the same probe shape as the real
+     * call site (src/openspec/cli.ts): execa resolves Windows .cmd/.bat shims
+     * via cross-spawn without a shell, so a missing binary still yields ENOENT
+     * (what isNotFoundError expects) on every platform, instead of a
+     * shell-reported exit 127/"not found".
+     * @returns the trimmed stdout of `openspec --version` (e.g. "1.8.0").
+     */
+    openspecVersion: async () => (await execa('openspec', ['--version'])).stdout.trim(),
     env: process.env,
+    router: (config) => discoverRouter(config.router ?? {}),
+  };
+}
+
+/**
+ * The board router (add-autoroute-stage, AC-24.26): optional, so it reports
+ * `ok` or `info` and never fails `doctor`. Each piece is named, present or
+ * missing, with how to install what is missing.
+ */
+export function routerCheck(a: RouterAvailability): DoctorCheck {
+  if (a.ok) {
+    return { name: 'router', status: 'ok', detail: `${a.engine} ${a.version}; KiCad pcbnew ${a.python.version} with Specctra export/import; Java found` };
+  }
+  const missing = new Map(a.missing.map((m) => [m.what, m]));
+  const piece = (what: 'pcbnew' | 'java' | 'freerouting', label: string): string => {
+    const m = missing.get(what);
+    return m ? `${label} missing (${m.why})` : `${label} found`;
+  };
+  return {
+    name: 'router',
+    status: 'info',
+    detail:
+      `unavailable (optional; create leaves boards unrouted, labelled in Draft quality, until it is installed): ` +
+      `${piece('pcbnew', 'KiCad pcbnew with Specctra')}; ${piece('java', 'Java')}; ${piece('freerouting', a.engine === 'freerouting' ? 'Freerouting jar' : `${a.engine} router`)}`,
+    hint: a.missing.map((m) => `${m.what}: ${m.hint}`).join(' | '),
   };
 }
 
@@ -73,28 +118,107 @@ function nodeCheck(version: string): DoctorCheck {
   };
 }
 
+// MIN_KICAD_MAJOR (imported from kicad/cli.ts) enforces the minimum supported KiCad version for ERC/DRC.
+// Behaviour note: kicadCheck() returns status: 'fail' (exit non-zero) for any
+// kicad-cli version below this threshold, and for output that contains no
+// parseable N.N version token. This is intentional user-visible behaviour and
+// is NOT a no-op hint correction: users on KiCad 7 will see doctor fail where
+// it previously succeeded. The gate mirrors the README's stated requirement and
+// follows the same pattern as MIN_NODE_MAJOR above.
+
 async function kicadCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
   try {
-    return { name: 'kicad-cli', status: 'ok', detail: await probe() };
+    const raw = await probe();
+    // Anchored match: require a version-shaped token at the start of a line so
+    // an incidental N.N elsewhere in stdout (e.g. "OpenGL 3.2 unsupported")
+    // does not shadow the real KiCad version. The `m` flag makes ^ match
+    // line-starts within a multi-line string.
+    const match = raw.match(/(?:^|\n)\s*(?:kicad-cli\s+)?v?(\d+)\.\d+/m);
+    const major = match ? Number(match[1]) : NaN;
+    if (!Number.isFinite(major)) {
+      return {
+        name: 'kicad-cli',
+        status: 'fail',
+        detail: raw || 'could not parse version',
+        hint: `copperhead needs KiCad >= ${MIN_KICAD_MAJOR}; install or configure a compatible kicad-cli.`,
+      };
+    }
+    if (major < MIN_KICAD_MAJOR) {
+      return {
+        name: 'kicad-cli',
+        status: 'fail',
+        detail: `${raw} (< ${MIN_KICAD_MAJOR})`,
+        hint: `copperhead needs KiCad >= ${MIN_KICAD_MAJOR}; upgrade KiCad (https://www.kicad.org/download/).`,
+      };
+    }
+    return { name: 'kicad-cli', status: 'ok', detail: raw };
   } catch {
     return {
       name: 'kicad-cli',
       status: 'fail',
       detail: 'not found on PATH',
-      hint: 'install KiCad >= 9 (bundles kicad-cli); ERC/DRC gates need it.',
+      hint: 'install KiCad >= 8 (bundles kicad-cli); ERC/DRC gates need it.',
     };
   }
 }
 
-async function gitCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+async function gitCheck(probe: () => Promise<string>, identity: () => Promise<string | null>): Promise<DoctorCheck> {
+  let version: string;
   try {
-    return { name: 'git', status: 'ok', detail: await probe() };
+    version = await probe();
   } catch {
     return {
       name: 'git',
       status: 'fail',
       detail: 'not found on PATH',
       hint: 'install git; copperhead snapshots and commits its work.',
+    };
+  }
+  // every do/create/sync run commits its verified work, and refuses up front
+  // when git cannot (gitPreflight), so doctor says so instead of "ready"
+  const problem = await identity().catch(() => null);
+  if (problem) {
+    return {
+      name: 'git',
+      status: 'fail',
+      detail: `${version}; cannot commit: ${problem}`,
+      hint: 'set a name and email: git config --global user.name "Your Name" && git config --global user.email "you@example.com"',
+    };
+  }
+  return { name: 'git', status: 'ok', detail: version };
+}
+
+/**
+ * Report whether the `openspec` CLI is reachable, needed for `validate_change`
+ * and the `create` pipeline. Fails soft like `kicadCheck`/`gitCheck`: a
+ * missing or erroring probe is returned as a `fail` check, never thrown.
+ * @param probe resolves the openspec version string, or rejects if the CLI
+ *   can't be run (e.g. not found on PATH).
+ * @returns an `ok` check with the version on success; a `fail` check with an
+ *   install hint when `probe` rejects with a not-found error (per
+ *   `isNotFoundError`), or a `fail` check with the flattened error message
+ *   otherwise.
+ */
+async function openspecCheck(probe: () => Promise<string>): Promise<DoctorCheck> {
+  try {
+    return { name: 'openspec', status: 'ok', detail: await probe() };
+  } catch (err) {
+    if (isNotFoundError(err)) {
+      return {
+        name: 'openspec',
+        status: 'fail',
+        detail: 'not found on PATH',
+        hint: 'npm i -g @fission-ai/openspec; validate_change and the create pipeline need it.',
+      };
+    }
+    // Collapse embedded newlines/whitespace from a raw shell/subprocess error:
+    // formatDoctor's column layout assumes a single-line detail, and wrapWords
+    // splits on plain spaces only.
+    const rawMessage = (err as Error).message || String(err);
+    return {
+      name: 'openspec',
+      status: 'fail',
+      detail: rawMessage.replace(/\s+/g, ' ').trim(),
     };
   }
 }
@@ -131,9 +255,9 @@ export function checkCredential(
     const settings = compat ?? { apiKeyEnv: DEFAULT_API_KEY_ENV };
     // Display only: some endpoints embed a credential in the URL itself (a
     // query param, userinfo) — Gemini's compat endpoint does this with
-    // ?key=..., in a format redactSecrets' key-shape patterns don't cover.
-    // Drop the query and userinfo entirely rather than pattern-matching, so
-    // this holds regardless of what a given provider's key looks like.
+    // ?key=.... redactSecrets covers known key shapes, but a key embedded in
+    // a URL query isn't reliably one of them, so drop the query and userinfo
+    // entirely rather than pattern-matching, regardless of shape.
     // isLocalEndpoint() below still runs against the raw settings.baseURL,
     // never this.
     const where = (() => {
@@ -151,6 +275,16 @@ export function checkCredential(
         status: 'fail',
         detail: `${shownModel} -> compat: no endpoint configured`,
         hint: 'set COPPERHEAD_BASE_URL, or "baseURL" in .copperhead/config.json.',
+      };
+    }
+    // Mirrors makeProvider: an API the route does not speak fails the run
+    // before its first request, so doctor must not report it ready.
+    if (settings.unknownApi) {
+      return {
+        name: 'provider',
+        status: 'fail',
+        detail: `${shownModel} -> compat: ${unknownCompatApiError(redactSecrets(settings.unknownApi))}`,
+        hint: 'set COPPERHEAD_COMPAT_API (or "compatApi") to chat or responses, or unset it for chat.',
       };
     }
     if (isLocalEndpoint(settings.baseURL)) {
@@ -379,7 +513,8 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [
     nodeCheck(deps.nodeVersion),
     await kicadCheck(deps.kicadVersion),
-    await gitCheck(deps.gitVersion),
+    await gitCheck(deps.gitVersion, () => deps.gitIdentity(opts.repoRoot)),
+    await openspecCheck(deps.openspecVersion),
     providerCheck(opts.model, config, deps.env),
   ];
   if (resolvedModel) {
@@ -387,6 +522,8 @@ export async function runDoctor(opts: RunDoctorOptions): Promise<DoctorReport> {
     if (privacy) checks.push(privacy);
   }
   checks.push(configError ?? projectCheck(config, opts.repoRoot));
+  // optional: never a `fail`, so it cannot make doctor exit non-zero (AC-24.26)
+  checks.push(await deps.router(config).then(routerCheck, (e: unknown) => ({ name: 'router', status: 'info' as const, detail: `could not check: ${(e as Error).message}` })));
   // `warn` and `info` never block: only a hard failure means "not ready".
   return { ok: checks.every((c) => c.status !== 'fail'), checks };
 }

@@ -2,8 +2,48 @@ export interface RetryOpts {
   retries?: number;
   baseMs?: number;
   isRetryable?: (err: unknown) => boolean;
-  onRetry?: (attempt: number, err: unknown) => void;
+  /** Called before each wait with the attempt number and how long it will wait. */
+  onRetry?: (attempt: number, err: unknown, waitMs: number) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** Longest wait a 429's retry-after is honoured to (default MAX_RETRY_AFTER_MS). */
+  maxRetryAfterMs?: number;
+}
+
+/**
+ * The longest wait a rate limit's retry-after is honoured to. A token-a-minute
+ * window drains within a minute; anything past this is left to the next
+ * attempt's own retry-after rather than a stall the operator cannot see.
+ */
+export const MAX_RETRY_AFTER_MS = 90_000;
+
+/**
+ * How long the response behind `err` asked the client to wait, in ms:
+ * `retry-after-ms` (OpenAI, Azure OpenAI), else `retry-after` as seconds or an
+ * HTTP date. SDK errors carry their headers as a fetch `Headers` or a plain
+ * record, so both are read. Null when no usable value is present.
+ */
+export function retryAfterMs(err: unknown, now = Date.now()): number | null {
+  const headers = (err as { headers?: unknown } | null | undefined)?.headers;
+  if (!headers || typeof headers !== 'object') return null;
+  const get = (name: string): string | undefined => {
+    if (typeof (headers as { get?: unknown }).get === 'function') {
+      return (headers as { get: (n: string) => string | null }).get(name)?.trim() || undefined;
+    }
+    for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+      if (k.toLowerCase() !== name) continue;
+      const first = Array.isArray(v) ? v[0] : v;
+      return first == null ? undefined : String(first).trim() || undefined;
+    }
+    return undefined;
+  };
+  const number = /^\d+(\.\d+)?$/;
+  const ms = get('retry-after-ms');
+  if (ms && number.test(ms)) return Number(ms);
+  const after = get('retry-after');
+  if (!after) return null;
+  if (number.test(after)) return Number(after) * 1000;
+  const at = Date.parse(after);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
 }
 
 export function isRateLimit(err: unknown): boolean {
@@ -41,7 +81,12 @@ export function sessionLimit(err: unknown): SessionLimit | null {
   return { resetsAt: reset?.[1]?.trim() ?? null };
 }
 
-/** Exponential backoff ×N for rate limits (SPEC §4.5). */
+/**
+ * Exponential backoff ×N for rate limits (SPEC §4.5). Each wait is at least
+ * the retry-after the error's response asked for, honoured up to
+ * `maxRetryAfterMs` (AC-3.25): a per-deployment token limit names the moment
+ * its window reopens, and retrying before then only spends an attempt.
+ */
 export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOpts = {}): Promise<T> {
   const retries = opts.retries ?? 3;
   const baseMs = opts.baseMs ?? 1000;
@@ -54,8 +99,11 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOpts = {}): 
     } catch (err) {
       lastErr = err;
       if (!isRetryable(err) || attempt === retries) throw err;
-      opts.onRetry?.(attempt + 1, err);
-      await sleep(baseMs * 2 ** attempt);
+      const backoff = baseMs * 2 ** attempt;
+      const asked = retryAfterMs(err);
+      const waitMs = asked === null ? backoff : Math.max(backoff, Math.min(asked, opts.maxRetryAfterMs ?? MAX_RETRY_AFTER_MS));
+      opts.onRetry?.(attempt + 1, err, waitMs);
+      await sleep(waitMs);
     }
   }
   throw lastErr;
