@@ -1,6 +1,8 @@
 # Routing fixtures (add-autoroute-stage)
 
-These fixtures are the drafting fixture (`test/fixtures/draft`) populated onto a board by `populateBoard`. The board has five parts (C1, J1, R1, R2, U1) and nine nets in a 30 × 20 mm outline, and is written in KiCad 8 format (`version 20240108`, nets by code).
+These fixtures start from the drafting fixture (`test/fixtures/draft`) populated onto a board by `populateBoard`. The board has five parts (C1, J1, R1, R2, U1) and nine nets in a 30 × 20 mm outline.
+
+`placed.kicad_pcb` and `prerouted.kicad_pcb` use KiCad 8 format (`version 20240108`, nets by code). The three `imported-*.kicad_pcb` files and the `grounded`, `masked`, `planes`, and `poured` boards use KiCad 10 format (`version 20260206`). Use KiCad 10 to open those fixtures.
 
 | File | What it is |
 | --- | --- |
