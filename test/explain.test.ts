@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
@@ -215,4 +215,110 @@ describe('copperhead explain (CLI)', () => {
       await cleanup();
     }
   }, 60_000);
+});
+
+describe('copperhead explain (a name that starts with a dash)', () => {
+  // negative rails, as an analog board has them: the two 3V3 labels become -5V (U1.1, R1.1) and the two EN
+  // labels -VBAT (U1.2, R1.2). -VBAT starts with the version flag, -5V with a digit.
+  async function negativeRails() {
+    const fx = await tempFixtureRepo();
+    const sch = path.join(fx.repo, 'hardware', 'open-key.kicad_sch');
+    const text = await readFile(sch, 'utf8');
+    const renamed = text
+      .replaceAll('(global_label "3V3"', '(global_label "-5V"')
+      .replaceAll('(global_label "EN"', '(global_label "-VBAT"');
+    await writeFile(sch, renamed, 'utf8');
+    await mkdir(path.join(fx.repo, '.copperhead'), { recursive: true });
+    await writeFile(
+      path.join(fx.repo, '.copperhead', 'config.json'),
+      JSON.stringify({ schematic: 'hardware/open-key.kicad_sch', docs: 'docs/' }),
+      'utf8',
+    );
+    return fx;
+  }
+  // like cli(), without the --repo in front
+  const bare = (...args: string[]) =>
+    execa('npx', ['tsx', 'src/cli.ts', ...args], { cwd: ROOT, reject: false, env: { NO_COLOR: '1' } });
+  type Net = { ok: true; hit: { kind: string; name: string; pins: { ref: string; number: string }[] } };
+
+  it.each([
+    ['-5V', ['R1.1', 'U1.1']],
+    ['-VBAT', ['R1.2', 'U1.2']],
+  ])('looks up %s without a --, with the options on either side of it', async (name, pins) => {
+    const { repo, cleanup } = await negativeRails();
+    try {
+      const prose = await cli(repo, 'explain', name);
+      expect(prose.exitCode, prose.stderr).toBe(0);
+      expect(prose.stdout).toContain(`net ${name}`);
+      for (const pin of pins) expect(prose.stdout).toContain(pin);
+
+      for (const args of [
+        ['--json', 'explain', name],
+        ['explain', '--json', name],
+        ['explain', name, '--json'],
+      ]) {
+        const json = await cli(repo, ...args);
+        expect(json.exitCode, `${args.join(' ')}: ${json.stderr}`).toBe(0);
+        const parsed = JSON.parse(json.stdout) as Net;
+        expect(parsed.hit.kind).toBe('net');
+        expect(parsed.hit.name).toBe(name);
+        expect(parsed.hit.pins.map((p) => `${p.ref}.${p.number}`)).toEqual(pins);
+      }
+
+      // --repo after the name, as well as before it
+      const after = await bare('explain', name, '--repo', repo);
+      expect(after.exitCode, after.stderr).toBe(0);
+      expect(after.stdout).toContain(`net ${name}`);
+
+      // with a second word, the first still wins, as it does for two ordinary names
+      const two = await cli(repo, 'explain', name, 'U1');
+      expect(two.exitCode, two.stderr).toBe(0);
+      expect(two.stdout).toContain(`net ${name}`);
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
+  it('says "nothing named" for a missing name that starts with a dash, not "unknown option"', async () => {
+    const { repo, cleanup } = await negativeRails();
+    try {
+      const res = await cli(repo, 'explain', '-9V');
+      expect(res.exitCode).toBe(1);
+      expect(res.stdout).toContain('nothing named -9V');
+      expect(res.stderr).not.toContain('unknown option');
+    } finally {
+      await cleanup();
+    }
+  }, 60_000);
+
+  it('still reads --, -V, -h and a mistyped long option as options', async () => {
+    const { repo, cleanup } = await negativeRails();
+    try {
+      const { version } = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')) as { version: string };
+
+      const dashes = await cli(repo, 'explain', '--', '-5V');
+      expect(dashes.exitCode, dashes.stderr).toBe(0);
+      expect(dashes.stdout).toContain('net -5V');
+
+      // a name that starts with two dashes still needs a -- of its own
+      const longName = await cli(repo, 'explain', '--', '--odd');
+      expect(longName.exitCode).toBe(1);
+      expect(longName.stdout).toContain('nothing named --odd');
+
+      const ver = await cli(repo, 'explain', '-V');
+      expect(ver.exitCode).toBe(0);
+      expect(ver.stdout.trim()).toBe(version);
+
+      const help = await cli(repo, 'explain', '-h');
+      expect(help.exitCode).toBe(0);
+      expect(help.stdout).toContain('Usage: copperhead explain');
+
+      const typo = await cli(repo, 'explain', '--jsno');
+      expect(typo.exitCode).toBe(1);
+      expect(typo.stderr).toContain("unknown option '--jsno'");
+      expect(typo.stderr).toContain('Did you mean --json?');
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
 });

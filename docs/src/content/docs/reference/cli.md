@@ -160,6 +160,7 @@ With `--json`, prints `outcome` (`routed`, `partial`, `failed`, `blocked` or `un
 ```bash
 copperhead explain U1
 copperhead explain GND
+copperhead explain -5V
 copperhead explain U1.GPIO14
 copperhead --json explain R2.1
 ```
@@ -174,6 +175,8 @@ Makes **no LLM calls and no network requests**. Does not require `kicad-cli` (it
 | `1` | Unknown query, missing schematic, or a read error. Nearby names are suggested when they exist. |
 
 With `--json`, prints `{ ok: true, hit }` or `{ ok: false, error, suggestions }`. `hit.kind` is `part`, `net`, or `pin`.
+
+A name that starts with a single dash, such as a negative supply rail (`-5V`, `-VBAT`), is read as the name, with no `--` needed, and `--json`, `--plain` and `--repo` work on either side of it. `-h` and `-V` still print the help and the version, and any other word that starts with `--` is an option, so `copperhead explain --jsno` is an unknown-option error. A name that starts with `--` goes after a `--` of your own (`copperhead explain -- --odd-name`).
 
 ## `copperhead draft schematic`
 
