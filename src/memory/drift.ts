@@ -4,6 +4,7 @@ import path from 'node:path';
 import { listSymbols, pinNets, type SchematicSymbol } from '../kicad/sexp.js';
 import {
   parseCanonicalRows,
+  parseCanonicalTables,
   parseBomTable,
   parsePinoutRows,
   pinoutColumnReport,
@@ -126,9 +127,18 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
     // Resolve columns by header name, not position: the PINOUT table may be
     // `Refdes | Pin | Net` or the scaffold's `Refdes | Pin | Name | Net | Notes`.
     // A fixed net index read every pin as "NC" on the 3-column form (#I12).
-    const rows = parsePinoutRows(pinoutMd);
+    const rows = parsePinoutRows(pinoutMd).filter(({ ref, pin }) => ref && pin);
+    if (nets.length > 0 && rows.length === 0 && parseCanonicalTables(pinoutMd).some(({ header }) => {
+      const columns = header.cells.map((cell) => cell.toLowerCase());
+      return columns.includes('refdes') && columns.includes('pin') && columns.includes('net');
+    })) {
+      mismatches.push({
+        doc: 'PINOUT.md',
+        claim: 'the pin table documents schematic pin assignments',
+        actual: 'no pin assignments found in the pin table',
+      });
+    }
     for (const { ref, pin: pinNumber, net } of rows) {
-      if (!ref || !pinNumber) continue;
       const k = `${ref}:${pinNumber}`;
       if (!netOf.has(k)) {
         mismatches.push({ doc: 'PINOUT.md', claim: `${k} exists`, actual: `${k} not in schematic` });
