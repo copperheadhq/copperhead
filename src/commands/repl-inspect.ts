@@ -99,7 +99,8 @@ export async function formatGitInspect(repoRoot: string): Promise<string> {
     headCommit(repoRoot).catch(() => 'unknown'),
     isDirty(repoRoot).catch(() => null),
     uncommittedCount(repoRoot).catch(() => null),
-    execa('git', ['status', '--porcelain'], { cwd: repoRoot }).then((r) =>
+    // untracked files asked for by name, as in isDirty(): the list shows what the count counts
+    execa('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: repoRoot }).then((r) =>
       r.stdout ? r.stdout.split('\n').filter(Boolean) : [],
     ),
   ]);
