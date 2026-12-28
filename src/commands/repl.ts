@@ -13,7 +13,7 @@ import { animateMarkAt, staggerWrite } from '../agent/animate.js';
 import { runAgentLoop, type BudgetExhaustedStats, type RunResult } from '../agent/loop.js';
 import type { ModelSource } from '../config.js';
 import { loadConfig } from '../config.js';
-import { branchName, headCommit, isDirty, isGitRepo, uncommittedCount } from '../util/git.js';
+import { branchName, headCommit, isDirty, isGitRepo, ownershipRefusal, uncommittedCount } from '../util/git.js';
 import { shortPath } from '../util/paths.js';
 import { redactSecrets } from '../util/redact.js';
 import { pickModel, type SelectItem } from '../util/select.js';
@@ -238,7 +238,7 @@ function isTtyStream(input: NodeJS.ReadableStream, output: NodeJS.WritableStream
   return Boolean((input as NodeJS.ReadStream).isTTY) && Boolean((output as NodeJS.WriteStream).isTTY);
 }
 
-async function statusText(opts: ReplOptions): Promise<string> {
+export async function statusText(opts: ReplOptions): Promise<string> {
   const repo = path.resolve(opts.repoRoot);
   const lines = [
     '',
@@ -261,7 +261,8 @@ async function statusText(opts: ReplOptions): Promise<string> {
       dirty === null ? 'unknown' : dirty ? `dirty (${n ?? '?'} file(s))` : ok('clean');
     lines.push(metaRow('git', `${branch}@${commit.slice(0, 7)}  ${state}`));
   } else {
-    lines.push(metaRow('git', warn('not a git repository')));
+    const refused = await ownershipRefusal(repo);
+    lines.push(metaRow('git', warn(refused ? refused.message : 'not a git repository')));
   }
 
   try {

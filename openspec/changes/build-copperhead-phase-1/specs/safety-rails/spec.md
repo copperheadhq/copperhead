@@ -39,6 +39,13 @@ API keys SHALL exist only in environment variables; `.env` and `.copperhead/runs
 - **WHEN** the repo's first commit is inspected
 - **THEN** `.gitignore` already includes `.env` and `.copperhead/runs/`
 
+### Requirement: A repository git will not open is refused for that reason
+`do`, `repl` and `create` SHALL refuse to start when git itself will not open the repository because another user owns it (git's "dubious ownership" check), quoting git's reason and the `git config --global --add safe.directory <path>` line that marks it safe; they SHALL NOT report it as a missing repository or offer `git init`, and SHALL NOT change the user's git configuration.
+
+#### Scenario: Another user owns the repository (AC-4.4)
+- **WHEN** git refuses a repository with "detected dubious ownership" and a run starts
+- **THEN** it refuses with git's reason and the exact `git config --global --add safe.directory <path>` line, offers no `git init`, and leaves the user's git configuration as it was
+
 ### Requirement: No invented part numbers
 The agent SHALL never present an MPN as verified: any newly introduced part MUST carry a datasheet-verifiable justification in BOM.md and be flagged `UNVERIFIED` for human review.
 

@@ -606,6 +606,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 - **AC-4.1** No file in the repo, transcript, or any commit ever contains a string matching `sk-[A-Za-z0-9_-]{20,}` (grep the whole tree + `.copperhead/runs/` after all tests).
 - **AC-4.2** A tool call with a path outside the repo root (e.g. `../../etc/hosts`) is rejected.
 - **AC-4.3** `.gitignore` includes `.env` and `.copperhead/runs/` in the very first commit of the repo.
+- **AC-4.4** A repository that git itself will not open because another user owns it (git reports `detected dubious ownership`) is refused for that reason, quoting git's message and the `git config --global --add safe.directory <path>` line that marks it safe, and never as a missing repository: `git init` is not offered. copperhead only prints the line; it does not change the user's git configuration.
 
 ### AC-7 · `copperhead sync` — full-state consistency
 

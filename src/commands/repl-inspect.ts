@@ -17,7 +17,7 @@ import { openspecValidate } from '../openspec/cli.js';
 import { copper, dim, ok, warn, err } from '../agent/theme.js';
 import { traceRule } from '../agent/animate.js';
 import { shortPath } from '../util/paths.js';
-import { branchName, headCommit, isDirty, isGitRepo, uncommittedCount } from '../util/git.js';
+import { branchName, headCommit, isDirty, isGitRepo, ownershipRefusal, uncommittedCount } from '../util/git.js';
 
 function meta(label: string, value: string): string {
   return `  ${dim(label.padEnd(12))} ${value}`;
@@ -92,7 +92,8 @@ export async function formatConfigInspect(repoRoot: string): Promise<string> {
 /** `/git` — porcelain status + branch tip. */
 export async function formatGitInspect(repoRoot: string): Promise<string> {
   if (!(await isGitRepo(repoRoot))) {
-    return ['', warn('  git: not a repository'), ''].join('\n');
+    const refused = await ownershipRefusal(repoRoot);
+    return ['', warn(refused ? `  git: ${refused.message}` : '  git: not a repository'), ''].join('\n');
   }
   const [branch, commit, dirty, n, porcelain] = await Promise.all([
     branchName(repoRoot).catch(() => 'unknown'),
