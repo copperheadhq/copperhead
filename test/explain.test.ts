@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,40 @@ const cli = (repo: string, ...args: string[]) =>
   });
 
 describe('explainQuery (schematic lookup)', () => {
+  it('distinguishes a connection without a label from an unwired pin', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = (await readFile(sch, 'utf8')).replace(/^  \(global_label "KEY_DAH".*?^  \)\n/gms, '');
+      await writeFile(sch, `${source.slice(0, source.lastIndexOf(')'))}
+        (wire (pts (xy 127 101.6) (xy 96.52 101.6)))
+        (wire (pts (xy 96.52 101.6) (xy 96.52 106.68)))
+      )`);
+      await runInit({ repoRoot: repo, installHooks: false });
+
+      const connected = await runExplain(repo, 'U1.5');
+      expect(connected.result).toMatchObject({
+        ok: true,
+        hit: { kind: 'pin', net: null, unnamedConnection: true },
+      });
+      expect(connected.text).toContain('(connected, unnamed)');
+
+      const unwired = await runExplain(repo, 'U1.3');
+      expect(unwired.result).toMatchObject({ ok: true, hit: { kind: 'pin', net: null } });
+      expect(unwired.result).not.toHaveProperty('hit.unnamedConnection');
+      expect(unwired.text).toContain('(unconnected)');
+
+      const part = await runExplain(repo, 'R2');
+      expect(part.result).toMatchObject({
+        ok: true,
+        hit: { kind: 'part', pins: [{ number: '1', net: null, unnamedConnection: true }, { number: '2', net: 'GND' }] },
+      });
+      expect(part.text).toContain('(connected, unnamed)');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('explains a refdes with pins, nets, and BOM after init', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {

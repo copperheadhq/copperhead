@@ -309,6 +309,8 @@ export interface PinNet {
   pinNumber: string;
   pinName: string;
   net: string | null;
+  /** This pin shares an unnamed wire group with another distinct pin. */
+  unnamedConnection?: true;
 }
 
 // ---------- Read-only geometry accessors for the legibility checker ----------
@@ -674,12 +676,24 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
 
     const groupNet = new Map<string, string>();
     for (const [k, name] of netNameAt) groupNet.set(uf.find(k), name);
+    const firstPinInGroup = new Map<string, string>();
+    const connectedUnnamedGroups = new Set<string>();
     for (const { sym, pin, k } of symPins) {
+      const group = uf.find(k);
+      if (groupNet.has(group)) continue;
+      const pinId = `${sym.ref}\0${pin.number}`;
+      const first = firstPinInGroup.get(group);
+      if (first === undefined) firstPinInGroup.set(group, pinId);
+      else if (first !== pinId) connectedUnnamedGroups.add(group);
+    }
+    for (const { sym, pin, k } of symPins) {
+      const group = uf.find(k);
       out.push({
         ref: sym.ref,
         pinNumber: pin.number,
         pinName: pin.name,
-        net: groupNet.get(uf.find(k)) ?? null,
+        net: groupNet.get(group) ?? null,
+        ...(connectedUnnamedGroups.has(group) ? { unnamedConnection: true } : {}),
       });
     }
   }
