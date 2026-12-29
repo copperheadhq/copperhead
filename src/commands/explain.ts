@@ -254,7 +254,7 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
       const byName = onRef.filter((p) => p.pinName !== '~' && eq(p.pinName, pinTok));
       if (byName.length > 1) {
         const nets = new Set(byName.map((p) => p.net));
-        if (nets.size > 1) {
+        if (nets.size > 1 || nets.has(null)) {
           const numbers = byName.map((p) => p.pinNumber).join(', ');
           return fail(`${ref} pins ${numbers} are named ${pinTok}: use ${ref}.<number>`);
         }

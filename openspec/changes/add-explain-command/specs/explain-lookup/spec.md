@@ -25,6 +25,10 @@
 - **WHEN** the query is `SHIELD` and only J1 has pins with that name, on pins S1 and S2
 - **THEN** `ok` is false and the error names J1 pins S1 and S2 and asks for `REF.PIN`
 
+#### Scenario: Same-named pins without a known net
+- **WHEN** the query is `U1.NC` and U1 pins 6 and 7 are both named NC without a resolved net
+- **THEN** `ok` is false and the error asks for the pin number
+
 ### Requirement: Schematic is the source of truth
 A part hit SHALL include value, footprint, library id, sheet, and every pin with its net from the schematic. A net hit SHALL list attached pins. Doc rows from BOM.md and PINOUT.md, and other markdown mentions under `docs/`, MAY decorate the hit and SHALL NOT override schematic fields.
 
