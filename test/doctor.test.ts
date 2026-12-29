@@ -307,6 +307,20 @@ describe('copperhead doctor', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('fails Cursor preflight when the launcher is not executable', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const launcher = path.join(repo, 'agent');
+      await writeFile(launcher, '#!/bin/sh\necho ran > "$0.ran"\n', { mode: 0o644 });
+      const r = await runDoctor({ repoRoot: repo, model: 'cursor', deps: deps({ env: { PATH: repo } }) });
+      expect(r.checks.find((c) => c.name === 'provider')?.status).toBe('fail');
+      expect(r.ok).toBe(false);
+      expect(existsSync(launcher + '.ran')).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('an old node major fails the node check', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
     try {
