@@ -469,6 +469,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       const chosen = await pickModel({
         output: output as NodeJS.WriteStream,
         keys: sessionKeys(),
+        nextKeys: sessionKeys,
+        input: input as NodeJS.ReadStream,
       });
       if (chosen && chosen !== opts.model) {
         opts.model = chosen;
