@@ -774,7 +774,10 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           continue;
         }
       }
-      const envelope = await dispatchToolResult(ctx, call.name, call.args, { provider });
+      const envelope = await dispatchToolResult(ctx, call.name, call.args, {
+        provider,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
       const result = flatten(envelope);
       await transcript.event('tool', { name: call.name, args: call.args, result, envelope });
       r.toolResult(call.name, envelope.summary, envelope.ok, envelope.viewHint);

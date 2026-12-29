@@ -465,3 +465,46 @@ describe('a gate question that fails without an interrupt', () => {
     });
   }, 60_000);
 });
+
+describe('interrupting generate_report', () => {
+  const report = turn(['generate_report', {}]);
+  const reads = turn(['check_drift', {}]);
+
+  it('makes no further model call and runs no tool once the signal aborts', async () => {
+    await repoWith(async (repo) => {
+      const stop = new AbortController();
+      const tools: string[] = [];
+      const provider = script(report, async () => {
+        stop.abort();
+        return reads;
+      });
+      const res = await run(repo, provider, stop.signal, {
+        renderer: { ...plainRenderer(() => {}), toolResult: (name) => void tools.push(name) },
+      });
+      expect(res.exitPath).toBe('interrupted');
+      expect(provider.calls).toBe(2);
+      const transcript = await readFile(path.join(res.transcriptDir, 'transcript.jsonl'), 'utf8');
+      expect(transcript).not.toContain('"skill-tool"');
+    });
+  }, 60_000);
+
+  it('cancels a hung report turn and hands the provider the signal', async () => {
+    await repoWith(async (repo) => {
+      const stop = new AbortController();
+      let given: AbortSignal | undefined;
+      const provider = script(report, () => {
+        setTimeout(() => stop.abort(), 20);
+        return hang();
+      });
+      const chat = provider.chat;
+      provider.chat = async (messages, t, o) => {
+        given = o?.signal;
+        return chat(messages, t, o);
+      };
+      const res = await run(repo, provider, stop.signal);
+      expect(res.exitPath).toBe('interrupted');
+      expect(given).toBe(stop.signal);
+      expect(provider.closed).toBeGreaterThan(0);
+    });
+  }, 30_000);
+});
