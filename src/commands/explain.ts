@@ -77,9 +77,11 @@ export interface ExplainFailure {
 export type ExplainResult = ExplainSuccess | ExplainFailure;
 
 const PIN_QUERY = /^([A-Za-z]{1,6}\d{1,4}[A-Za-z]?)\.(.+)$/;
+// Schematic queries use the same case and accent rules on every system locale.
+const IDENTIFIER_COLLATOR = new Intl.Collator('en-US', { sensitivity: 'accent' });
 
 function eq(a: string, b: string): boolean {
-  return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+  return IDENTIFIER_COLLATOR.compare(a, b) === 0;
 }
 
 function wordRe(query: string): RegExp {
