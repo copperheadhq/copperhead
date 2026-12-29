@@ -10,7 +10,7 @@
 
 - One command answers "what is U1 / what is on GND / what is U1.GPIO14 connected to?"
 - Stable `--json` for scripts and MCP hosts later.
-- Same lookup inside the REPL as `/explain`.
+- Same lookup inside the REPL as `/explain`, including a bare `explain` followed by a single lookup token.
 
 **Non-Goals:**
 
