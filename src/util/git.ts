@@ -548,7 +548,8 @@ export async function commitAllThroughInterrupt(repo: string, message: string, b
   } catch (err) {
     if (!killedByInterrupt(err)) throw err;
     const head = await git(repo, ['rev-parse', 'HEAD']);
-    if (head !== before && !(await isDirty(repo))) return head;
+    // A moved HEAD is that commit. The tree may stay dirty: commitAll leaves an unignored .env out.
+    if (head !== before) return head;
     return commitAll(repo, message);
   }
 }

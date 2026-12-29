@@ -194,6 +194,22 @@ describe('a commit the signal killed after it had landed', () => {
       expect((await execa('git', ['log', '--format=%H', `${before}..HEAD`], { cwd: repo })).stdout).toBe(head);
     });
   }, 30_000);
+
+  it('is kept when the tree still holds a file the commit left out', async () => {
+    await repoWith(async (repo) => {
+      const before = (await execa('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout;
+      // A .env that commitAll leaves out and cannot add to .gitignore keeps the tree dirty.
+      await chmod(path.join(repo, '.gitignore'), 0o444);
+      await writeFile(path.join(repo, '.env'), 'KEY=1\n');
+      const hook = path.join(repo, '.git', 'hooks', 'post-commit');
+      await writeFile(hook, '#!/bin/sh\nkill -INT $PPID\nsleep 1\n');
+      await chmod(hook, 0o755);
+      await writeFile(path.join(repo, 'note.md'), 'x\n');
+      const head = await commitAllThroughInterrupt(repo, 'note', before);
+      expect((await execa('git', ['log', '--format=%H', `${before}..HEAD`], { cwd: repo })).stdout).toBe(head);
+      expect(await status(repo)).toContain('.env');
+    });
+  }, 30_000);
 });
 
 describe('the status-line renderer during a run that can roll back', () => {
