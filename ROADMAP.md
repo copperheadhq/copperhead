@@ -25,7 +25,7 @@ Phase 3 item 3 (launch) and Phase 4 are process and content work, tracked here r
 
 **Solid.** `init` and `check`/`verify` are deterministic, LLM-free, and green in CI against a real KiCad fixture. The two invariants are covered by structural tests, not prompts: edit tools are absent from the tool list until an OpenSpec proposal validates, `finish` blocks on open ledger obligations and unverified ERC, `DECISIONS.md` is append-only, the pre-commit hook blocks desynced hand edits, and the `check` module graph is asserted to never import a provider SDK.
 
-**Implemented, not yet proven.** The agent loop (`do`, `sync --resolve`, `create`) is complete and structurally gated for both providers, but the live acceptance suite (AC-3.x, provider parity per AC-3.10) has not been observed passing end to end. The suite exists and is key-gated; the gap is running it.
+**Implemented, not yet proven.** The agent loop (`do`, `create`, and the resolve phase of `sync`) is complete and structurally gated for both providers, but the live acceptance suite (AC-3.x, provider parity per AC-3.10) has not been observed passing end to end. The suite exists and is key-gated; the gap is running it.
 
 **Shipped.** Deterministic schematic drafting: the engine computes placement, routing, power symbols, and group boxes from the netlist intent, a read-only legibility checker gates drawing quality, and a scorer reports the sheet's composite advisorily. `draft schematic` and `score schematic` are LLM-free and network-free like the rest of `check`. Closes #136 and #159.
 
