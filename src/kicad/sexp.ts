@@ -101,6 +101,8 @@ export interface PinDef {
   name: string;
   x: number;
   y: number;
+  /** Fallback net name carried by a hidden power-input pin. */
+  implicitPowerNet?: string;
   /** Unit the pin belongs to (from the `_<unit>_<style>` child it sits in);
    * 0 for a pin in the common unit, drawn on every placed unit. */
   unit: number;
@@ -161,12 +163,15 @@ function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
         const num = atomAt(child(n, 'number'), 1);
         const pinName = atomAt(child(n, 'name'), 1);
         if (at && num !== undefined) {
+          const hiddenPower = atomAt(n, 1) === 'power_in' &&
+            (n.includes('hide') || atomAt(child(n, 'hide'), 1) === 'yes');
           pins.push({
             number: num,
             name: pinName ?? '~',
             x: parseFloat(atomAt(at, 1) ?? '0'),
             y: parseFloat(atomAt(at, 2) ?? '0'),
             unit,
+            ...(hiddenPower && pinName && pinName !== '~' ? { implicitPowerNet: pinName } : {}),
           });
         }
       }
@@ -621,9 +626,10 @@ export async function readSheetGeometry(rootSch: string): Promise<SheetGeometry[
 
 /**
  * Geometric connectivity per sheet: pins, labels, and wire endpoints that share
- * coordinates (or are joined by wires) form a group; a group's net name comes
- * from its labels or power symbols. Good enough for docs scaffolding and drift
- * checks; not a full netlister.
+ * coordinates (or are joined by wires or equal same-sheet labels) form a group.
+ * Global labels and power symbols take precedence over hidden power inputs,
+ * which in turn take precedence over local and hierarchical labels.
+ * Good enough for docs scaffolding and drift checks; not a full netlister.
  */
 export async function pinNets(rootSch: string): Promise<PinNet[]> {
   const sheets = await loadSheets(rootSch);
@@ -632,7 +638,9 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
   for (const sheet of sheets) {
     const pinDefs = libPinDefs(sheet.root);
     const uf = new UnionFind();
-    const netNameAt = new Map<string, string>();
+    const sheetNameAt = new Map<string, string>();
+    const globalNameAt = new Map<string, string>();
+    const labelAnchorByName = new Map<string, string>();
 
     for (const w of children(sheet.root, 'wire')) {
       const pts = children(child(w, 'pts') ?? [], 'xy').map((xy) => ({
@@ -649,8 +657,12 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         const at = child(l, 'at');
         if (!name || !at) continue;
         const k = key(parseFloat(atomAt(at, 1) ?? '0'), parseFloat(atomAt(at, 2) ?? '0'));
-        uf.find(k);
-        netNameAt.set(k, name);
+        const otherAnchor = labelAnchorByName.get(name);
+        if (otherAnchor !== undefined) uf.union(k, otherAnchor);
+        else uf.find(k);
+        labelAnchorByName.set(name, k);
+        const names = kind === 'global_label' ? globalNameAt : sheetNameAt;
+        names.set(k, name);
       }
     }
 
@@ -665,15 +677,32 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         const k = key(abs.x, abs.y);
         uf.find(k);
         if (isPowerSymbol(sym.libId, powerSyms)) {
-          netNameAt.set(k, sym.value);
+          globalNameAt.set(k, sym.value);
         } else {
           symPins.push({ sym, pin, k });
         }
       }
     }
 
+    const implicitPowerNets = new Map<string, string | null>();
+    for (const { pin, k } of symPins) {
+      if (!pin.implicitPowerNet) continue;
+      const group = uf.find(k);
+      const previous = implicitPowerNets.get(group);
+      // Only a global label or power symbol can resolve competing hidden names.
+      const name = previous === undefined || previous === pin.implicitPowerNet ? pin.implicitPowerNet : null;
+      implicitPowerNets.set(group, name);
+    }
+
     const groupNet = new Map<string, string>();
-    for (const [k, name] of netNameAt) groupNet.set(uf.find(k), name);
+    for (const [k, name] of sheetNameAt) {
+      const group = uf.find(k);
+      if (!implicitPowerNets.has(group)) groupNet.set(group, name);
+    }
+    for (const [group, name] of implicitPowerNets) {
+      if (name !== null) groupNet.set(group, name);
+    }
+    for (const [k, name] of globalNameAt) groupNet.set(uf.find(k), name);
     for (const { sym, pin, k } of symPins) {
       out.push({
         ref: sym.ref,
