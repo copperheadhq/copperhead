@@ -17,6 +17,7 @@ import {
 import { discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
 import { kicadCliVersion, MIN_KICAD_MAJOR } from '../kicad/cli.js';
 import { redactSecrets } from '../util/redact.js';
+import { cursorCliAvailable } from '../util/cursor-cli.js';
 import { isNotFoundError } from '../util/preflight.js';
 import { commitIdentityProblem } from '../util/git.js';
 
@@ -391,6 +392,14 @@ function checkKeyedCredential(model: string, env: NodeJS.ProcessEnv): DoctorChec
           status: 'fail',
           detail: `${shown} -> ${prefix}: empty model override`,
           hint: `use "${prefix}" or "${prefix}:<model-id>".`,
+        };
+      }
+      if (prefix === 'cursor' && !cursorCliAvailable(env)) {
+        return {
+          name: 'provider',
+          status: 'fail',
+          detail: `${shown} -> cursor: Cursor Agent CLI missing or not executable`,
+          hint: 'Install Cursor Agent with `agent` on PATH or set COPPERHEAD_CURSOR_PATH to its executable.',
         };
       }
       return {

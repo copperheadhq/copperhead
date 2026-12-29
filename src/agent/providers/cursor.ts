@@ -2,6 +2,7 @@ import { mkdtemp, rm, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
+import { cursorCommand } from '../../util/cursor-cli.js';
 import type { ChatOpts, Msg, Provider, ToolSchema, Turn } from '../types.js';
 import { parseToolCalls, renderConversation, renderDelta, renderToolProtocol } from './tool-protocol.js';
 
@@ -314,7 +315,7 @@ function assertNoNativeMutation(obj: Record<string, unknown>): void {
 
 /** Default subprocess runner: invokes `agent` (or `COPPERHEAD_CURSOR_PATH`) in plan mode. */
 export async function defaultCursorRun(args: CursorRunArgs): Promise<CursorRunResult> {
-  const bin = process.env.COPPERHEAD_CURSOR_PATH || 'agent';
+  const bin = cursorCommand(process.env);
   const fullPrompt = [args.systemPrompt, args.prompt].filter(Boolean).join('\n\n---\n\n');
   // Prompt goes on stdin — a single argv element caps at ~128 KiB on Linux
   // (MAX_ARG_STRLEN); real .kicad_pcb reads routinely exceed that.
