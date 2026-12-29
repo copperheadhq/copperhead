@@ -1,0 +1,6 @@
+SRN6045TA-100M  Bourns  Semi-shielded SMD power inductor
+Inductance: 10 uH
+Rated current: 2.3 A
+Saturation current: 3 A @ 30% drop
+DC resistance (DCR): 50 mOhm
+Shielding: Semi-Shielded

@@ -21,8 +21,12 @@ import { PreflightError } from './preflight.js';
  * the CLI reads API keys from (src/util/env.ts). Without these two lines, the
  * `git add -A` at the end of every `do` and `create` stage committed both into
  * the user's history (copperhead 0.15.0 test report, bug 3).
+ *
+ * `.copperhead/evidence/` is the local store of fetched pages and supplier
+ * responses (add-part-verification D9): their terms forbid or do not license
+ * redistribution, so it never reaches git.
  */
-export const GIT_ADD_EXCLUDES = ['.history/', '.copperhead/runs/', '.env'];
+export const GIT_ADD_EXCLUDES = ['.history/', '.copperhead/runs/', '.copperhead/evidence/', '.env'];
 
 /**
  * Ensure the repo's root .gitignore lists each entry, appending only the

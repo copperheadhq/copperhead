@@ -1,6 +1,7 @@
 /**
- * The manifest's entries with a passive's ids derived from its package (design
- * D3) and nothing else: no library is consulted. What the renderer, the drift
+ * The manifest's entries (joined with their components when the file was
+ * parsed) with a passive's ids derived from its package (design D3) and
+ * nothing else: no library is consulted. What the renderer, the drift
  * comparison, the IR validator and the dossier read; `validate.ts` builds on
  * it. Kept free of imports from the draft engine so `ir.ts` can import it
  * without a cycle.

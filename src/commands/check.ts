@@ -13,6 +13,10 @@ import { scoreFromGeometry, type ScoreReport } from '../kicad/score.js';
 import { checkLegibility, formatLegibility, LEGIBILITY_FAMILIES, type LegibilityFinding } from '../kicad/legibility.js';
 import { openspecValidate } from '../openspec/cli.js';
 import { staleFills, unfilledZones } from '../kicad/zones.js';
+import { loadManifest } from '../kicad/parts/resolve.js';
+import { readVerificationGates, type PartGate } from '../research/gates.js';
+import { systemNow } from '../research/clock.js';
+import { RecordFileError } from '../research/record.js';
 
 /**
  * `copperhead check` (alias `verify`): deterministic, zero LLM calls, CI-safe
@@ -48,7 +52,7 @@ export interface CheckResult {
   drc: { ok: boolean; violations: number; unrouted: number; intrinsic: number; fills: FillFindings } | null;
   /** The configured PCB path when the file is missing. */
   boardMissing: string | null;
-  drift: { ok: boolean; mismatches: DriftMismatch[]; warning?: string };
+  drift: { ok: boolean; mismatches: DriftMismatch[]; warning?: string; notes?: string[] };
   openspec: { ok: boolean; detail: string } | null;
   constraints: { ok: boolean; violations: ConstraintViolation[] };
   /**
@@ -56,6 +60,13 @@ export interface CheckResult {
    * never depends on them, so existing repos gain information, not failures.
    * Always present — all families skipped when no schematic is configured.
    */
+  /**
+   * The committed verification record, read offline (add-part-verification
+   * D11, D22); null when the repo has none. Errors fail the check: a current
+   * CONFLICT, a hand-edited verdict or stored status. Web mismatches, stale
+   * and old records are warnings.
+   */
+  verification: VerificationCheck | null;
   legibility: {
     findings: LegibilityFinding[];
     counts: { error: number; advisory: number };
@@ -67,7 +78,45 @@ export interface CheckResult {
   };
 }
 
-export async function runCheck(repoRoot: string, log: (s: string) => void): Promise<CheckResult> {
+export interface VerificationCheck {
+  ok: boolean;
+  recordPath: string;
+  sha256: string | null;
+  parts: PartGate[];
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  /** Indexes of acceptances that cover no current mismatch (reported, kept). */
+  lapsed: number[];
+}
+
+export interface CheckOptions {
+  /** The clock, for the old-record warning; the wall clock by default. */
+  now?: () => number;
+}
+
+/**
+ * The verification record against the manifest, offline. Silent (null) when
+ * there is no record file; a record file beside no version 2 manifest is a
+ * warning, since there is nothing to check it against.
+ */
+export async function checkVerification(repoRoot: string, docs: string, now: number): Promise<VerificationCheck | null> {
+  const loaded = await loadManifest(path.join(repoRoot, docs));
+  const rel = path.join(docs, 'parts.verification.json');
+  if (!existsSync(path.join(repoRoot, rel))) return null;
+  if (loaded.state !== 'ok' || loaded.manifest.version < 2) {
+    return { ok: true, recordPath: rel, sha256: null, parts: [], errors: [], warnings: [`${rel} is present but there is no valid version 2 parts manifest to check it against`], notes: [], lapsed: [] };
+  }
+  try {
+    const g = (await readVerificationGates(repoRoot, docs, loaded.manifest, now))!;
+    return { ok: g.errors.length === 0, recordPath: g.recordPath, sha256: g.sha256, parts: g.parts, errors: g.errors, warnings: g.warnings, notes: g.notes, lapsed: g.lapsed };
+  } catch (err) {
+    if (!(err instanceof RecordFileError)) throw err;
+    return { ok: false, recordPath: rel, sha256: null, parts: [], errors: [err.message], warnings: [], notes: [], lapsed: [] };
+  }
+}
+
+export async function runCheck(repoRoot: string, log: (s: string) => void, opts: CheckOptions = {}): Promise<CheckResult> {
   const config = await loadConfig(repoRoot);
   libraryCache.attach(repoRoot);
   let erc: CheckReport | null = null;
@@ -96,9 +145,11 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
 
   let drift: DriftMismatch[] = [];
   let driftWarning: string | null = null;
+  const driftNotes: string[] = [];
   if (config.schematic && existsSync(path.join(repoRoot, config.schematic))) {
-    drift = await checkDrift(repoRoot, config.docs, config.schematic);
+    drift = await checkDrift(repoRoot, config.docs, config.schematic, { notes: driftNotes });
     log(drift.length === 0 ? 'drift ✓' : drift.map((m) => `drift: ${m.doc} claims "${m.claim}" but actual is "${m.actual}"`).join('\n'));
+    for (const n of driftNotes) log(`drift note: ${n}`);
     // Informational, never a failure: the zero-symbol drift exemption is for
     // bootstrap, but an established repo that lost its schematic content
     // deserves a visible note rather than a silent green.
@@ -111,6 +162,18 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
     // there is no manifest, as before.
     drift = await manifestDrift(path.join(repoRoot, config.docs));
     if (drift.length) log(drift.map((m) => `drift: ${m.doc} claims "${m.claim}" but actual is "${m.actual}"`).join('\n'));
+  }
+
+  const verification = await checkVerification(repoRoot, config.docs, (opts.now ?? systemNow)());
+  if (verification) {
+    for (const e of verification.errors) log(`verification: ${e}`);
+    for (const w of verification.warnings) log(`verification warning: ${w}`);
+    for (const n of verification.notes) log(`verification note: ${n}`);
+    if (verification.ok) {
+      const count = (s: string) => verification.parts.filter((p) => p.state === 'current' && p.status === s).length;
+      const stale = verification.parts.filter((p) => p.state === 'stale').length;
+      log(`verification ✓ (${verification.parts.length} part(s): ${count('VERIFIED')} VERIFIED, ${count('UNCONFIRMED')} UNCONFIRMED${stale ? `, ${stale} stale` : ''})`);
+    }
   }
 
   let openspec: { ok: boolean; detail: string } | null = null;
@@ -173,7 +236,8 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
     (drc?.ok ?? true) &&
     drift.length === 0 &&
     (openspec?.ok ?? true) &&
-    constraintViolations.length === 0;
+    constraintViolations.length === 0 &&
+    (verification?.ok ?? true);
 
   return {
     ok,
@@ -183,9 +247,10 @@ export async function runCheck(repoRoot: string, log: (s: string) => void): Prom
         ? { ok: drc.ok, violations: drc.violations.length, unrouted: drc.unrouted ?? 0, intrinsic: drc.intrinsic?.length ?? 0, fills }
         : null,
     boardMissing,
-    drift: { ok: drift.length === 0, mismatches: drift, ...(driftWarning ? { warning: driftWarning } : {}) },
+    drift: { ok: drift.length === 0, mismatches: drift, ...(driftWarning ? { warning: driftWarning } : {}), ...(driftNotes.length ? { notes: driftNotes } : {}) },
     openspec,
     constraints: { ok: constraintViolations.length === 0, violations: constraintViolations },
+    verification,
     legibility,
   };
 }

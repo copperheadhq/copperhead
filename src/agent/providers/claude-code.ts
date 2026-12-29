@@ -67,6 +67,17 @@ export interface QueryOptions {
    * Used only as a progress signal for the turn watchdog and heartbeat; the
    * reply is still read from the complete message. */
   includePartialMessages?: boolean;
+  // The options below are set only by the web check's finder session
+  // (src/research/web/finders/claude-code.ts); the agent loop leaves them out.
+  permissionMode?: 'default';
+  /** `[]` loads no settings files, so no user hooks, allow rules or CLAUDE.md. */
+  settingSources?: string[];
+  mcpServers?: Record<string, never>;
+  /** Ignore every MCP server not in `mcpServers`, the login's connectors included. */
+  strictMcpConfig?: boolean;
+  skills?: string[];
+  /** `false` keeps the session out of ~/.claude/projects. */
+  persistSession?: boolean;
 }
 export interface QueryArgs {
   prompt: string;
@@ -76,7 +87,17 @@ export interface QueryMessage {
   type: string;
   subtype?: string;
   session_id?: string;
-  message?: { content?: Array<{ type: string; text?: string }> };
+  message?: { content?: Array<{ type: string; text?: string; name?: string }> };
+  /** On an `assistant` or `system`/`api_retry` message: why the service failed the turn (`rate_limit`, `authentication_failed`, ...). */
+  error?: string;
+  error_status?: number | null;
+  /** On the `system`/`init` message: what the session was given. */
+  tools?: string[];
+  model?: string;
+  /** On the `result` message. */
+  result?: string;
+  is_error?: boolean;
+  errors?: string[];
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
@@ -204,11 +225,7 @@ export class ClaudeCodeProvider implements Provider {
             interrupt: true,
           }),
           cwd,
-          // The SDK's `env` REPLACES the subprocess environment entirely, so
-          // inherit process.env and strip the billed API keys: a claude-code run
-          // must use the saved login and never silently a paid ANTHROPIC_API_KEY
-          // / OPENAI_API_KEY, even when one is also set (D2).
-          env: { ...process.env, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined },
+          env: savedLoginEnv(),
           maxTurns: 1,
         },
       })) {
@@ -338,38 +355,50 @@ export class ClaudeCodeProvider implements Provider {
   }
 
   private async resolveQuery(): Promise<QueryLike> {
-    if (this.injectedQuery) return this.injectedQuery;
-    let mod: { query?: QueryLike; default?: { query?: QueryLike } };
-    try {
-      // importSdk defaults to a non-literal `import()`, so tsc never resolves the
-      // optional dependency at build time and it may legitimately be absent (D3).
-      mod = (await this.importSdk('@anthropic-ai/claude-agent-sdk')) as {
-        query?: QueryLike;
-        default?: { query?: QueryLike };
-      };
-    } catch (err) {
-      // Only a genuinely-absent module gets the "install it" message; a present
-      // but broken install surfaces its real error rather than being mislabeled.
-      const code = (err as { code?: string }).code;
-      if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
-        throw new Error(
-          'the claude-code provider needs the optional dependency @anthropic-ai/claude-agent-sdk; ' +
-            'install it with `npm i @anthropic-ai/claude-agent-sdk`',
-        );
-      }
-      throw err;
-    }
-    const query = mod.query ?? mod.default?.query;
-    if (!query) {
-      throw new Error(
-        '@anthropic-ai/claude-agent-sdk did not export `query`; the installed version may be incompatible',
-      );
-    }
-    return query;
+    return this.injectedQuery ?? loadAgentSdkQuery(this.importSdk);
   }
 }
 
-function isAuthError(err: unknown): boolean {
+/** The environment of a saved-login session. The SDK's `env` REPLACES the
+ * subprocess environment entirely, so inherit process.env and strip the billed
+ * API keys: a claude-code run must use the saved login and never silently a paid
+ * ANTHROPIC_API_KEY / OPENAI_API_KEY, even when one is also set (D2). */
+export function savedLoginEnv(): Record<string, string | undefined> {
+  return { ...process.env, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined };
+}
+
+/** Load the optional Agent SDK's `query`, saying how to install it when absent. */
+export async function loadAgentSdkQuery(importSdk: ImportLike = (specifier) => import(specifier)): Promise<QueryLike> {
+  let mod: { query?: QueryLike; default?: { query?: QueryLike } };
+  try {
+    // importSdk defaults to a non-literal `import()`, so tsc never resolves the
+    // optional dependency at build time and it may legitimately be absent (D3).
+    mod = (await importSdk('@anthropic-ai/claude-agent-sdk')) as {
+      query?: QueryLike;
+      default?: { query?: QueryLike };
+    };
+  } catch (err) {
+    // Only a genuinely-absent module gets the "install it" message; a present
+    // but broken install surfaces its real error rather than being mislabeled.
+    const code = (err as { code?: string }).code;
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+      throw new Error(
+        'the claude-code provider needs the optional dependency @anthropic-ai/claude-agent-sdk; ' +
+          'install it with `npm i @anthropic-ai/claude-agent-sdk`',
+      );
+    }
+    throw err;
+  }
+  const query = mod.query ?? mod.default?.query;
+  if (!query) {
+    throw new Error(
+      '@anthropic-ai/claude-agent-sdk did not export `query`; the installed version may be incompatible',
+    );
+  }
+  return query;
+}
+
+export function isAuthError(err: unknown): boolean {
   const status = (err as { status?: number; statusCode?: number })?.status
     ?? (err as { statusCode?: number })?.statusCode;
   // A present status is authoritative: only 401/403 are auth failures, so a 429
@@ -382,7 +411,7 @@ function isAuthError(err: unknown): boolean {
   return /unauthenticat|unauthoriz|not logged in|please log in|invalid api key|oauth token|setup-token/.test(m);
 }
 
-function authHint(detail: string): string {
+export function authHint(detail: string): string {
   return (
     'claude-code is not authenticated: log in to Claude Code, or run `claude setup-token` and ' +
     `set CLAUDE_CODE_OAUTH_TOKEN. copperhead never reads your credential itself (original error: ${detail})`

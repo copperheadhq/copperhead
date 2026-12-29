@@ -150,12 +150,28 @@ touching files leaves that work in a git stash entry named
 \`copperhead failed run <run-id>\` (the run dir's name); a docs-only \`create\`
 stage retries from it, and \`git stash apply\` recovers it by hand.
 
+## evidence/
+
+The local evidence store of \`parts verify\`: every supplier response and
+fetched page, byte for byte, named by its SHA-256 (\`objects/sha256/\`), with
+one line per response in \`index.jsonl\`. Never committed: supplier terms and
+site ownership forbid redistributing it. The committed record
+(\`docs/parts.verification.json\`) cites these objects by hash, and
+\`parts verify --offline\` re-proves it from them. Gitignored.
+
 ## cache/
 
 Library lookups (symbol pin tables, footprint pad sets) keyed by the library
 file's path and modification time, so a retried stage, the schematic stage and
 \`check\` do not re-parse unchanged KiCad libraries. Disposable and gitignored:
 delete it at any time and it is rebuilt.
+
+## backups/
+
+Copies of \`docs/BOM.md\` and \`docs/parts.intent.json\` that \`copperhead parts
+import\` and \`copperhead parts render\` replaced, one directory per run, named by
+time. Gitignored: copy a file back by hand to undo, and delete the directory
+when you no longer need it.
 
 ## docs/parts.intent.json (in the docs directory, not here)
 

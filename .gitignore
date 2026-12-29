@@ -1,6 +1,7 @@
 .env
 .env.backup
 .copperhead/runs/
+.copperhead/evidence/
 .copperhead/cache/
 .DS_Store
 node_modules

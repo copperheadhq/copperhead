@@ -5310,6 +5310,7 @@ function draftOnce(
       valueAt,
       pinNumbers: pl.sym.pins.map((p) => p.number),
       ...(pl.unit !== null ? { unit: pl.unit } : {}),
+      ...(validated.notFitted.has(pl.refDes) ? { dnp: true } : {}),
     };
     emitSymbols.push(sym);
     emitPairs.push({ sym, pl });
