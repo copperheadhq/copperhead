@@ -261,33 +261,43 @@ Without the local store, `check` SHALL NOT recompute verdicts from a verdict-onl
 - **WHEN** `parts verify --web` runs with the `cursor` provider and no search provider configured
 - **THEN** it exits 2 naming the providers that can search, and writes nothing
 
-### Requirement: The finder proposes where to look and nothing else
+### Requirement: The finder proposes pages and nothing else
 
-The finder SHALL be an LLM session per part, separate from any agent loop conversation, with none of copperhead's tools and only the provider's own search. Its input SHALL be the part's category, MPN, canonical manufacturer, supplier numbers, and the fields wanted with their label hints, and SHALL NOT include any spec value from the manifest or any other repo content. Its output SHALL be validated against a schema of `{field, url, quote}` candidates (at most 3 per field, 8 URLs per part, 300 characters per quote); output failing the schema after one correction turn SHALL make every field of that part `unknown` with reason `finder-invalid`. No value, verdict or status the finder states SHALL be used.
+The finder SHALL be an LLM session per part, separate from any agent loop conversation, with none of copperhead's tools and only the provider's own search. Its input SHALL be the part's category, MPN, canonical manufacturer, supplier numbers, and the fields wanted with their label hints, and SHALL NOT include any spec value from the manifest or any other repo content. Its output SHALL be validated against a schema of page URLs (`{pages: [url, ...]}`, at most 8 per part); output failing the schema after one correction turn SHALL make every field of that part `unknown` with reason `finder-invalid`. No value, quote, verdict or status from the finder SHALL be accepted. A finder that cannot run at all (no login, a usage limit, an unavailable model or service) SHALL NOT be recorded as an answer: when no part was checked yet the run SHALL exit 2 and leave the record unchanged, and otherwise it SHALL record the parts already checked and leave the rest UNCONFIRMED with reason `quota`.
 
 #### Scenario: The finder is blind to the expected value
 
 - **WHEN** the finder runs for C5, whose manifest voltage is 25V
 - **THEN** its input names `voltage` and its label hints and contains neither `25V` nor any other spec value of C5
 
+#### Scenario: The usage limit is reached part way
+
+- **WHEN** the provider reports its usage limit while the finder works on the second of three parts
+- **THEN** the first part's record is written, the other two are UNCONFIRMED with reason `quota`, no `finder-invalid` is recorded, and the finder is not asked about the third
+
 #### Scenario: Invalid finder output
 
-- **WHEN** the finder returns candidates with an unknown key twice in a row for C5
+- **WHEN** the finder returns an answer with an unknown key twice in a row for C5
 - **THEN** every web field of C5 is unknown with reason `finder-invalid` and no web fact is recorded for C5
 
-### Requirement: The checker proves every candidate
+### Requirement: The checker reads and proves every field itself
 
-For every candidate the checker SHALL, in order: apply the URL policy (HTTPS, no user info, length, denylist, allowlist), obey the host's `robots.txt`, fetch through the `web-evidence` profile and store the bytes, extract text with a versioned extractor, require the manifest MPN by MPN key in the text (else `not-this-part`), require the normalized quote in the normalized text (else `quote-not-found`), require a label of the field from the web label table in the quote (else `unlabelled`) and exactly one value of the field's dimension in it, require one distinct value for the field on the whole page (else `ambiguous`), and compare through the registry comparator. A web identity verdict SHALL never be a mismatch. The web SHALL NOT give a lifecycle fact. The extractor and label tables SHALL be part of the policy digest.
+For every proposed page and wanted field the checker SHALL, in order: apply the URL policy (HTTPS, no user info, length, denylist, allowlist), obey the host's `robots.txt`, fetch through the `web-evidence` profile and store the bytes, extract text with a versioned extractor, require the manifest MPN by MPN key in the text (else `not-this-part`), find a row that states the field under a label from the web label table in a part of the page that is about this part (else `not-stated`), take the row's own text as the quote, require exactly one value of the field's dimension in it, require one distinct value for the field on the whole page (else `ambiguous`), and compare through the registry comparator. A web identity verdict SHALL never be a mismatch. The web SHALL NOT give a lifecycle fact. A row under a heading of other products, or after a line naming another part, SHALL NOT be read as this part's. The extractor, the row rules and the label tables SHALL be part of the policy digest.
 
-#### Scenario: A quote that is not on the page
+#### Scenario: A specification table with separate cells
 
-- **WHEN** the finder proposes the quote `Rated Voltage: 25 V` for C5 and the fetched page's text does not contain it
-- **THEN** the candidate is unknown with reason `quote-not-found` and gives no fact
+- **WHEN** a page naming C5's MPN has a table row whose cells are `Voltage Rating` and `25V`
+- **THEN** the voltage matches, with the quote `Voltage Rating 25V`
+
+#### Scenario: Another product's row on the same page
+
+- **WHEN** a page naming C5's MPN states no tolerance for it, and lists `Tolerance` `±20%` under "Similar products"
+- **THEN** the tolerance is unknown with reason `not-stated`, not a mismatch
 
 #### Scenario: A page about another part
 
 - **WHEN** a proposed page's text does not contain C5's MPN under the MPN key
-- **THEN** every candidate from that page is unknown with reason `not-this-part`
+- **THEN** every field asked of that page is unknown with reason `not-this-part`
 
 #### Scenario: A family datasheet
 
@@ -297,7 +307,7 @@ For every candidate the checker SHALL, in order: apply the URL policy (HTTPS, no
 #### Scenario: robots.txt disallows the page
 
 - **WHEN** a proposed URL's host disallows its path for copperhead's user agent in `robots.txt`
-- **THEN** the page is not fetched and the candidate is unknown with reason `robots-disallowed`
+- **THEN** the page is not fetched and its fields are unknown with reason `robots-disallowed`
 
 ### Requirement: Web verdicts are advisory
 
@@ -315,7 +325,7 @@ Web verdicts SHALL NOT count toward VERIFIED or CONFLICT; a part checked only on
 
 ### Requirement: Web proof is committed
 
-A web lookup SHALL record the URL, the field asked for, the finder's provider and model, the evidence hash, the status, the retrieval time and the final URL; a web fact SHALL carry a `text-quote` locator with the URL, extractor name and version, normalized quote and offset, and the value lexeme as `raw`. With `verify.web.commitQuotes: false`, web facts SHALL omit `quote`, `raw` and `value` and be checked by shape. The page bytes SHALL stay in the local store and SHALL NOT be committed.
+A web lookup SHALL record the URL, the fields read from it, the finder's provider and model, the evidence hash, the status, the retrieval time and the final URL; a web fact SHALL carry a `text-quote` locator with the URL, extractor name and version, normalized quote and offset, and the value lexeme as `raw`. With `verify.web.commitQuotes: false`, web facts SHALL omit `quote`, `raw` and `value` and be checked by shape. The page bytes SHALL stay in the local store and SHALL NOT be committed.
 
 #### Scenario: A reviewer sees the proof
 
@@ -324,7 +334,7 @@ A web lookup SHALL record the URL, the field asked for, the finder's provider an
 
 ### Requirement: Web evidence replays and cannot be cleared by asking again
 
-`--offline` SHALL recompute web verdicts from the stored pages with the recorded extractor and make no LLM or network call. For a checked component with an unchanged input digest, an online web run SHALL re-fetch every recorded URL before running the finder, SHALL replace a URL's facts only from its re-fetch, SHALL keep the facts of a URL it could not re-fetch and name it, and SHALL add new candidates. At most 8 URLs per part SHALL be kept, dropping the oldest matching facts first and never a mismatch.
+`--offline` SHALL recompute web verdicts from the stored pages with the recorded extractor and make no LLM or network call. For a checked component with an unchanged input digest, an online web run SHALL re-fetch every recorded URL before running the finder, SHALL replace a URL's facts only from its re-fetch, SHALL keep the facts of a URL it could not re-fetch and name it, and SHALL add the new pages the finder names. At most 8 URLs per part SHALL be kept, dropping the oldest matching facts first and never a mismatch.
 
 #### Scenario: Offline replay of web evidence
 

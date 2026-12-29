@@ -85,6 +85,11 @@ The finder SHALL run in a session with none of copperhead's tools and only the p
 - **WHEN** the finder runs with the `claude-code` provider
 - **THEN** the session allows only `WebSearch` and `WebFetch`, its working directory is an empty temporary directory, and no file in the repo is read or written by it
 
+#### Scenario: A page steers the finder to a private address
+
+- **WHEN** the `claude-code` finder session asks `WebFetch` for a URL whose host resolves to a loopback or private address
+- **THEN** the call is refused before it runs
+
 #### Scenario: The agent loop still has no web tools
 
 - **WHEN** `do` runs with the `claude-code` provider after a web check
