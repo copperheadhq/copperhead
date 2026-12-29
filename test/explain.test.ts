@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execa } from 'execa';
 import { fileURLToPath } from 'node:url';
@@ -199,6 +199,40 @@ describe('copperhead explain (CLI)', () => {
       await cleanup();
     }
   }, 60_000);
+
+  it('identifies the parent schematic and file of a missing nested sheet', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const hardware = path.join(repo, 'hardware');
+      const root = path.join(hardware, 'open-key.kicad_sch');
+      const source = await readFile(root, 'utf8');
+      const parent = path.join('modules', 'analog.kicad_sch');
+      const missing = path.join('modules', 'driver.kicad_sch');
+      await mkdir(path.dirname(path.join(hardware, parent)), { recursive: true });
+      await writeFile(root, source.slice(0, source.lastIndexOf(')')) +
+        '(sheet (property "Sheetname" "Analog") (property "Sheetfile" "modules/analog.kicad_sch"))\n)');
+      await writeFile(path.join(hardware, parent),
+        '(kicad_sch (sheet (property "Sheetname" "Driver") (property "Sheetfile" "driver.kicad_sch")))');
+      await mkdir(path.join(repo, '.copperhead'), { recursive: true });
+      await writeFile(path.join(repo, '.copperhead', 'config.json'),
+        JSON.stringify({ schematic: 'hardware/open-key.kicad_sch', docs: 'docs/' }));
+
+      const args = ['--import', 'tsx', 'src/cli.ts', '--repo', repo];
+      const command = ['explain', 'U1'];
+      const options = { cwd: ROOT, reject: false };
+      const [plain, json] = await Promise.all([
+        execa(process.execPath, [...args, ...command], options),
+        execa(process.execPath, [...args, '--json', ...command], options),
+      ]);
+      const error = 'KiCad sheet "Driver" in "' + parent + '" references missing file "' + missing + '"';
+      expect(plain.exitCode).toBe(1);
+      expect(plain.stderr).toBe(error);
+      expect(json.exitCode).toBe(1);
+      expect(JSON.parse(json.stdout)).toEqual({ ok: false, error, suggestions: [] });
+    } finally {
+      await cleanup();
+    }
+  });
 
   it('prints JSON on a read error when --json is set', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
