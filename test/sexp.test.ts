@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listSymbols, listNets, pinNets, parseSexp } from '../src/kicad/sexp.js';
+import { pwrFlagSource } from '../src/kicad/draft/symsource.js';
 import { FIXTURE, tempFixtureRepo } from './helpers.js';
 
 const SCH = path.join(FIXTURE, 'hardware', 'open-key.kicad_sch');
@@ -37,6 +39,29 @@ describe('sexp parser', () => {
     const r2 = new Map(pins.filter((p) => p.ref === 'R2').map((p) => [p.pinNumber, p.net]));
     expect(r2.get('1')).toBe('KEY_DAH');
     expect(r2.get('2')).toBe('GND');
+  });
+
+  it.each(['power:PWR_FLAG', 'copperhead_power:PWR_FLAG'])('does not use %s as a net name', async (libId) => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      const source = await readFile(sch, 'utf8');
+      const flagDef = pwrFlagSource().sourceText.replace('(symbol "PWR_FLAG"', `(symbol "${libId}"`);
+      const flag = `(symbol (lib_id "${libId}") (at 96.52 114.3 0) (unit 1)
+        (uuid "0d0d0d0d-0000-4000-8000-000000000004")
+        (property "Reference" "#FLG01" (at 96.52 114.3 0))
+        (property "Value" "PWR_FLAG" (at 96.52 114.3 0))
+      )`;
+      const flagged = source.replace('(lib_symbols', `(lib_symbols\n${flagDef}`).replace(/\)(\s*)$/, `${flag}\n)$1`);
+      await writeFile(sch, flagged, 'utf8');
+
+      expect(await listNets(sch)).toEqual(['3V3', 'EN', 'GND', 'KEY_DAH']);
+      const pins = await pinNets(sch);
+      expect(pins.find((p) => p.ref === 'R2' && p.pinNumber === '2')?.net).toBe('GND');
+      expect(pins.some((p) => p.ref === '#FLG01')).toBe(false);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('supports custom power symbol libraries dynamically', async () => {
