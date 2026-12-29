@@ -117,11 +117,11 @@ describe('a question open when the run is interrupted', () => {
 });
 
 describe('a seeded shell run interrupted on a terminal', () => {
-  it('clears the status line before the notice and still keeps it in the session log', async () => {
+  it.each([true, false])('clears the status line before the notice and keeps it in the session log (stdin TTY: %s)', async (stdinTty) => {
     const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-seeded-'));
     const input = new PassThrough();
     const output = new PassThrough();
-    Object.assign(input, { isTTY: true });
+    Object.assign(input, { isTTY: stdinTty });
     Object.assign(output, { isTTY: true });
     output.resume();
     const screen: string[] = [];
@@ -153,6 +153,7 @@ describe('a seeded shell run interrupted on a terminal', () => {
       const name = (await readdir(runs)).find((f) => f.startsWith('repl-'))!;
       await vi.waitFor(async () => expect(await readFile(path.join(runs, name), 'utf8')).toContain('interrupting:'));
     } finally {
+      renderer.finish('');
       consoleLog.mockRestore();
       await rm(repo, { recursive: true, force: true });
     }

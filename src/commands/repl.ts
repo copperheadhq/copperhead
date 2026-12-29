@@ -374,6 +374,11 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       interrupt.dispose();
     }
   };
+  // A seeded run has no dock: its renderer owns the status line and has to clear it first.
+  const seededNotify = (line: string): void => {
+    record(warn(line));
+    opts.renderer.log(warn(line));
+  };
   const exitCodeFor = (signal: InterruptSignal | null) => (signal ? { exitCode: interruptExitCode(signal) } : {});
 
   if (!tty) {
@@ -385,7 +390,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       );
       return { ok: false, turns: 0 };
     }
-    const { res, error, signal } = await runInterruptible(seed);
+    const { res, error, signal } = await runInterruptible(seed, seededNotify);
     if (!res) {
       log(err(error!.message));
       return { ok: false, turns: 0, ...exitCodeFor(signal) };
@@ -442,11 +447,7 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   if (seed) {
     log(`  ${copper('→')} ${seed}`);
     log('');
-    // No dock yet: the run's renderer owns the status line and has to clear it first.
-    await handleRequest(seed, (line) => {
-      record(warn(line));
-      opts.renderer.log(warn(line));
-    });
+    await handleRequest(seed, seededNotify);
   }
 
   const keys = new KeyReader(input as NodeJS.ReadStream);

@@ -50,7 +50,7 @@ All file tools SHALL resolve paths relative to the repo root and reject any path
 #### Scenario: Ctrl+C after finish was accepted
 - **WHEN** the signal arrives after `finish` has been accepted
 - **THEN** the run commits as usual, and a commit, openspec archive or archive commit that the same signal killed is made again
-- **AND** an archive cut short after it moved files is reported as a warning, not redone
+- **AND** an archive cut short after it moved files is reported as a warning, not redone, and its changes stay uncommitted
 
 #### Scenario: Second Ctrl+C forces exit
 - **WHEN** a second signal arrives during the rollback
