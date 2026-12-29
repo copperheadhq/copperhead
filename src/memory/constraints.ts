@@ -180,16 +180,19 @@ export interface ConstraintViolation {
  */
 export function checkForbiddenPins(
   registry: ConstraintRegistry,
-  pinNets: { ref: string; pinName: string; net: string | null }[],
+  pinNets: { ref: string; pinName: string; basePinName?: string; net: string | null }[],
 ): ConstraintViolation[] {
   const violations: ConstraintViolation[] = [];
   for (const [key, c] of Object.entries(registry)) {
     if (!c.forbidden?.length) continue;
     for (const pn of pinNets) {
-      if (pn.net && c.forbidden.includes(pn.pinName)) {
+      const pinName = pn.basePinName !== undefined && c.forbidden.includes(pn.basePinName)
+        ? pn.basePinName
+        : pn.pinName;
+      if (pn.net && c.forbidden.includes(pinName)) {
         violations.push({
           key,
-          description: `${pn.ref} pin ${pn.pinName} is connected to net ${pn.net} but is forbidden by ${key}`,
+          description: `${pn.ref} pin ${pinName} is connected to net ${pn.net} but is forbidden by ${key}`,
           source: c.source,
         });
       }

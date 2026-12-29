@@ -99,6 +99,7 @@ export interface SchematicSymbol {
 export interface PinDef {
   number: string;
   name: string;
+  alternates?: string[];
   x: number;
   y: number;
   /** Unit the pin belongs to (from the `_<unit>_<style>` child it sits in);
@@ -164,6 +165,8 @@ function libPinDefs(root: SexpNode[]): Map<string, PinDef[]> {
           pins.push({
             number: num,
             name: pinName ?? '~',
+            alternates: children(n, 'alternate').map((alternate) => atomAt(alternate, 1))
+              .filter((name): name is string => name !== undefined),
             x: parseFloat(atomAt(at, 1) ?? '0'),
             y: parseFloat(atomAt(at, 2) ?? '0'),
             unit,
@@ -308,6 +311,8 @@ export interface PinNet {
   ref: string;
   pinNumber: string;
   pinName: string;
+  /** Library pin name when the placed selection changes the displayed name. */
+  basePinName?: string;
   net: string | null;
 }
 
@@ -654,8 +659,14 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
       }
     }
 
-    const symPins: { sym: SchematicSymbol; pin: PinDef; k: string }[] = [];
-    for (const { sym, mirror } of symbolsOf(sheet)) {
+    const symPins: { sym: SchematicSymbol; pin: PinDef; k: string; pinName: string }[] = [];
+    for (const { sym, mirror, node } of symbolsOf(sheet)) {
+      const alternateNames = new Map<string, string>();
+      for (const placedPin of children(node, 'pin')) {
+        const number = atomAt(placedPin, 1);
+        const alternate = atomAt(child(placedPin, 'alternate'), 1);
+        if (number && alternate) alternateNames.set(number, alternate);
+      }
       // a placed unit of a multi-unit symbol shows only its own unit's pins;
       // resolving the whole package at each instance would invent phantom
       // connection points at every other unit's coordinates
@@ -667,18 +678,21 @@ export async function pinNets(rootSch: string): Promise<PinNet[]> {
         if (isPowerSymbol(sym.libId, powerSyms)) {
           netNameAt.set(k, sym.value);
         } else {
-          symPins.push({ sym, pin, k });
+          const alternate = alternateNames.get(pin.number);
+          const pinName = alternate && pin.alternates?.includes(alternate) ? alternate : pin.name;
+          symPins.push({ sym, pin, k, pinName });
         }
       }
     }
 
     const groupNet = new Map<string, string>();
     for (const [k, name] of netNameAt) groupNet.set(uf.find(k), name);
-    for (const { sym, pin, k } of symPins) {
+    for (const { sym, pin, k, pinName } of symPins) {
       out.push({
         ref: sym.ref,
         pinNumber: pin.number,
-        pinName: pin.name,
+        pinName,
+        ...(pinName !== pin.name ? { basePinName: pin.name } : {}),
         net: groupNet.get(uf.find(k)) ?? null,
       });
     }

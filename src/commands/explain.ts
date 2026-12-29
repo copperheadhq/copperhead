@@ -139,6 +139,11 @@ function suggestionsFor(query: string, refs: string[], nets: string[]): string[]
   return scored.slice(0, 5).map((s) => s.name);
 }
 
+function matchesPinName(pin: PinNet, query: string): boolean {
+  return (pin.pinName !== '~' && eq(pin.pinName, query)) ||
+    (pin.basePinName !== undefined && pin.basePinName !== '~' && eq(pin.basePinName, query));
+}
+
 function pinsOf(ref: string, pins: PinNet[]): ExplainPinRow[] {
   return pins
     .filter((p) => eq(p.ref, ref))
@@ -251,7 +256,7 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
       const onRef = pins.filter((p) => eq(p.ref, ref));
       const byNumber = onRef.find((p) => eq(p.pinNumber, pinTok));
       if (byNumber) return pinHitOf(byNumber);
-      const byName = onRef.filter((p) => p.pinName !== '~' && eq(p.pinName, pinTok));
+      const byName = onRef.filter((p) => matchesPinName(p, pinTok));
       if (byName.length > 1) {
         const nets = new Set(byName.map((p) => p.net));
         if (nets.size > 1) {
@@ -284,7 +289,7 @@ export async function explainQuery(repoRoot: string, query: string): Promise<Exp
     };
   }
 
-  const named = pins.filter((p) => p.pinName !== '~' && eq(p.pinName, q));
+  const named = pins.filter((p) => matchesPinName(p, q));
   const uniqueRefs = [...new Set(named.map((p) => p.ref))];
   if (uniqueRefs.length === 1) {
     if (named.length === 1) return pinHitOf(named[0]!, [], named[0]!.pinName);
