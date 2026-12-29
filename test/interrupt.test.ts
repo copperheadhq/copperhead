@@ -445,3 +445,23 @@ describe('ctrl+c reaching the rollback of a run that failed on its own', () => {
     });
   }, 60_000);
 });
+
+describe('a gate question that fails without an interrupt', () => {
+  it('surfaces the error instead of reading it as "no"', async () => {
+    await repoWith(async (repo) => {
+      let seen = '';
+      const provider = script(unlock, turn(['finish', { outcome: 'done', summary: 'nothing to change' }]));
+      const chat = provider.chat;
+      provider.chat = async (...args) => {
+        seen = JSON.stringify(args[0]);
+        return chat(...args);
+      };
+      await run(repo, provider, new AbortController().signal, {
+        interactive: true,
+        maxTurns: 3,
+        confirm: () => Promise.reject(new Error('terminal gone')),
+      });
+      expect(seen).toContain('terminal gone');
+    });
+  }, 60_000);
+});

@@ -1,11 +1,15 @@
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi } from 'vitest';
 import { ClaudeCodeProvider, type QueryLike } from '../src/agent/providers/claude-code.js';
 import { CursorProvider } from '../src/agent/providers/cursor.js';
-import { plainRenderer } from '../src/agent/render.js';
+import { InteractiveRenderer, plainRenderer } from '../src/agent/render.js';
 import { runRepl } from '../src/commands/repl.js';
 import { confirmTty } from '../src/util/confirm.js';
 import { interruptScope } from '../src/util/interrupt.js';
+import { KeyReader } from '../src/util/live-prompt.js';
 
 const messages = [{ role: 'user' as const, content: 'hi' }];
 
@@ -109,5 +113,123 @@ describe('a question open when the run is interrupted', () => {
     const answer = confirmTty('continue?', new AbortController().signal, input, output);
     setTimeout(() => input.write('y\n'), 10);
     expect(await answer).toBe(true);
+  });
+});
+
+describe('a seeded shell run interrupted on a terminal', () => {
+  it('clears the status line before the notice and still keeps it in the session log', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-seeded-'));
+    const input = new PassThrough();
+    const output = new PassThrough();
+    Object.assign(input, { isTTY: true });
+    Object.assign(output, { isTTY: true });
+    output.resume();
+    const screen: string[] = [];
+    const renderer = new InteractiveRenderer({ isTTY: true, columns: 80, write: (s: string) => (screen.push(s), true) });
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation((l) => void screen.push(`${l}\n`));
+    try {
+      const done = runRepl({
+        repoRoot: repo,
+        model: 'gpt-5',
+        modelSource: 'flag',
+        version: '0.14.0',
+        kicadCliVersion: '10.0.8',
+        renderer,
+        input,
+        output,
+        seed: 'add a note',
+        runRequest: (_req, _log, _renderer, signal) =>
+          new Promise((resolve) => {
+            renderer.turnStart(1, 40, 0, 0);
+            signal!.addEventListener('abort', () => resolve({ outcome: 'failure' }));
+            setTimeout(() => process.emit('SIGTERM'), 10);
+          }),
+      });
+      await done;
+      const at = screen.findIndex((s) => s.includes('interrupting:'));
+      expect(screen[at - 1]).toBe('\r\x1b[2K');
+      expect(screen.filter((s) => s.includes('interrupting:'))).toHaveLength(1);
+      const runs = path.join(repo, '.copperhead', 'runs');
+      const name = (await readdir(runs)).find((f) => f.startsWith('repl-'))!;
+      await vi.waitFor(async () => expect(await readFile(path.join(runs, name), 'utf8')).toContain('interrupting:'));
+    } finally {
+      consoleLog.mockRestore();
+      await rm(repo, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
+
+describe('a shell run that throws after a Ctrl+C', () => {
+  const shell = (tty: boolean, lines: string[]) => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    if (tty) {
+      Object.assign(input, { isTTY: true });
+      Object.assign(output, { isTTY: true });
+    }
+    output.resume();
+    const done = runRepl({
+      repoRoot: '/tmp/repo',
+      model: 'gpt-5',
+      modelSource: 'flag',
+      version: '0.14.0',
+      kicadCliVersion: '10.0.8',
+      renderer: plainRenderer(() => {}),
+      log: (l) => lines.push(l),
+      input,
+      output,
+      ...(tty ? {} : { seed: 'add a note' }),
+      runRequest: () =>
+        new Promise((_resolve, reject) => {
+          process.emit('SIGINT');
+          reject(new Error('rollback broke'));
+        }),
+    });
+    return { input, done };
+  };
+
+  it('reports the error and the signal exit code from a seeded non-TTY run', async () => {
+    const lines: string[] = [];
+    const res = await shell(false, lines).done;
+    expect(res).toMatchObject({ ok: false, exitCode: 130 });
+    expect(lines.join('\n')).toContain('rollback broke');
+  });
+
+  it('keeps the session open on a terminal', async () => {
+    const lines: string[] = [];
+    const { input, done } = shell(true, lines);
+    await new Promise((r) => setTimeout(r, 50));
+    input.write('do the thing\r');
+    await vi.waitFor(() => expect(lines.join('\n')).toContain('(session continues)'), { timeout: 5000 });
+    expect(lines.join('\n')).toContain('rollback broke');
+    await new Promise((r) => setTimeout(r, 50));
+    input.write('/quit\r');
+    await done;
+  }, 15_000);
+});
+
+describe('ctrl+c typed while the shell reads no keys', () => {
+  it('is forwarded as one SIGINT', () => {
+    const input = new PassThrough();
+    const keys = new KeyReader(input as unknown as NodeJS.ReadStream);
+    const emit = vi.spyOn(process, 'emit').mockImplementation(() => true);
+    try {
+      keys.pause();
+      input.emit('data', 'abc\x03');
+      expect(emit.mock.calls).toEqual([['SIGINT', 'SIGINT']]);
+    } finally {
+      emit.mockRestore();
+      keys.close();
+    }
+  });
+});
+
+describe('a question that fails for a reason other than the interrupt', () => {
+  it('is rethrown', async () => {
+    const output = new PassThrough();
+    output.write = () => {
+      throw new Error('terminal gone');
+    };
+    await expect(confirmTty('continue?', new AbortController().signal, new PassThrough(), output)).rejects.toThrow('terminal gone');
   });
 });

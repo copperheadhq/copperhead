@@ -338,12 +338,15 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
       // Best-effort: the shell never fails because the log file cannot.
     }
   };
-  const log = (l: string): void => {
+  const record = (l: string): void => {
     for (const line of String(l).split('\n')) {
       history.push(line);
       if (!opts.log) fileLine(line);
     }
     if (history.length > HISTORY_CAP) history.splice(0, history.length - HISTORY_CAP);
+  };
+  const log = (l: string): void => {
+    record(l);
     baseLog(l);
   };
   const input = opts.input ?? process.stdin;
@@ -360,8 +363,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
     });
 
   /** One run that SIGINT or SIGTERM rolls back; says which signal arrived, if any. */
-  const runInterruptible = async (request: string) => {
-    const interrupt = interruptScope({ notify: (line) => log(warn(line)) });
+  const runInterruptible = async (request: string, notify = (line: string) => log(warn(line))) => {
+    const interrupt = interruptScope({ notify });
     try {
       const res = await runOne(request, log, opts.renderer, interrupt.signal);
       return { res, signal: interrupt.received() };
@@ -422,8 +425,8 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   let turns = 0;
   /** SIGTERM ends the session once the run it interrupted has rolled back. */
   let terminated = false;
-  const handleRequest = async (request: string): Promise<void> => {
-    const { res, error, signal } = await runInterruptible(request);
+  const handleRequest = async (request: string, notify?: (line: string) => void): Promise<void> => {
+    const { res, error, signal } = await runInterruptible(request, notify);
     terminated = signal === 'SIGTERM';
     if (!res) {
       log(err(error!.message));
@@ -439,7 +442,11 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   if (seed) {
     log(`  ${copper('→')} ${seed}`);
     log('');
-    await handleRequest(seed);
+    // No dock yet: the run's renderer owns the status line and has to clear it first.
+    await handleRequest(seed, (line) => {
+      record(warn(line));
+      opts.renderer.log(warn(line));
+    });
   }
 
   const keys = new KeyReader(input as NodeJS.ReadStream);
