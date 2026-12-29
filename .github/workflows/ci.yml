@@ -68,3 +68,28 @@ jobs:
           path: golden-renders/
       # The published tarball is what users get; make sure it still packs.
       - run: npm pack --dry-run
+      # Exercise the root composite action against a real KiCad fixture on the runner.
+      - name: Prepare fixture repo for GitHub Action smoke check
+        run: |
+          rm -rf "$RUNNER_TEMP/action-fixture"
+          cp -r test/fixtures/open-key "$RUNNER_TEMP/action-fixture"
+          node dist/cli.js --repo "$RUNNER_TEMP/action-fixture" init --no-hooks
+      - name: Smoke-test composite action
+        id: action-smoke
+        uses: ./
+        with:
+          repo-path: ${{ runner.temp }}/action-fixture
+          copperhead-version: local
+          install-kicad: 'false'
+          seed-fp-lib-table: 'false'
+      - name: Assert composite action outputs
+        env:
+          ACTION_OK: ${{ steps.action-smoke.outputs.ok }}
+          ACTION_ERC: ${{ steps.action-smoke.outputs.erc-ok }}
+          ACTION_DRC: ${{ steps.action-smoke.outputs.drc-ok }}
+          ACTION_DRIFT: ${{ steps.action-smoke.outputs.drift-ok }}
+        run: |
+          test "$ACTION_OK" = "true"
+          test "$ACTION_ERC" = "true"
+          test "$ACTION_DRC" = "true"
+          test "$ACTION_DRIFT" = "true"
