@@ -13,6 +13,15 @@ import { tempFixtureRepo } from './helpers.js';
 
 const silent = (): void => {};
 
+// what a Windows checkout with core.autocrlf=true leaves in the working tree
+const toCrlf = async (repo: string, names: string[]): Promise<void> => {
+  for (const name of names) {
+    const p = path.join(repo, 'docs', name);
+    await writeFile(p, (await readFile(p, 'utf8')).replace(/\n/g, '\r\n'), 'utf8');
+  }
+};
+const GENERATED = ['SPEC.md', 'BOM.md', 'PINOUT.md', 'SUBSYSTEMS.md', 'LAYOUT.md'];
+
 describe('copperhead init (AC-1)', () => {
   it('scaffolds docs, config, transparency files, and pre-commit hook (AC-1.1)', async () => {
     const { repo, cleanup } = await tempFixtureRepo();
@@ -68,6 +77,39 @@ describe('copperhead init (AC-1)', () => {
       const res4 = await runInit({ repoRoot: repo, force: true });
       expect(res4.refused).toEqual([]);
       expect(await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8')).not.toContain('hand edit');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('docs that git checked out with CRLF are not hand edits, and a real edit in one still is (AC-1.4)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      await toCrlf(repo, GENERATED);
+      const res = await runInit({ repoRoot: repo });
+      expect(res.refused).toEqual([]);
+      expect(res.created.filter((f) => f.startsWith('docs'))).toEqual([]);
+      for (const name of GENERATED) expect(await readFile(path.join(repo, 'docs', name), 'utf8'), name).toContain('\r\n');
+
+      const bom = path.join(repo, 'docs', 'BOM.md');
+      await writeFile(bom, (await readFile(bom, 'utf8')) + 'hand edit\r\n', 'utf8');
+      expect((await runInit({ repoRoot: repo })).refused).toEqual([path.join('docs', 'BOM.md')]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('CRLF docs nobody edited are refreshed, not refused, after the schematic changed (AC-1.4)', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    try {
+      await runInit({ repoRoot: repo });
+      await toCrlf(repo, GENERATED);
+      const sch = path.join(repo, 'hardware', 'open-key.kicad_sch');
+      await writeFile(sch, (await readFile(sch, 'utf8')).replace('(property "Value" "10k"', '(property "Value" "47k"'), 'utf8');
+      const res = await runInit({ repoRoot: repo });
+      expect(res.refused).toEqual([]);
+      expect(await readFile(path.join(repo, 'docs', 'BOM.md'), 'utf8')).toContain('| R1 | 47k |');
     } finally {
       await cleanup();
     }

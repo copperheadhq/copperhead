@@ -39,7 +39,7 @@ sidebar:
 | `apiKeyEnv` | `OPENAI_API_KEY` | Name of the environment variable holding that endpoint's key. The name, never the key itself. |
 | `compatApi` | `chat` | Which OpenAI API a `compat:<id>` endpoint speaks: `chat` (Chat Completions) or `responses`. Some reasoning models, such as Azure OpenAI's gpt-6-astra, take function tools only on `responses`. |
 
-There is also a `generatedHashes` key, maintained by copperhead. It records content hashes of the generated docs so `init` can tell an untouched file from a hand-edited one. Do not edit it by hand.
+There is also a `generatedHashes` key, maintained by copperhead. It records content hashes of the generated docs so `init` can tell an untouched file from a hand-edited one. The hashes ignore line endings, so docs that git checked out with CRLF (`core.autocrlf` on Windows) still count as untouched. Do not edit it by hand.
 
 ### Budgets
 
