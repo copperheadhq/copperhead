@@ -17,7 +17,10 @@ import { canonicalSha256 } from '../../kicad/parts/canonical.js';
 import type { PartCategory } from '../../kicad/parts/categories.js';
 import { HTML_TEXT, PLAIN_TEXT } from './extract.js';
 
-export const WEB_LABELS_VERSION = 1;
+export const WEB_LABELS_VERSION = 2;
+
+/** The rules rows.ts finds a part's rows by; bumped when they change, so old records are recomputed visibly (D8). */
+export const SPEC_ROWS = { name: 'spec-rows', version: 1 } as const;
 
 type FieldLabels = Readonly<Record<string, readonly string[]>>;
 
@@ -40,8 +43,9 @@ export const WEB_LABELS: Readonly<Partial<Record<PartCategory, FieldLabels>>> = 
   resistor: {
     resistance: ['resistance', 'resistance value', 'nominal resistance'],
     tolerance: TOLERANCE,
-    power: ['power rating', 'rated power', 'power (watts)', 'power'],
-    composition: ['composition', 'technology', 'resistor type'],
+    power: ['power rating', 'rated power', 'power (watts)', 'power(watts)', 'power'],
+    // `type` is how LCSC heads it; only a film, wirewound or like word is read as its value
+    composition: ['composition', 'technology', 'resistor type', 'type'],
     tempco: ['temperature coefficient', 'tcr'],
     terminals: ['number of terminals', 'terminals'],
     elements: ['number of resistors', 'number of elements', 'resistor count'],
@@ -197,6 +201,7 @@ export function webPolicy(): unknown {
   return {
     labelsVersion: WEB_LABELS_VERSION,
     extractors: [HTML_TEXT, PLAIN_TEXT],
+    rows: SPEC_ROWS,
     labels: WEB_LABELS,
     notOnWeb: NOT_ON_WEB,
     packageLabels: PACKAGE_LABELS,

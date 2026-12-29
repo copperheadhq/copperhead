@@ -52,19 +52,6 @@ export const MAKER = 'https://maker.test/C5';
 export const BAD = 'https://reseller.test/C5';
 export const RES = 'https://shop.test/p/R3';
 
-/** Every field of C5 on one page, with the quotes the fixture page holds. */
-export const c5Candidates = (url: string) => [
-  { field: 'mpn', url, quote: 'CL21A106KAYNNNE' },
-  { field: 'package', url, quote: 'Package / Case 0805 (2012 Metric)' },
-  { field: 'capacitance', url, quote: 'Capacitance 10 µF' },
-  { field: 'voltage', url, quote: 'Voltage - Rated 25V' },
-  { field: 'tolerance', url, quote: 'Tolerance ±10%' },
-  { field: 'dielectric', url, quote: 'Temperature Coefficient X5R' },
-];
-export const r3Candidates = [
-  { field: 'resistance', url: RES, quote: 'Resistance 10 kOhms' },
-  { field: 'tolerance', url: RES, quote: 'Tolerance ±1%' },
-];
 export const MISMATCH_PAGE = '<html><body><h1>CL21A106KAYNNNE</h1><p>Samsung Electro-Mechanics</p><table><tr><td>Rated Voltage</td><td>16V</td></tr></table></body></html>';
 
 export class ScriptedFinder implements Finder {

@@ -7,9 +7,10 @@
  * checker.ts, which the offline paths must not reach.
  */
 import { extractText } from './extract.js';
-import { proveCandidate, proveIdentity, type Proof, type WebCandidate, type WebPage, type WebTarget } from './prove.js';
+import { proveIdentity, type Proof, type WebPage, type WebTarget } from './prove.js';
+import { ownedLines, proveField } from './rows.js';
 
-export interface CheckedCandidate extends Proof {
+export interface CheckedField extends Proof {
   url: string;
 }
 
@@ -23,32 +24,25 @@ export interface StoredPage {
   evidence: string;
 }
 
-/** Every candidate on one URL, unknown for one reason. */
-export const pageFailure = (cands: readonly WebCandidate[], url: string, reason: string, detail: string): CheckedCandidate[] =>
-  cands.map((c) => ({ url, field: c.field, result: 'unknown' as const, reason, detail }));
+/** Every field asked of one URL, unknown for one reason. */
+export const pageFailure = (fields: readonly string[], url: string, reason: string, detail: string): CheckedField[] =>
+  fields.map((field) => ({ url, field, result: 'unknown' as const, reason, detail }));
 
 /**
- * The proofs one stored page gives for the candidates pinned to it, and the
- * page-level reason when it proved nothing (a non-2xx status, unreadable
- * content). Identity is proven once per readable page; a candidate naming
- * `mpn` or `manufacturer` is answered by that proof.
+ * The proofs one stored page gives for `fields`, and the page-level reason
+ * when it proved nothing (a non-2xx status, unreadable content). Identity is
+ * proven once per readable page, whether or not it is among the fields.
  */
-export function provePage(target: WebTarget, cands: readonly WebCandidate[], page: StoredPage): { proofs: CheckedCandidate[]; reason?: string; detail?: string } {
+export function provePage(target: WebTarget, fields: readonly string[], page: StoredPage): { proofs: CheckedField[]; reason?: string; detail?: string } {
   if (page.status < 200 || page.status >= 300) {
     const detail = `the page answered HTTP ${page.status}`;
-    return { proofs: pageFailure(cands, page.url, `http-${page.status}`, detail), reason: `http-${page.status}`, detail };
+    return { proofs: pageFailure(fields, page.url, `http-${page.status}`, detail), reason: `http-${page.status}`, detail };
   }
   const extracted = extractText(page.body, page.contentType);
-  if (!extracted.ok) return { proofs: pageFailure(cands, page.url, extracted.reason, extracted.detail), reason: extracted.reason, detail: extracted.detail };
+  if (!extracted.ok) return { proofs: pageFailure(fields, page.url, extracted.reason, extracted.detail), reason: extracted.reason, detail: extracted.detail };
   const web: WebPage = { url: page.url, text: extracted.text, extractor: extracted.extractor, evidence: page.evidence };
   const identity = proveIdentity(target, web);
-  const proofs: CheckedCandidate[] = [
-    { url: page.url, ...identity.mpn },
-    { url: page.url, ...identity.manufacturer },
-  ];
-  for (const c of cands) {
-    if (c.field === 'mpn' || c.field === 'manufacturer') continue;
-    proofs.push({ url: page.url, ...proveCandidate(target, c, web) });
-  }
-  return { proofs };
+  const lines = ownedLines(web.text, target);
+  const specs = fields.filter((f) => f !== 'mpn' && f !== 'manufacturer');
+  return { proofs: [identity.mpn, identity.manufacturer, ...specs.map((f) => proveField(target, f, web, lines))].map((p) => ({ url: page.url, ...p })) };
 }

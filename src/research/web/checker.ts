@@ -2,30 +2,31 @@
  * The network half of the web check (add-part-verification D21 steps 1 to
  * 4): every proposed URL goes through the `web-evidence` profile (URL policy,
  * robots.txt, fetch), its bytes into the local evidence store, its text
- * through the extractor, and then prove.ts decides what it proves.
+ * through the extractor, and then rows.ts reads the part's rows from it and
+ * prove.ts decides what each proves.
  *
- * One fetch per distinct URL, however many fields the finder pinned to it.
- * Nothing here throws for a network, HTTP or content problem: each becomes
- * the reason the candidates on that page are `unknown`.
+ * One fetch per distinct URL, which answers every field asked. Nothing here
+ * throws for a network, HTTP or content problem: each becomes the reason the
+ * fields asked of that page are `unknown`.
  *
  * This module reaches the network, so the offline paths must never import it
- * (the reachability test bans it); replay uses prove.ts on stored bytes.
+ * (the reachability test bans it); replay uses page.ts on stored bytes.
  */
 import type { EvidenceStore } from '../evidence.js';
 import { redactUrl } from '../evidence.js';
 import type { WebEvidenceRun } from '../net.js';
 import { rfc3339 } from '../clock.js';
 import { SecretRefusedError } from '../../util/redact.js';
-import { pageFailure, provePage, type CheckedCandidate, type StoredPage } from './page.js';
-import type { WebCandidate, WebTarget } from './prove.js';
+import { pageFailure, provePage, type CheckedField, type StoredPage } from './page.js';
+import type { WebTarget } from './prove.js';
 
-export type { CheckedCandidate } from './page.js';
+export type { CheckedField } from './page.js';
 
 /** One fetched (or refused) page, as the record will list it (D23). */
 export interface WebLookup {
   source: 'web';
   url: string;
-  /** The fields the finder pinned to this URL. */
+  /** The fields read from this URL. */
   fields: string[];
   /** The final HTTP status, or null when no response was obtained. */
   status: number | null;
@@ -43,8 +44,8 @@ export interface WebLookup {
 
 export interface WebCheckResult {
   lookups: WebLookup[];
-  /** One entry per candidate, plus the identity proofs of every page that was read. */
-  proofs: CheckedCandidate[];
+  /** One entry per page and field asked, plus the identity proofs of every page that was read. */
+  proofs: CheckedField[];
   /** Things the web check cannot do for this part, said once. */
   notes: string[];
 }
@@ -93,11 +94,11 @@ export async function fetchUrl(url: string, fields: readonly string[], deps: Che
   };
 }
 
-/** The proofs of one fetched URL: the stored page's, or every candidate unknown for the fetch's reason. */
-export function proveFetched(target: WebTarget, cands: readonly WebCandidate[], fetched: FetchedUrl): { lookup: WebLookup; proofs: CheckedCandidate[] } {
+/** The proofs of one fetched URL: the stored page's, or every field unknown for the fetch's reason. */
+export function proveFetched(target: WebTarget, fields: readonly string[], fetched: FetchedUrl): { lookup: WebLookup; proofs: CheckedField[] } {
   const { lookup } = fetched;
-  if (!fetched.page) return { lookup, proofs: pageFailure(cands, lookup.url, lookup.reason ?? 'unreadable', lookup.detail ?? 'the page was not read') };
-  const proved = provePage(target, cands, fetched.page);
+  if (!fetched.page) return { lookup, proofs: pageFailure(fields, lookup.url, lookup.reason ?? 'unreadable', lookup.detail ?? 'the page was not read') };
+  const proved = provePage(target, fields, fetched.page);
   return { lookup: proved.reason ? { ...lookup, reason: proved.reason, detail: proved.detail } : lookup, proofs: proved.proofs };
 }
 
@@ -105,17 +106,13 @@ export function proveFetched(target: WebTarget, cands: readonly WebCandidate[], 
 export const lcscNote = (target: WebTarget): string | null =>
   target.lcsc ? `${target.component} has the LCSC number ${target.lcsc}: whether it names ${target.mpn} (the #535 check) needs a supplier source (lcsc, jlcpcb or lcsc-web); the web check cannot tell` : null;
 
-/** Fetch, store, extract and prove every candidate for one target. */
-export async function checkCandidates(target: WebTarget, candidates: readonly WebCandidate[], deps: CheckDeps): Promise<WebCheckResult> {
-  const byUrl = new Map<string, WebCandidate[]>();
-  for (const c of candidates) byUrl.set(c.url, [...(byUrl.get(c.url) ?? []), c]);
-
+/** Fetch, store, extract and prove every field on every page for one target. */
+export async function checkPages(target: WebTarget, urls: readonly string[], fields: readonly string[], deps: CheckDeps): Promise<WebCheckResult> {
   const lookups: WebLookup[] = [];
-  const proofs: CheckedCandidate[] = [];
+  const proofs: CheckedField[] = [];
   const note = lcscNote(target);
-  for (const [url, cands] of byUrl) {
-    const fetched = await fetchUrl(url, [...new Set(cands.map((c) => c.field))], deps);
-    const proved = proveFetched(target, cands, fetched);
+  for (const url of new Set(urls)) {
+    const proved = proveFetched(target, fields, await fetchUrl(url, fields, deps));
     lookups.push(proved.lookup);
     proofs.push(...proved.proofs);
   }

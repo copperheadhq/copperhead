@@ -11,7 +11,7 @@ import { parseManifest } from '../src/kicad/parts/manifest.js';
 import { targetsOf } from '../src/research/target.js';
 import { VerifyUsageError, type VerifyOptions } from '../src/research/verify.js';
 import { flat, flatJson } from './helpers/flat-manifest.js';
-import { BAD, C5, MAKER, MISMATCH_PAGE, R3, RES, SHOP, ScriptedFinder, c5Candidates, fixture, r3Candidates, webVerifyHarness, type Obj } from './support/web-verify.js';
+import { BAD, C5, MAKER, MISMATCH_PAGE, R3, RES, SHOP, ScriptedFinder, fixture, webVerifyHarness, type Obj } from './support/web-verify.js';
 
 const h = webVerifyHarness();
 const { serve, writeManifest, recordText, record, run, replay, netFor } = h;
@@ -21,7 +21,7 @@ describe('a web-only run', () => {
     await writeManifest([C5()]);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
     serve('/maker.test/C5', fixture('distributor-mlcc.html'));
-    const finder = new ScriptedFinder(() => ({ candidates: [...c5Candidates(SHOP), ...c5Candidates(MAKER).slice(3, 4)] }));
+    const finder = new ScriptedFinder(() => ({ pages: [SHOP, MAKER] }));
     const res = await run(finder);
     expect(res.exitCode).toBe(0);
     const part = res.parts[0]!;
@@ -46,7 +46,7 @@ describe('a web-only run', () => {
 
   it('the finder is told the identity and the fields wanted, never a spec value from the manifest', async () => {
     await writeManifest([C5()]);
-    const finder = new ScriptedFinder(() => ({ candidates: [] }));
+    const finder = new ScriptedFinder(() => ({ pages: [] }));
     await run(finder);
     const input = finder.inputs[0]!;
     expect(input).toMatchObject({ category: 'capacitor', mpn: 'CL21A106KAYNNNE', manufacturer: 'Samsung Electro-Mechanics' });
@@ -59,7 +59,7 @@ describe('a web-only run', () => {
   it('a page disagrees: WEB-MISMATCH, the status is not CONFLICT, and the run exits 1 naming the URL and quote', async () => {
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
-    const finder = new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] }));
+    const finder = new ScriptedFinder(() => ({ pages: [BAD] }));
     const res = await run(finder);
     expect(res.exitCode).toBe(1);
     expect(res.parts[0]).toMatchObject({ status: 'UNCONFIRMED', web: 'WEB-MISMATCH' });
@@ -69,7 +69,7 @@ describe('a web-only run', () => {
   it('forty capacitors on one component are searched once and get one record', async () => {
     await writeManifest(Array.from({ length: 40 }, (_, i) => C5(`C${i + 1}`)));
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
-    const finder = new ScriptedFinder(() => ({ candidates: c5Candidates(SHOP) }));
+    const finder = new ScriptedFinder(() => ({ pages: [SHOP] }));
     const res = await run(finder);
     expect(finder.inputs).toHaveLength(1);
     expect(res.parts).toHaveLength(1);
@@ -80,7 +80,7 @@ describe('a web-only run', () => {
 
   it('notes that the #535 check needs a supplier source for a part with an LCSC number', async () => {
     await writeManifest([C5('C5', { suppliers: [{ supplier: 'lcsc', partNumber: 'C15850' }] })]);
-    const res = await run(new ScriptedFinder(() => ({ candidates: [] })));
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })));
     expect(res.parts[0]!.notes.join('\n')).toMatch(/LCSC number C15850.*#535 check.*needs a supplier source/);
   });
 });
@@ -88,10 +88,10 @@ describe('a web-only run', () => {
 describe('the finder output is held to its schema', () => {
   it('invalid twice: every web field is unknown (finder-invalid), no fact is recorded, and the second ask carried the reason', async () => {
     await writeManifest([C5()]);
-    const finder = new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: SHOP, quote: 'Voltage - Rated 25V', value: '25V' }] }));
+    const finder = new ScriptedFinder(() => ({ pages: [SHOP], voltage: '25V' }));
     const res = await run(finder);
     expect(finder.inputs).toHaveLength(2);
-    expect(finder.corrections[1]).toMatch(/unknown key\(s\) "value"/);
+    expect(finder.corrections[1]).toMatch(/unknown key\(s\) "voltage"/);
     const rec = (await record()).records[0]!;
     expect(rec.facts).toEqual([]);
     expect(rec.verdicts.map((v) => [v.field, v.result, v.reason])).toEqual(
@@ -103,17 +103,16 @@ describe('the finder output is held to its schema', () => {
   it('a corrected second answer is used', async () => {
     await writeManifest([C5()]);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
-    const finder = new ScriptedFinder((_, call) => (call === 1 ? { candidates: 'none' } : { candidates: c5Candidates(SHOP) }));
+    const finder = new ScriptedFinder((_, call) => (call === 1 ? { pages: 'none' } : { pages: [SHOP] }));
     const res = await run(finder);
     expect(finder.inputs).toHaveLength(2);
     expect(res.parts[0]!.web).toBe('WEB-MATCH');
   });
 
   it.each([
-    ['a field that was not asked for', { candidates: [{ field: 'lifecycle', url: SHOP, quote: 'Active' }] }, /was not asked for/],
-    ['a quote over 300 characters', { candidates: [{ field: 'voltage', url: SHOP, quote: 'x'.repeat(301) }] }, /quote must be 1 to 300/],
-    ['four candidates for one field', { candidates: [1, 2, 3, 4].map((n) => ({ field: 'voltage', url: `${SHOP}${n}`, quote: 'Voltage - Rated 25V' })) }, /more than 3 candidates/],
-    ['nine URLs', { candidates: ['mpn', 'manufacturer', 'package'].flatMap((f) => [1, 2, 3].map((n) => ({ field: f, url: `https://s${n}${f}.test/`, quote: 'q' }))) }, /more than 8 distinct URLs/],
+    ['a page with a quote', { pages: [{ url: SHOP, quote: 'Voltage - Rated 25V' }] }, /pages\[0\] must be a URL string/],
+    ['a URL over 2048 characters', { pages: [`https://shop.test/${'x'.repeat(2048)}`] }, /pages\[0\] must be 1 to 2048 characters/],
+    ['nine URLs', { pages: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `https://s${n}.test/`) }, /more than 8 distinct URLs/],
   ])('refuses %s', async (_, answer, why) => {
     await writeManifest([C5()]);
     const finder = new ScriptedFinder(() => answer);
@@ -128,7 +127,7 @@ describe('offline replay', () => {
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
     serve('/shop.test/p/R3', fixture('distributor-resistor.html'));
     serve('/reseller.test/C5', MISMATCH_PAGE);
-    const finder = new ScriptedFinder((input) => ({ candidates: input.mpn === 'RC0603FR-0710KL' ? r3Candidates : [...c5Candidates(SHOP), { field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] }));
+    const finder = new ScriptedFinder((input) => ({ pages: input.mpn === 'RC0603FR-0710KL' ? [RES] : [SHOP, BAD] }));
     await run(finder);
     const online = await recordText();
     const res = await replay();
@@ -140,7 +139,7 @@ describe('offline replay', () => {
   it('a missing page object makes its facts unknown (evidence-missing) instead of keeping them', async () => {
     await writeManifest([C5()]);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
-    await run(new ScriptedFinder(() => ({ candidates: c5Candidates(SHOP) })));
+    await run(new ScriptedFinder(() => ({ pages: [SHOP] })));
     await rm(path.join(h.repo, '.copperhead', 'evidence', 'objects'), { recursive: true });
     const res = await replay();
     expect(res.parts[0]!.web).toBe('WEB-PARTIAL');
@@ -149,7 +148,7 @@ describe('offline replay', () => {
 
   it('leaves a stale record alone and says so', async () => {
     await writeManifest([C5()]);
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     const before = await recordText();
     await writeManifest([C5('C5', { specs: { technology: 'mlcc', voltage: '50V', tolerance: '±10%', dielectric: 'X5R' } })]);
     const res = await replay();
@@ -163,9 +162,9 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
     h.hits.length = 0;
-    const res = await run(new ScriptedFinder(() => ({ candidates: c5Candidates(SHOP) })), { names: ['C5'] });
+    const res = await run(new ScriptedFinder(() => ({ pages: [SHOP] })), { names: ['C5'] });
     expect(h.hits).toContain('/reseller.test/C5');
     expect(h.hits.indexOf('/reseller.test/C5')).toBeLessThan(h.hits.indexOf('/shop.test/p/C5'));
     expect(res.exitCode).toBe(1);
@@ -173,23 +172,33 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
     expect(res.parts[0]!.webProofs.find((w) => w.result === 'mismatch')).toMatchObject({ url: BAD, quote: 'Rated Voltage 16V' });
   });
 
-  it('a page that no longer holds its quote drops that fact and says the page changed', async () => {
+  it('a page that no longer states the value drops that fact and says the page changed', async () => {
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
-    serve('/reseller.test/C5', MISMATCH_PAGE.replace('16V', '25V'));
-    const res = await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
+    serve('/reseller.test/C5', MISMATCH_PAGE.replace('16V', 'on request'));
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })));
     expect(res.parts[0]!.web).not.toBe('WEB-MISMATCH');
-    expect(res.parts[0]!.notes.join('\n')).toMatch(/the page changed: https:\/\/reseller\.test\/C5 no longer supports its voltage fact \(quote-not-found\)/);
+    expect(res.parts[0]!.notes.join('\n')).toMatch(/the page changed: https:\/\/reseller\.test\/C5 no longer supports its voltage fact \(not-stated\)/);
     expect(res.exitCode).toBe(0);
+  });
+
+  it('a page that now states another value is read again, and the output names both', async () => {
+    await writeManifest([C5()]);
+    serve('/reseller.test/C5', MISMATCH_PAGE);
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
+    serve('/reseller.test/C5', MISMATCH_PAGE.replace('16V', '25V'));
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })));
+    expect(res.parts[0]!.webProofs.find((w) => w.field === 'voltage')).toMatchObject({ result: 'match', quote: 'Rated Voltage 25V' });
+    expect(res.parts[0]!.notes.join('\n')).toMatch(/the page changed: .* now gives its voltage as 25V, not 16V/);
   });
 
   it('keeps a recorded page that could not be re-fetched (5xx) and its mismatch', async () => {
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
     serve('/reseller.test/C5', 'down', 503, 'text/plain');
-    const res = await run(new ScriptedFinder(() => ({ candidates: [] })), { net: { ...netFor(), retries: 0 } });
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })), { net: { ...netFor(), retries: 0 } });
     expect(res.parts[0]!.web).toBe('WEB-MISMATCH');
     expect(res.parts[0]!.notes.join('\n')).toMatch(/kept https:\/\/reseller\.test\/C5 as recorded: it could not be re-fetched/);
   });
@@ -197,10 +206,10 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
   it('a changed part drops its earlier web evidence and says so', async () => {
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
     await writeManifest([C5('C5', { specs: { technology: 'mlcc', voltage: '16V', tolerance: '±10%', dielectric: 'X5R' } })]);
     h.hits.length = 0;
-    const res = await run(new ScriptedFinder(() => ({ candidates: [] })));
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })));
     expect(h.hits).not.toContain('/reseller.test/C5');
     expect(res.parts[0]!.notes.join('\n')).toMatch(/part data changed since its last verification: its earlier web evidence is dropped/);
     expect((await record()).records[0]!.lookups.filter((l) => l.query.url)).toEqual([]);
@@ -210,8 +219,8 @@ describe('the per-URL merge cannot clear a mismatch by asking again (D24)', () =
     await writeManifest([C5()]);
     serve('/reseller.test/C5', MISMATCH_PAGE);
     for (let n = 1; n <= 8; n++) serve(`/s${n}.test/C5`, fixture('distributor-mlcc.html'));
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 16V' }] })));
-    const res = await run(new ScriptedFinder(() => ({ candidates: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ ...c5Candidates(SHOP)[[0, 2, 4][Math.floor((n - 1) / 3)]!]!, url: `https://s${n}.test/C5` })) })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
+    const res = await run(new ScriptedFinder(() => ({ pages: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `https://s${n}.test/C5`) })));
     const urls = (await record()).records[0]!.lookups.map((l) => l.query.url);
     expect(urls).toHaveLength(8);
     expect(urls).toContain(BAD);
@@ -225,7 +234,7 @@ describe('partial runs and the record file', () => {
     await writeManifest([C5(), R3()]);
     serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
     serve('/shop.test/p/R3', fixture('distributor-resistor.html'));
-    const finder = new ScriptedFinder((input) => ({ candidates: input.mpn === 'RC0603FR-0710KL' ? r3Candidates : c5Candidates(SHOP) }));
+    const finder = new ScriptedFinder((input) => ({ pages: input.mpn === 'RC0603FR-0710KL' ? [RES] : [SHOP] }));
     await run(finder);
     const c5Before = JSON.stringify((await record()).records.find((r) => r.component === 'CL21A106KAYNNNE'));
     const textBefore = await recordText();
@@ -240,13 +249,13 @@ describe('partial runs and the record file', () => {
 
   it('names an unknown ref and writes nothing', async () => {
     await writeManifest([C5()]);
-    await expect(run(new ScriptedFinder(() => ({ candidates: [] })), { names: ['Q9'] })).rejects.toThrow(/not in docs\/parts\.intent\.json as a verifiable ref or component: Q9/);
+    await expect(run(new ScriptedFinder(() => ({ pages: [] })), { names: ['Q9'] })).rejects.toThrow(/not in docs\/parts\.intent\.json as a verifiable ref or component: Q9/);
   });
 
   it('--web-limit searches that many parts; the rest are UNCONFIRMED (quota) and the next run starts with them', async () => {
     const mpns = ['GRM1', 'GRM2', 'GRM3', 'GRM4', 'GRM5'];
     await writeManifest(mpns.map((m, i) => C5(`C${i + 1}`, { mpn: m })));
-    const finder = new ScriptedFinder(() => ({ candidates: [] }));
+    const finder = new ScriptedFinder(() => ({ pages: [] }));
     const first = await run(finder, { webLimit: 2 });
     expect(finder.inputs.map((i) => i.mpn)).toEqual(['GRM1', 'GRM2']);
     expect(first.parts.filter((p) => p.skipped === 'quota').map((p) => [p.component, p.reasons])).toEqual(['GRM3', 'GRM4', 'GRM5'].map((c) => [c, ['quota']]));
@@ -257,7 +266,7 @@ describe('partial runs and the record file', () => {
 
   it('--dry-run reports and writes nothing', async () => {
     await writeManifest([C5()]);
-    const res = await run(new ScriptedFinder(() => ({ candidates: [] })), { dryRun: true });
+    const res = await run(new ScriptedFinder(() => ({ pages: [] })), { dryRun: true });
     expect(res.written).toBe(false);
     await expect(recordText()).rejects.toThrow(/ENOENT/);
   });
@@ -265,7 +274,7 @@ describe('partial runs and the record file', () => {
   it('leaves the manifest untouched', async () => {
     await writeManifest([C5()]);
     const before = await readFile(path.join(h.repo, 'docs', 'parts.intent.json'), 'utf8');
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     expect(await readFile(path.join(h.repo, 'docs', 'parts.intent.json'), 'utf8')).toBe(before);
   });
 });
@@ -280,7 +289,7 @@ describe('usage errors exit 2 and write nothing', () => {
     ['a bad --web-limit', { webLimit: 0 }, /--web-limit must be/],
   ])('%s', async (_, extra, why) => {
     await writeManifest([C5()]);
-    const err = await run(new ScriptedFinder(() => ({ candidates: [] })), extra as Partial<VerifyOptions>).catch((e: Error) => e);
+    const err = await run(new ScriptedFinder(() => ({ pages: [] })), extra as Partial<VerifyOptions>).catch((e: Error) => e);
     expect(err).toBeInstanceOf(VerifyUsageError);
     expect((err as Error).message).toMatch(why);
     await expect(recordText()).rejects.toThrow(/ENOENT/);
@@ -288,7 +297,7 @@ describe('usage errors exit 2 and write nothing', () => {
 
   it('a version 1 manifest', async () => {
     await writeFile(path.join(h.repo, 'docs', 'parts.intent.json'), JSON.stringify({ version: 1, parts: [{ ref: 'C5', value: '10uF' }] }));
-    await expect(run(new ScriptedFinder(() => ({ candidates: [] })))).rejects.toThrow(/version 1/);
+    await expect(run(new ScriptedFinder(() => ({ pages: [] })))).rejects.toThrow(/version 1/);
   });
 });
 

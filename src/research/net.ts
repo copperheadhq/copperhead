@@ -347,6 +347,21 @@ export class WebEvidenceRun {
   }
 
   /**
+   * `checkUrl`, and the host must resolve to public addresses only: for a URL
+   * the finder's own tool is about to open, which this profile does not fetch.
+   */
+  async checkPublicUrl(raw: string): Promise<{ ok: true; url: URL } | { ok: false; detail: string }> {
+    const checked = this.checkUrl(raw);
+    if (!checked.ok) return checked;
+    try {
+      await this.assertPublic(checked.url);
+      return checked;
+    } catch (err) {
+      return { ok: false, detail: err instanceof Refusal ? err.detail : String(err) };
+    }
+  }
+
+  /**
    * Fetch one page under the profile. Never throws for a network or HTTP
    * problem: it returns a final response (2xx or not) or the reason there is
    * none, which the checker turns into a fact or an `unknown`.

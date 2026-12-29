@@ -29,16 +29,10 @@ export type Status = 'VERIFIED' | 'CONFLICT' | 'UNCONFIRMED';
 export type WebResult = 'WEB-MATCH' | 'WEB-MISMATCH' | 'WEB-PARTIAL';
 export type Result = 'match' | 'mismatch' | 'unknown';
 
-/** A candidate the finder pinned to a URL: the input a web replay re-proves (D24). */
-export interface QueryCandidate {
-  field: string;
-  quote: string;
-}
-
-/** One request to a source (D10), or for the web one page and the candidates on it (D23). */
+/** One request to a source (D10), or for the web one page and the fields read from it (D23). */
 export interface Lookup {
   source: string;
-  /** What was asked. For `web`: `{url, candidates}`, or `{fields}` for a finder run that proposed nothing usable. */
+  /** What was asked. For `web`: `{url, fields}`, or `{fields}` for a finder run that proposed nothing usable. */
   query: Record<string, unknown>;
   /** The provider and model that proposed a web URL; never part of a verdict. */
   finder?: { provider: string; model: string };
@@ -119,8 +113,7 @@ const RECORD_KEYS = ['component', 'alternate', 'inputDigest', 'policy', 'asOf', 
 const POLICY_KEYS = ['version', 'digest'];
 const TOOL_KEYS = ['name', 'version'];
 const LOOKUP_KEYS = ['source', 'query', 'finder', 'status', 'evidence', 'contentType', 'retrievedAt', 'finalUrl', 'reason', 'detail'];
-const QUERY_KEYS = ['url', 'fields', 'candidates'];
-const CANDIDATE_KEYS = ['field', 'quote'];
+const QUERY_KEYS = ['url', 'fields'];
 const FINDER_KEYS = ['provider', 'model'];
 const FACT_KEYS = ['source', 'field', 'raw', 'value', 'locator', 'evidence'];
 const LOCATOR_KEYS = ['kind', 'url', 'pointer', 'select', 'extractor', 'quote', 'offset'];
@@ -143,7 +136,7 @@ function ordered(o: Record<string, unknown>, keys: readonly string[], nested: Re
 const obj = (keys: readonly string[], nested?: Record<string, (v: unknown) => unknown>) => (v: unknown) => ordered(v as Record<string, unknown>, keys, nested);
 const each = (f: (v: unknown) => unknown) => (v: unknown) => (v as unknown[]).map(f);
 
-const orderLookup = obj(LOOKUP_KEYS, { query: obj(QUERY_KEYS, { candidates: each(obj(CANDIDATE_KEYS)) }), finder: obj(FINDER_KEYS) });
+const orderLookup = obj(LOOKUP_KEYS, { query: obj(QUERY_KEYS), finder: obj(FINDER_KEYS) });
 const orderFact = obj(FACT_KEYS, { locator: obj(LOCATOR_KEYS, { extractor: obj(EXTRACTOR_KEYS) }) });
 const orderRecord = obj(RECORD_KEYS, {
   policy: obj(POLICY_KEYS),

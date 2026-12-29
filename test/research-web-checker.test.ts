@@ -1,6 +1,6 @@
 /**
  * The network half of the web check (add-part-verification D21 steps 1 to 4):
- * candidates in, fetched and stored pages, proofs out. The real `web-evidence`
+ * page URLs in, fetched and stored pages, proofs out. The real `web-evidence`
  * profile and evidence store run against a local server; only the transport
  * and DNS are pointed at it, as in research-net.test.ts.
  */
@@ -15,7 +15,7 @@ import { footprintCase } from '../src/kicad/parts/agree.js';
 import { fieldOf, parseField, type SpecValue } from '../src/kicad/parts/categories.js';
 import { EvidenceStore } from '../src/research/evidence.js';
 import { WebEvidenceRun } from '../src/research/net.js';
-import { checkCandidates } from '../src/research/web/checker.js';
+import { checkPages } from '../src/research/web/checker.js';
 import type { WebTarget } from '../src/research/web/prove.js';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, 'fixtures', 'web', name));
@@ -84,16 +84,11 @@ const C5: WebTarget = {
 };
 
 describe('fetch, store, prove', () => {
-  it('fetches each URL once, stores the bytes, and proves every field pinned to it', async () => {
+  it('fetches each URL once, stores the bytes, and proves every field asked', async () => {
     serve('/shop.test/p/C5', 'text/html; charset=utf-8', fixture('distributor-mlcc.html'));
     const d = deps();
     const url = 'https://shop.test/p/C5';
-    const out = await checkCandidates(C5, [
-      { field: 'voltage', url, quote: 'Voltage - Rated 25V' },
-      { field: 'capacitance', url, quote: 'Capacitance 10 µF' },
-      { field: 'package', url, quote: 'Package / Case 0805 (2012 Metric)' },
-      { field: 'mpn', url, quote: 'CL21A106KAYNNNE' },
-    ], d);
+    const out = await checkPages(C5, [url, url], ['voltage', 'capacitance', 'package', 'mpn'], d);
     expect(hits.filter((h) => h === '/shop.test/p/C5')).toHaveLength(1);
     expect(out.lookups).toEqual([{ source: 'web', url, fields: ['voltage', 'capacitance', 'package', 'mpn'], status: 200, evidence: expect.stringMatching(/^[0-9a-f]{64}$/), contentType: 'text/html; charset=utf-8', retrievedAt: '2026-12-17T10:00:01.000Z' }]); // robots.txt first, then one second's pacing
     const stored = await d.store.read(out.lookups[0]!.evidence!);
@@ -107,13 +102,13 @@ describe('fetch, store, prove', () => {
   it('records the final URL of a redirect; the proof link stays the URL the finder gave', async () => {
     routes.set('/shop.test/old', (res) => res.writeHead(301, { location: '/new' }).end());
     serve('/shop.test/new', 'text/html', fixture('distributor-mlcc.html'));
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://shop.test/old', quote: 'Voltage - Rated 25V' }], deps());
+    const out = await checkPages(C5, ['https://shop.test/old'], ['voltage'], deps());
     expect(out.lookups[0]).toMatchObject({ url: 'https://shop.test/old', finalUrl: 'https://shop.test/new', status: 200 });
     expect(out.proofs.find((p) => p.field === 'voltage')!.fact!.locator.url).toBe('https://shop.test/old');
   });
 
   it('notes once that the #535 check needs a supplier source when the part has an LCSC number', async () => {
-    const out = await checkCandidates({ ...C5, lcsc: 'C15850' }, [], deps());
+    const out = await checkPages({ ...C5, lcsc: 'C15850' }, [], ['voltage'], deps());
     expect(out.notes).toEqual([expect.stringContaining('C15850')]);
     expect(out.notes[0]).toContain('#535');
   });
@@ -121,7 +116,7 @@ describe('fetch, store, prove', () => {
 
 describe('a page that proves nothing says why', () => {
   it('url-refused: an http URL is never fetched', async () => {
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'http://shop.test/p', quote: 'x' }], deps());
+    const out = await checkPages(C5, ['http://shop.test/p'], ['voltage'], deps());
     expect(out.lookups[0]).toMatchObject({ status: null, reason: 'url-refused' });
     expect(out.proofs).toEqual([expect.objectContaining({ field: 'voltage', result: 'unknown', reason: 'url-refused' })]);
     expect(hits).toEqual([]);
@@ -130,14 +125,14 @@ describe('a page that proves nothing says why', () => {
   it('robots-disallowed: the page is not fetched', async () => {
     serve('/shop.test/robots.txt', 'text/plain', 'User-agent: *\nDisallow: /p\n');
     serve('/shop.test/p/C5', 'text/html', fixture('distributor-mlcc.html'));
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://shop.test/p/C5', quote: 'Voltage - Rated 25V' }], deps());
+    const out = await checkPages(C5, ['https://shop.test/p/C5'], ['voltage'], deps());
     expect(out.proofs[0]).toMatchObject({ reason: 'robots-disallowed' });
     expect(hits).not.toContain('/shop.test/p/C5');
   });
 
-  it('http-404: the response is stored as evidence and its candidates are unknown', async () => {
+  it('http-404: the response is stored as evidence and its fields are unknown', async () => {
     const d = deps();
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://shop.test/gone', quote: 'x' }], d);
+    const out = await checkPages(C5, ['https://shop.test/gone'], ['voltage'], d);
     expect(out.lookups[0]).toMatchObject({ status: 404, reason: 'http-404', evidence: expect.any(String) });
     expect((await d.store.read(out.lookups[0]!.evidence!)).ok).toBe(true);
     expect(out.proofs[0]).toMatchObject({ result: 'unknown', reason: 'http-404' });
@@ -145,7 +140,7 @@ describe('a page that proves nothing says why', () => {
 
   it('pdf-not-supported: a datasheet PDF is stored but not read yet', async () => {
     serve('/maker.test/ds.pdf', 'application/pdf', '%PDF-1.7 Voltage - Rated 25V');
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://maker.test/ds.pdf', quote: 'Voltage - Rated 25V' }], deps());
+    const out = await checkPages(C5, ['https://maker.test/ds.pdf'], ['voltage'], deps());
     expect(out.lookups[0]).toMatchObject({ status: 200, reason: 'pdf-not-supported', evidence: expect.any(String) });
     expect(out.proofs[0]).toMatchObject({ reason: 'pdf-not-supported' });
   });
@@ -153,7 +148,7 @@ describe('a page that proves nothing says why', () => {
   it('evidence-refused: a page echoing a configured credential is not stored and proves nothing', async () => {
     serve('/shop.test/leak', 'text/html', '<h1>CL21A106KAYNNNE</h1><p>Voltage - Rated 25V</p><p>key=digikey-client-0123456789</p>');
     const d = deps(['digikey-client-0123456789']);
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://shop.test/leak', quote: 'Voltage - Rated 25V' }], d);
+    const out = await checkPages(C5, ['https://shop.test/leak'], ['voltage'], d);
     expect(out.proofs[0]).toMatchObject({ reason: 'evidence-refused' });
     expect(existsSync(path.join(repo, '.copperhead', 'evidence', 'objects'))).toBe(false);
     expect(existsSync(path.join(repo, '.copperhead', 'evidence', 'index.jsonl')) ? await readFile(path.join(repo, '.copperhead', 'evidence', 'index.jsonl'), 'utf8') : '').toBe('');
@@ -161,7 +156,7 @@ describe('a page that proves nothing says why', () => {
 
   it('not-this-part: a page about another part gives identity unknown and no fact', async () => {
     serve('/shop.test/other', 'text/html', fixture('other-part.html'));
-    const out = await checkCandidates(C5, [{ field: 'voltage', url: 'https://shop.test/other', quote: 'Drain-Source Voltage 30V' }], deps());
+    const out = await checkPages(C5, ['https://shop.test/other'], ['voltage'], deps());
     expect(out.proofs.map((p) => [p.field, p.reason])).toEqual([['mpn', 'not-this-part'], ['manufacturer', 'not-this-part'], ['voltage', 'not-this-part']]);
     expect(out.proofs.every((p) => !p.fact)).toBe(true);
   });

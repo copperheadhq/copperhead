@@ -9,7 +9,7 @@
  *
  *   5. the page names this part's MPN (by MPN key) or nothing on it counts;
  *      the maker is a match when the page names it, never a mismatch;
- *   6. the quote, normalized, is on the page;
+ *   6. the quote (a row found by rows.ts), normalized, is on the page;
  *   7. the quote carries a label of the field and exactly one value of the
  *      field's kind (with its test conditions, for a conditioned field);
  *   8. the page gives one value for the field: a family datasheet or a table
@@ -25,7 +25,7 @@ import { manufacturerNames, mpnKey } from '../../kicad/parts/manufacturers.js';
 import { normalizeQuoteText, type ExtractorId } from './extract.js';
 import { labelsFor, notOnWebReason, PACKAGE_LABELS, UNIT_SPELLINGS } from './labels.js';
 
-/** Longest quote the finder may propose (D20). */
+/** Longest row text taken as a quote (D21). */
 export const MAX_QUOTE_LENGTH = 300;
 
 /** Characters after a label in which the page-wide scan reads that label's value (D21 step 8). */

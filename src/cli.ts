@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import { setMaxListeners } from 'node:events';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig, resolveModel, type ModelSource } from './config.js';
@@ -24,9 +25,11 @@ import { runPartsImport, runPartsRender, runPartsCheck, runPartsAccept, PartsErr
 import { SecretRefusedError } from './util/redact.js';
 import { formatVerifyReport } from './commands/parts-verify.js';
 import { runPartsVerify, VerifyUsageError } from './research/verify.js';
+import { selectFinder, type FinderChoice } from './research/web/finders/select.js';
 import { RecordFileError } from './research/record.js';
 import { manifestSchemaText } from './kicad/parts/schema.js';
 import { runAgentLoop, type BudgetExhaustedStats } from './agent/loop.js';
+import { Transcript } from './agent/transcript.js';
 import { makeRenderer } from './agent/render.js';
 import { kicadCliVersion } from './kicad/cli.js';
 import { loadEnvFile } from './util/env.js';
@@ -845,6 +848,17 @@ partsCmd
     }
   });
 
+/** The finder session of the configured model, or why there is none. An unreadable config is left for the command to report. */
+async function configuredFinder(repo: string, record: (type: string, data: unknown) => Promise<void>): Promise<FinderChoice> {
+  let model: string;
+  try {
+    model = resolveModel(undefined, await loadConfig(repo)).model;
+  } catch (err) {
+    return { finder: null, why: (err as Error).message };
+  }
+  return selectFinder(model, { record });
+}
+
 partsCmd
   .command('verify')
   .description('check parts against outside sources and record the proof in docs/parts.verification.json; this version has the keyless web check (--web), whose results are advisory')
@@ -859,7 +873,15 @@ partsCmd
   .action(async (refs: string[], opts: { source?: string[]; web?: boolean; webLimit?: string; offline?: boolean; asOf?: string; strict?: boolean; dryRun?: boolean }) => {
     const repo = repoOf(program.opts());
     const json = !!program.opts().json;
+    // created only when a finder session writes to it, so a run that searches nothing leaves no run directory
+    let transcript: Transcript | undefined;
+    const record = (type: string, data: unknown) => (transcript ??= new Transcript(repo)).event(type, data);
+    const log = (l: string) => (json ? console.error(l) : console.log(l));
+    const nameTranscript = () => {
+      if (transcript) log(`finder transcript: ${path.relative(repo, transcript.jsonlPath)}`);
+    };
     try {
+      const choice = opts.offline ? null : await configuredFinder(repo, record);
       const webLimit = opts.webLimit === undefined ? undefined : Number(opts.webLimit);
       const res = await runPartsVerify({
         repoRoot: repo,
@@ -871,14 +893,16 @@ partsCmd
         ...(opts.asOf !== undefined ? { asOf: opts.asOf } : {}),
         strict: opts.strict ?? false,
         dryRun: opts.dryRun ?? false,
-        // no configured provider offers a finder session yet (they land with the provider search modes)
-        finder: null,
-        log: (l) => (json ? console.error(l) : console.log(l)),
+        finder: choice?.finder ?? null,
+        ...(choice && !choice.finder ? { noFinderWhy: choice.why } : {}),
+        log,
       });
+      nameTranscript();
       if (json) console.log(JSON.stringify(res, null, 2));
       else for (const l of formatVerifyReport(res)) console.log(l);
       process.exit(res.exitCode);
     } catch (err) {
+      nameTranscript();
       console.error((err as Error).message);
       process.exit(err instanceof VerifyUsageError || err instanceof RecordFileError ? 2 : 1);
     }

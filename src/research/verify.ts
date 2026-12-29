@@ -2,15 +2,15 @@
  * `parts verify`: check parts against sources and write the verification
  * record (add-part-verification D1, D16, D19, D22 to D24).
  *
- * This step implements the keyless web check end to end with an injected
- * finder; the supplier sources and the provider finder sessions plug into
+ * It runs the keyless web check end to end with an injected finder (the
+ * provider sessions are under web/finders/); the supplier sources plug into
  * the same flow later. Online, per part:
  *
  *   1. re-fetch every URL the part's current record cites, before the finder
  *      runs, and replace a URL's facts only from its re-fetch (a URL that
  *      could not be re-fetched keeps its facts and is named) — so asking the
  *      model again cannot clear a mismatch (D24);
- *   2. run the finder, fetch and prove its new candidates;
+ *   2. run the finder, then fetch the pages it names and read them;
  *   3. keep at most 8 URLs, dropping the oldest without a mismatch first;
  *   4. recompute verdicts, status and web result with the run's `asOf`.
  *
@@ -39,7 +39,6 @@ import {
   writeRecordFile,
   type Fact,
   type Lookup,
-  type QueryCandidate,
   type Verdict,
   type VerificationFile,
   type VerificationRecord,
@@ -47,9 +46,8 @@ import {
 import { selectTargets, targetKey, targetsOf, wantedFields, type VerifyTarget } from './target.js';
 import { fetchUrl, lcscNote, proveFetched, type FetchedUrl, type WebLookup } from './web/checker.js';
 import { storeOutcomes } from './gates.js';
-import { MAX_URLS_PER_PART, finderInput, runFinder, type Finder } from './web/finder.js';
-import { pageFailure, provePage, type CheckedCandidate } from './web/page.js';
-import type { WebCandidate } from './web/prove.js';
+import { FinderUnavailableError, MAX_URLS_PER_PART, finderInput, runFinder, type Finder } from './web/finder.js';
+import { pageFailure, provePage, type CheckedField } from './web/page.js';
 
 /** Default cap on the parts the finder searches in one run (D25). */
 export const DEFAULT_WEB_LIMIT = 25;
@@ -57,8 +55,11 @@ export const DEFAULT_WEB_LIMIT = 25;
 /** The sources this version can run. Supplier sources land in a later step. */
 export const SUPPORTED_SOURCES = ['web'] as const;
 
-/** The providers whose search the finder will use (D20). */
-export const SEARCH_PROVIDERS = ['anthropic', 'openai (Responses API)', 'claude-code', 'codex'] as const;
+/** The providers whose search the finder uses (D20). */
+export const SEARCH_PROVIDERS = ['claude-code'] as const;
+
+/** The providers that can search, but whose finder session is not built yet (D20). */
+export const PLANNED_SEARCH_PROVIDERS = ['anthropic', 'openai (Responses API)', 'codex'] as const;
 
 /** A usage or configuration error: exit 2, nothing written. */
 export class VerifyUsageError extends Error {}
@@ -78,6 +79,8 @@ export interface VerifyOptions {
   dryRun?: boolean;
   /** The finder session; null or absent when no configured provider can search. */
   finder?: Finder | null;
+  /** Why there is no finder, for the message (`the configured model "x" has no search session ...`). */
+  noFinderWhy?: string;
   /** Network dependencies and limits (tests point the transport at a local server). */
   net?: WebEvidenceOptions;
   now?: () => number;
@@ -147,10 +150,9 @@ interface CheckedProof {
 
 const isWeb = (l: Lookup): boolean => l.source === 'web';
 const urlOf = (l: Lookup): string | undefined => (typeof l.query.url === 'string' ? l.query.url : undefined);
-const candidatesOf = (l: Lookup): QueryCandidate[] => (Array.isArray(l.query.candidates) ? (l.query.candidates as QueryCandidate[]) : []);
-const asWebCandidates = (url: string, cands: readonly QueryCandidate[]): WebCandidate[] => cands.map((c) => ({ field: c.field, url, quote: c.quote }));
+const fieldsOf = (l: Lookup): string[] => (Array.isArray(l.query.fields) ? (l.query.fields as string[]) : []);
 
-function toProof(p: CheckedCandidate): CheckedProof {
+function toProof(p: CheckedField): CheckedProof {
   return {
     field: p.field,
     url: p.url,
@@ -161,11 +163,11 @@ function toProof(p: CheckedCandidate): CheckedProof {
   };
 }
 
-/** The record lookup for one fetched URL and the candidates pinned to it. */
-function lookupOf(l: WebLookup, cands: readonly QueryCandidate[], finder: Finder['id'] | undefined): Lookup {
+/** The record lookup for one fetched URL and the fields read from it. */
+function lookupOf(l: WebLookup, finder: Finder['id'] | undefined): Lookup {
   return {
     source: 'web',
-    query: { url: l.url, candidates: cands.map((c) => ({ field: c.field, quote: c.quote })) },
+    query: { url: l.url, fields: l.fields },
     ...(finder ? { finder } : {}),
     status: l.status,
     ...(l.evidence ? { evidence: l.evidence } : {}),
@@ -293,57 +295,39 @@ interface WebRunDeps {
 
 async function webCheckTarget(t: VerifyTarget, prior: readonly WebEntry[], deps: WebRunDeps, notes: string[]): Promise<{ entries: WebEntry[]; finder: Finder['id'] }> {
   const entries = new Map<string, WebEntry>();
-  const fetched = new Map<string, FetchedUrl>();
+  const fields = wantedFields(t);
 
   // 1. re-fetch every recorded URL first
   for (const old of prior) {
     const url = urlOf(old.lookup);
     if (url === undefined) continue; // an earlier finder-invalid entry: the finder runs again below
-    const cands = candidatesOf(old.lookup);
-    const f = await fetchUrl(url, [...new Set(cands.map((c) => c.field))], { net: deps.net, store: deps.store });
+    const f = await fetchUrl(url, fields, { net: deps.net, store: deps.store });
     if (notRefetched(f)) {
       entries.set(url, old);
       notes.push(`kept ${url} as recorded: it could not be re-fetched (${f.lookup.reason ?? `HTTP ${f.lookup.status}`})`);
       continue;
     }
-    fetched.set(url, f);
-    const proved = proveFetched(t, asWebCandidates(url, cands), f);
-    const entry: WebEntry = { lookup: lookupOf(proved.lookup, cands, old.lookup.finder), proofs: proved.proofs.map(toProof) };
+    const proved = proveFetched(t, fields, f);
+    const entry: WebEntry = { lookup: lookupOf(proved.lookup, old.lookup.finder), proofs: proved.proofs.map(toProof) };
     for (const before of old.proofs.filter((p) => p.fact)) {
       const now = entry.proofs.find((p) => p.field === before.field && p.fact);
       if (!now) notes.push(`the page changed: ${url} no longer supports its ${before.field} fact (${entry.proofs.find((p) => p.field === before.field)?.reason ?? 'not read'}); that fact is dropped`);
+      else if (now.fact!.raw !== before.fact!.raw) notes.push(`the page changed: ${url} now gives its ${before.field} as ${now.fact!.raw}, not ${before.fact!.raw}`);
     }
     entries.set(url, entry);
   }
 
-  // 2. the finder's new candidates
+  // 2. the pages the finder names
   const run = await runFinder(deps.finder, finderInput(t));
   if (!run.ok) {
     const invalid = finderInvalidEntry(t, run.finder, run.error);
     notes.push(`the finder's answer for ${t.component}${t.alternate ? ` (alternate ${t.alternate})` : ''} failed its schema twice (${run.error}); every web field is unknown (finder-invalid)`);
     return { entries: [...entries.values(), invalid], finder: run.finder };
   }
-  const byUrl = new Map<string, QueryCandidate[]>();
-  for (const c of run.candidates) byUrl.set(c.url, [...(byUrl.get(c.url) ?? []), { field: c.field, quote: c.quote }]);
-  for (const [url, newCands] of byUrl) {
-    const existing = entries.get(url);
-    if (existing) {
-      const have = candidatesOf(existing.lookup);
-      const added = newCands.filter((c) => !have.some((h) => h.field === c.field && h.quote === c.quote));
-      if (!added.length) continue;
-      const f = fetched.get(url);
-      if (!f) {
-        notes.push(`${url} was proposed again for ${added.map((c) => c.field).join(', ')}, but it could not be re-fetched this run; those candidates wait for the next run`);
-        continue;
-      }
-      const all = [...have, ...added];
-      const proved = proveFetched(t, asWebCandidates(url, all), f);
-      entries.set(url, { lookup: lookupOf(proved.lookup, all, existing.lookup.finder ?? run.finder), proofs: proved.proofs.map(toProof) });
-      continue;
-    }
-    const f = await fetchUrl(url, [...new Set(newCands.map((c) => c.field))], { net: deps.net, store: deps.store });
-    const proved = proveFetched(t, asWebCandidates(url, newCands), f);
-    entries.set(url, { lookup: lookupOf(proved.lookup, newCands, run.finder), proofs: proved.proofs.map(toProof) });
+  for (const url of run.pages) {
+    if (entries.has(url)) continue; // read above, or kept because it could not be re-fetched
+    const proved = proveFetched(t, fields, await fetchUrl(url, fields, { net: deps.net, store: deps.store }));
+    entries.set(url, { lookup: lookupOf(proved.lookup, run.finder), proofs: proved.proofs.map(toProof) });
   }
   return { entries: capEntries([...entries.values()], notes), finder: run.finder };
 }
@@ -356,26 +340,25 @@ async function replayWeb(t: VerifyTarget, rec: VerificationRecord, store: Eviden
     const url = urlOf(l);
     if (url === undefined) {
       // a finder-invalid entry is an input: replayed as recorded
-      const fields = Array.isArray(l.query.fields) ? (l.query.fields as string[]) : [];
-      out.push({ lookup: l, proofs: fields.map((field) => ({ field, result: 'unknown', reason: l.reason ?? 'finder-invalid', ...(l.detail ? { detail: l.detail } : {}) })) });
+      out.push({ lookup: l, proofs: fieldsOf(l).map((field) => ({ field, result: 'unknown', reason: l.reason ?? 'finder-invalid', ...(l.detail ? { detail: l.detail } : {}) })) });
       continue;
     }
-    const cands = asWebCandidates(url, candidatesOf(l));
+    const fields = fieldsOf(l);
     if (!l.evidence || l.status === null) {
-      out.push({ lookup: l, proofs: pageFailure(cands, url, l.reason ?? 'unreadable', l.detail ?? 'the page was not read').map(toProof) });
+      out.push({ lookup: l, proofs: pageFailure(fields, url, l.reason ?? 'unreadable', l.detail ?? 'the page was not read').map(toProof) });
       continue;
     }
     if (l.reason === 'evidence-refused') {
-      out.push({ lookup: l, proofs: pageFailure(cands, url, l.reason, l.detail ?? '').map(toProof) });
+      out.push({ lookup: l, proofs: pageFailure(fields, url, l.reason, l.detail ?? '').map(toProof) });
       continue;
     }
     const read = await store.read(l.evidence);
     if (!read.ok) {
       const detail = read.reason === 'evidence-missing' ? `the local store has no object ${l.evidence}` : `the stored object ${l.evidence} no longer hashes to its name`;
-      out.push({ lookup: l, proofs: pageFailure(cands, url, read.reason, detail).map(toProof) });
+      out.push({ lookup: l, proofs: pageFailure(fields, url, read.reason, detail).map(toProof) });
       continue;
     }
-    const proved = provePage(t, cands, { url, status: l.status, contentType: l.contentType ?? '', body: read.body, evidence: l.evidence });
+    const proved = provePage(t, fields, { url, status: l.status, contentType: l.contentType ?? '', body: read.body, evidence: l.evidence });
     out.push({ lookup: l, proofs: proved.proofs.map(toProof) });
   }
   return out;
@@ -419,12 +402,14 @@ export async function runPartsVerify(opts: VerifyOptions): Promise<VerifyResult>
   if (!opts.offline && !web) {
     throw new VerifyUsageError(
       'no source to check against: no supplier source is available in this version, so an online run needs the keyless web check (`copperhead parts verify --web`). ' +
-        'It asks an LLM with web search where each field is stated and proves every quote itself; results are advisory. `--offline` replays what is already recorded.',
+        'It asks an LLM with web search where each field is stated and proves every quote itself; results are advisory. ' +
+        (opts.finder ? `Here ${opts.finder.id.provider} would do the search. ` : `Here no configured provider can do the search${opts.noFinderWhy ? `: ${opts.noFinderWhy}` : ''}. `) +
+        '`--offline` replays what is already recorded.',
     );
   }
   if (web && !opts.offline && !opts.finder) {
     throw new VerifyUsageError(
-      `--web needs a provider that can search the web, and none is available here: the finder sessions for ${SEARCH_PROVIDERS.join(', ')} are not part of this version yet. Nothing was written.`,
+      `--web needs a provider that can search the web, and none is available here${opts.noFinderWhy ? `: ${opts.noFinderWhy}` : ''}. This version searches with ${SEARCH_PROVIDERS.join(', ')} (set COPPERHEAD_MODEL or "model" in .copperhead/config.json); the sessions for ${PLANNED_SEARCH_PROVIDERS.join(', ')} are not part of it yet. Nothing was written.`,
     );
   }
   let asOfGiven: string | null = null;
@@ -492,6 +477,7 @@ export async function runPartsVerify(opts: VerifyOptions): Promise<VerifyResult>
       const lastChecked = (t: VerifyTarget): string => findRecord(file, t)?.asOf ?? '';
       const order = [...selected].sort((a, b) => (lastChecked(a) < lastChecked(b) ? -1 : lastChecked(a) > lastChecked(b) ? 1 : 0));
       const searched = new Set<string>();
+      let stopped = false;
       for (const t of order) {
         const part = partOf(t);
         const old = findRecord(file, t);
@@ -503,13 +489,26 @@ export async function runPartsVerify(opts: VerifyOptions): Promise<VerifyResult>
           part.notes.push(`${t.component} is VERIFIED by a supplier source; the web check does not search it`);
           continue;
         }
-        if (!searched.has(t.component) && searched.size >= webLimit) {
+        if (stopped || (!searched.has(t.component) && searched.size >= webLimit)) {
           part.skipped = 'quota';
           part.reasons = ['quota'];
           continue;
         }
         searched.add(t.component);
-        const res = await webCheckTarget(t, webEntriesOf(current), { net, store, finder: f }, part.notes);
+        let res: Awaited<ReturnType<typeof webCheckTarget>>;
+        try {
+          res = await webCheckTarget(t, webEntriesOf(current), { net, store, finder: f }, part.notes);
+        } catch (err) {
+          if (!(err instanceof FinderUnavailableError)) throw err;
+          // nothing checked yet: a setup problem. Otherwise keep what is done and leave the rest for the next run.
+          if (!written.size) throw new VerifyUsageError(`the web check could not run: ${err.message}. The record was not changed.`);
+          stopped = true;
+          part.skipped = 'quota';
+          part.reasons = ['quota'];
+          part.notes.length = 0;
+          notes.push(`the web check stopped at ${t.component}: ${err.message}. The parts checked before it are recorded; the next run continues with the rest`);
+          continue;
+        }
         finderId = res.finder;
         const note = lcscNote(t);
         if (note) part.notes.push(note);

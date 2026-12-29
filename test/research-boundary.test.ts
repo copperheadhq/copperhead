@@ -82,6 +82,7 @@ const BANNED = (f: string) => {
     r === 'src/research/net.ts' ||
     r.startsWith('src/research/sources/') ||
     r === 'src/research/web/finder.ts' ||
+    r.startsWith('src/research/web/finders/') ||
     r === 'src/research/web/checker.ts' ||
     r === 'src/research/verify.ts'
   );

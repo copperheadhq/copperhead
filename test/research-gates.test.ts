@@ -20,7 +20,7 @@ import { formatRecordFile, type VerificationFile, type VerificationRecord } from
 import { targetsOf, type VerifyTarget } from '../src/research/target.js';
 import { judgeWebFact } from '../src/research/web/prove.js';
 import { SecretRefusedError } from '../src/util/redact.js';
-import { BAD, C5, MISMATCH_PAGE, R3, RUN_AT, SHOP, ScriptedFinder, c5Candidates, fixture, r3Candidates, webVerifyHarness, type Obj } from './support/web-verify.js';
+import { BAD, C5, MISMATCH_PAGE, R3, RES, RUN_AT, SHOP, ScriptedFinder, fixture, webVerifyHarness, type Obj } from './support/web-verify.js';
 
 const h = webVerifyHarness();
 const { serve, writeManifest, recordText, record, run, replay } = h;
@@ -34,15 +34,14 @@ const targets = async (): Promise<VerifyTarget[]> => targetsOf(parseManifest(awa
 const OTHER = 'https://other.test/C5';
 const matchPage = () => serve('/shop.test/p/C5', fixture('distributor-mlcc.html'));
 const badPage = (p = '/reseller.test/C5') => serve(p, MISMATCH_PAGE);
-const bad = (url = BAD) => ({ field: 'voltage', url, quote: 'Rated Voltage 16V' });
 
 /** A web-only run: C5 matches on SHOP, and (with `mismatch`) BAD says 16 V. */
 async function webRun(opts: { mismatch?: boolean; other?: boolean } = {}) {
   matchPage();
   if (opts.mismatch) badPage();
   if (opts.other) badPage('/other.test/C5');
-  const cands = [...c5Candidates(SHOP), ...(opts.mismatch ? [bad()] : []), ...(opts.other ? [bad(OTHER)] : [])];
-  return run(new ScriptedFinder(() => ({ candidates: cands })));
+  const pages = [SHOP, ...(opts.mismatch ? [BAD] : []), ...(opts.other ? [OTHER] : [])];
+  return run(new ScriptedFinder(() => ({ pages })));
 }
 
 /**
@@ -85,7 +84,7 @@ describe('a committed web fact is judged again from its raw', () => {
     serve('/shop.test/p/R3', fixture('distributor-resistor.html'));
     matchPage();
     badPage();
-    await run(new ScriptedFinder((input) => ({ candidates: input.mpn === 'RC0603FR-0710KL' ? r3Candidates : [...c5Candidates(SHOP), bad()] })));
+    await run(new ScriptedFinder((input) => ({ pages: input.mpn === 'RC0603FR-0710KL' ? [RES] : [SHOP, BAD] })));
     const ts = await targets();
     let judged = 0;
     for (const r of (await record()).records) {
@@ -177,7 +176,7 @@ describe('check reads the record offline', () => {
 
   it('a supplier CONFLICT fails check, and an alternate\'s CONFLICT is not hidden', async () => {
     await writeManifest([C5('C5', { alternates: [{ manufacturer: 'Murata', mpn: 'GRM21BR61E106KA73L' }] })]);
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier(undefined);
     expect((await gates()).parts[0]).toMatchObject({ status: 'VERIFIED' });
     await withSupplier('voltage', 'GRM21BR61E106KA73L');
@@ -198,7 +197,7 @@ describe('check reads the record offline', () => {
   it('a record for a part no longer in the manifest is reported and ignored', async () => {
     await writeManifest([C5(), R3()]);
     serve('/shop.test/p/R3', fixture('distributor-resistor.html'));
-    await run(new ScriptedFinder(() => ({ candidates: r3Candidates })), { names: ['R3'] });
+    await run(new ScriptedFinder(() => ({ pages: [RES] })), { names: ['R3'] });
     await writeManifest([C5()]);
     const g = await gates();
     expect(g.ok).toBe(true);
@@ -258,7 +257,7 @@ describe('export bom reads the record', () => {
 
   it('a supplier CONFLICT refuses even with --allow-incomplete', async () => {
     await prepared();
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier('voltage');
     await expect(exportBom({ allowIncomplete: true, includeUnverified: true })).rejects.toThrow(/C5 \(CL21A106KAYNNNE\): lcsc says voltage is 16V \(CONFLICT\)/);
     expect(existsSync(csv())).toBe(false);
@@ -266,7 +265,7 @@ describe('export bom reads the record', () => {
 
   it('a hand edit of the stored status does not open the gate', async () => {
     await prepared();
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier('voltage');
     await editRecord((f) => {
       f.records[0]!.status = 'VERIFIED';
@@ -277,7 +276,7 @@ describe('export bom reads the record', () => {
 
   it('a current VERIFIED record orders a part a person has not marked verified, and says so', async () => {
     await prepared();
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier();
     const res = await exportBom();
     expect(res.included.map((r) => r.refdes)).toEqual(['C5']);
@@ -287,7 +286,7 @@ describe('export bom reads the record', () => {
 
   it('a stale VERIFIED record orders nothing', async () => {
     await prepared();
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier();
     await prepared([C5('C5', { specs: { technology: 'mlcc', voltage: '16V', tolerance: '±10%', dielectric: 'X5R' } })]);
     const res = await exportBom();
@@ -350,7 +349,7 @@ describe('parts accept (D17, D26)', () => {
     await webRun({ mismatch: true });
     await accept();
     serve('/reseller.test/C5', MISMATCH_PAGE.replace('16V', '10V'));
-    await run(new ScriptedFinder(() => ({ candidates: [{ field: 'voltage', url: BAD, quote: 'Rated Voltage 10V' }] })));
+    await run(new ScriptedFinder(() => ({ pages: [BAD] })));
     const g = await gates();
     expect(g.parts[0]!.web).toBe('WEB-MISMATCH');
     expect(g.lapsed).toEqual([0]);
@@ -400,7 +399,7 @@ describe('parts accept (D17, D26)', () => {
 
   it('accepts by an alternate\'s MPN', async () => {
     await writeManifest([C5('C5', { alternates: [{ manufacturer: 'Murata', mpn: 'GRM21BR61E106KA73L' }] })]);
-    await run(new ScriptedFinder(() => ({ candidates: [] })));
+    await run(new ScriptedFinder(() => ({ pages: [] })));
     await withSupplier('voltage', 'GRM21BR61E106KA73L');
     const res = await accept({ name: 'GRM21BR61E106KA73L', source: 'lcsc', url: undefined });
     expect(res.acceptance).toMatchObject({ component: 'CL21A106KAYNNNE', alternate: 'GRM21BR61E106KA73L', source: 'lcsc' });
@@ -415,7 +414,7 @@ describe('the record file stays one diff per part', () => {
     matchPage();
     badPage();
     serve('/shop.test/p/R3', fixture('distributor-resistor.html'));
-    await run(new ScriptedFinder((input) => ({ candidates: input.mpn === 'RC0603FR-0710KL' ? r3Candidates : [...c5Candidates(SHOP), bad()] })));
+    await run(new ScriptedFinder((input) => ({ pages: input.mpn === 'RC0603FR-0710KL' ? [RES] : [SHOP, BAD] })));
     const r3Before = JSON.stringify((await record()).records.find((r) => r.component === 'RC0603FR-0710KL'));
     await accept();
     expect(JSON.stringify((await record()).records.find((r) => r.component === 'RC0603FR-0710KL'))).toBe(r3Before);
