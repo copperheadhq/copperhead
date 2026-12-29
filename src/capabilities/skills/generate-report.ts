@@ -18,8 +18,10 @@ export default defineSkill({
   prompt: (_ctx, args) => `You are generating a read-only design report (scope: ${args.scope === 'power' ? 'power' : 'all'}).
 Call the available tools to gather ERC, DRC (only if a board is configured; otherwise skip), drift, and the net list. Optionally export an SVG of the schematic.
 Do not edit any file. Do not call finish. When you have those results, stop calling tools.`,
-  isComplete: (ctx) =>
-    (!ctx.config.schematic || ctx.lastErc !== null) &&
-    (!ctx.config.board || ctx.lastDrc !== null || ctx.reportDrc != null) &&
-    (!ctx.config.schematic || ctx.lastDrift != null),
+  isComplete: (ctx, _args, results) => {
+    const hasErc = results.some((r) => r.name === 'run_erc' && !r.result.error);
+    const hasDrc = results.some((r) => r.name === 'run_drc' && !r.result.error);
+    const hasDrift = results.some((r) => r.name === 'check_drift' && !r.result.error);
+    return (!ctx.config.schematic || hasErc) && (!ctx.config.board || hasDrc) && (!ctx.config.schematic || hasDrift);
+  },
 });

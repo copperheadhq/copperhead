@@ -63,7 +63,7 @@ Each catalog entry SHALL declare `gate: (ctx) => boolean`. An entry whose gate r
 - **THEN** subsequent `registry.list(ctx)` includes `edit_file` and `write_file`
 
 ### Requirement: Skill contract
-A skill SHALL declare `name`, `version`, `description`, `parameters`, `tools` (a list of catalog names), `prompt(ctx, args)`, and `isComplete(ctx, args)`. It MAY declare `maxTurns` and `gate`. When `gate` is omitted, the skill SHALL be available only if every declared tool's `gate(ctx)` is true. A supplied `gate` MUST NOT be weaker than that conjunction. A skill's `tools` array SHALL NOT include `finish`.
+A skill SHALL declare `name`, `version`, `description`, `parameters`, `tools` (a list of catalog names), `prompt(ctx, args)`, and `isComplete(ctx, args, results)`. It MAY declare `maxTurns` and `gate`. When `gate` is omitted, the skill SHALL be available only if every declared tool's `gate(ctx)` is true. A supplied `gate` MUST NOT be weaker than that conjunction. A skill's `tools` array SHALL NOT include `finish`.
 
 #### Scenario: Default gate hides locked skills
 - **WHEN** a skill declares `edit_file` in `tools` and edits are locked
@@ -82,7 +82,15 @@ A skill SHALL declare `name`, `version`, `description`, `parameters`, `tools` (a
 - **THEN** none contains `finish`
 
 ### Requirement: Nested skill sub-run
-A skill invocation SHALL run a nested turn loop that shares the parent's ledger, transcript, and `editsUnlocked`; uses only the skill's declared tool subset; applies the skill's `maxTurns` (or the skill's default); and does not take a git snapshot, commit, or OpenSpec archive. The sub-run SHALL end when `isComplete` is true or the turn budget is exhausted, and SHALL return one `ToolResult` to the parent. The nested path SHALL NOT treat `finishRequest` as a signal to commit.
+A skill invocation SHALL run a nested turn loop that shares the parent's ledger, transcript, and `editsUnlocked`; isolates any stateful parent provider so the sub-run uses a fresh session/cursor without mutating or closing the parent's state; uses only the skill's declared tool subset; applies the skill's `maxTurns` (or the skill's default); and does not take a git snapshot, commit, or OpenSpec archive. The sub-run SHALL end when `isComplete(ctx, args, results)` is true or the turn budget is exhausted, and SHALL return one `ToolResult` to the parent. The nested path SHALL NOT treat `finishRequest` as a signal to commit.
+
+#### Scenario: Stateful parent provider is isolated
+- **WHEN** the parent provider is stateful (Codex thread, resumed session)
+- **THEN** the sub-run runs on an isolated instance and the parent's next turn sends only its own delta
+
+#### Scenario: Pre-existing parent checks do not short-circuit generate_report
+- **WHEN** parent ERC, DRC, or drift results already exist
+- **THEN** `generate_report` still runs its own checks before it completes
 
 #### Scenario: Parent sees one envelope
 - **WHEN** the parent loop dispatches `generate_report`

@@ -143,6 +143,11 @@ export class ClaudeCodeProvider implements Provider {
     private readonly sessionResume = false,
   ) {}
 
+  /** Return a fresh ClaudeCodeProvider with empty session state for a nested sub-run. */
+  isolated(): Provider {
+    return new ClaudeCodeProvider(this.model, this.injectedQuery, this.importSdk, this.sessionResume);
+  }
+
   // `opts.maxTokens` is intentionally ignored: the Agent SDK drives the Claude
   // Code subprocess and exposes no per-call max-tokens knob. `opts.onStream` is
   // honored: this provider streams, so it reports cumulative streamed-text length

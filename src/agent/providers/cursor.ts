@@ -71,6 +71,11 @@ export class CursorProvider implements Provider {
     private readonly sessionResume = false,
   ) {}
 
+  /** Return a fresh CursorProvider with empty session state for a nested sub-run. */
+  isolated(): Provider {
+    return new CursorProvider(this.model, this.runFn, this.sessionResume);
+  }
+
   async chat(messages: Msg[], tools: ToolSchema[], opts: ChatOpts = {}): Promise<Turn> {
     const system = messages
       .filter((m) => m.role === 'system')
