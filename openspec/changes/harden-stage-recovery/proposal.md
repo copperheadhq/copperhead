@@ -6,6 +6,8 @@ A `create --model claude-code` run of an eight-stage motor driver spent 45 minut
 
 ## What Changes
 
+- Preserve interrupted create attempts through failed-run rollback and stop without automatic retry.
+
 - **Structured refusal blockers.** `finish` with outcome `refuse` accepts an optional `blockers` list; a blocker of kind `constraint-conflict` names a registered constraint key, the value it requires, and the candidate that fails it. A blocker naming a key that is not in the constraint registry is downgraded to prose, so narration alone cannot stop the pipeline (I15/#197 holds).
 - **Cause-keyed retry policy in `create`.** A stage attempt's end is classified before any retry: `constraint-conflict` (verified blocker) stops the stage for a human, with no supervisor call and no retry; `turn-budget-exhausted` retries with an escalated budget (1.5× the previous attempt's, rounded up, capped at 3× the stage's starting budget); every other cause goes to the recovery supervisor as today.
 - **Decision stop.** The constraint-conflict stop prints a decision block naming each conflicting constraint (key, required value, failing candidate, attempt), the two ways out (revise the constraint and its source, or name a compliant part in the brief or SUBSYSTEMS.md), and that re-running `create` resumes at this stage. The block is also written to the attempt's `summary.md`. The pipeline exits non-zero and leaves no partial docs behind except the preserved draft (below).

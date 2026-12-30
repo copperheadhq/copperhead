@@ -13,6 +13,7 @@ export type ExitPath =
   | 'commit-failed'
   | 'provider-error'
   | 'session-limit'
+  | 'interrupted'
   | 'stalled';
 
 /** Post-run addenda recorded at every terminal branch (AC-8.5). */

@@ -381,6 +381,7 @@ export const STAGES: Stage[] = [
 ];
 
 export interface CreateOptions {
+  signal?: AbortSignal;
   repoRoot: string;
   briefPath: string;
   model: string;
@@ -1203,6 +1204,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
   const stageCosts: StageCost[] = [];
 
   for (const [i, stage] of STAGES.entries()) {
+    if (opts.signal?.aborted) return { ok: false, completed };
     // The schematic stage is the first to touch KiCad files, but the agent
     // cannot create them (write_file refuses KiCad files; edit_file needs an
     // existing file). Scaffold a minimal empty project and wire config just
@@ -1301,6 +1303,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
     };
     try {
       for (let attempt = 1; ; attempt++) {
+        if (opts.signal?.aborted) break;
         // Re-scaffold before every attempt, not just once per stage. A previous
         // attempt that failed at the commit gate rolls the tree back
         // (restore(): `git reset --hard` + `git clean -fd`), which deletes the
@@ -1383,6 +1386,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         // layout-draft: what routing will do on this machine (add-autoroute-stage D10)
         const routerBlock = stage.name === 'layout-draft' ? `\n\n${routerPromptNote(await discoverRouter(config.router ?? {}))}` : '';
         const res = await runAgentLoop({
+          ...(opts.signal ? { signal: opts.signal } : {}),
           repoRoot: opts.repoRoot,
           model: opts.model,
           request: `create pipeline stage: ${stage.name}`,
@@ -1442,6 +1446,16 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
         cost.cacheHits += res.cacheHits ?? 0;
         stageTranscriptDir = res.transcriptDir; // last attempt's run dir (for SVG artifacts / report)
         lastRunId = res.transcriptDir ? path.basename(res.transcriptDir) : null;
+
+        // An interrupted attempt has already gone through the loop's rollback.
+        // Log it as a stop without spending another model turn on diagnosis.
+        if (opts.signal?.aborted) {
+          opts.log(stageLine(stage.name, `attempt ${attempt} ended: other (interrupted), stopping without retry`, 'warn'));
+          if (res.transcriptDir) {
+            await appendSummaryNote(res.transcriptDir, ['cause: other (interrupted)', 'action: stopped without retry']);
+          }
+          break;
+        }
 
         // A successful run is not the same as a completed stage: an agent can
         // finish "done" with all gates green having only planned the work (seen

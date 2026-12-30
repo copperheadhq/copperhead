@@ -56,12 +56,13 @@ export async function withTimeout<T>(
  */
 export async function withWatchdog<T>(
   fn: (activity: () => void) => Promise<T>,
-  opts: { idleMs: number; maxMs?: number; onTimeout?: () => void | Promise<void> },
+  opts: { signal?: AbortSignal; idleMs: number; maxMs?: number; onTimeout?: () => void | Promise<void> },
 ): Promise<T> {
   const idleOn = Number.isFinite(opts.idleMs) && opts.idleMs > 0;
   const maxMs = opts.maxMs ?? 0;
   const maxOn = Number.isFinite(maxMs) && maxMs > 0;
-  if (!idleOn && !maxOn) return fn(() => {});
+  opts.signal?.throwIfAborted();
+  if (!idleOn && !maxOn && !opts.signal) return fn(() => {});
   const capMs = idleOn ? Math.max(maxMs, opts.idleMs) : maxMs;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let maxTimer: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +73,7 @@ export async function withWatchdog<T>(
   // had not (see the cap timer below).
   let progressed = false;
   let capPassed = false;
-  let trip!: (err: TurnTimeoutError) => void;
+  let trip!: (err: Error) => void;
   const timeout = new Promise<never>((_, reject) => {
     trip = (err) => {
       if (settled) return;
@@ -106,9 +107,12 @@ export async function withWatchdog<T>(
       else capPassed = true;
     }, capMs);
   }
+  const interrupt = () => trip(new Error('interrupted'));
+  opts.signal?.addEventListener('abort', interrupt, { once: true });
   try {
     return await Promise.race([fn(activity), timeout]);
   } finally {
+    opts.signal?.removeEventListener('abort', interrupt);
     settled = true;
     clearTimeout(idleTimer);
     clearTimeout(maxTimer);

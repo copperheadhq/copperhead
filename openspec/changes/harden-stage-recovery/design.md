@@ -56,6 +56,10 @@ The refusal path calls `preserveFailedRun` before `restore()`, so refused and fa
 
 The attempt loop already logs `running (attempt n/m)`; this change adds a stage line naming the cause and the action (`stop: constraint conflict`, `retry with 60 turns`, `retry (supervisor: …)`), so a user watching create.log sees every attempt even when the transcripts hold the detail.
 
+### D8: Treat SIGINT as a request to stop
+
+During an active create turn the provider can be cancelled immediately. Let a running tool settle before restoring the snapshot so it cannot write again after rollback. Skip diagnosis and retry because the user requested a stop.
+
 ## Risks / Trade-offs
 
 - [The model omits `blockers` and refuses in prose] → The cause is `other` and the supervisor path runs as today; the stage prompt for part selection tells the agent to use `blockers` for any constraint it cannot satisfy, and the summary still carries the prose.

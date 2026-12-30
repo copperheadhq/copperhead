@@ -34,3 +34,8 @@
 ## 7. Integration check
 
 - [x] 7.1 Run the full offline suite (`npm test`) and `npm run build`; verify green, then replay the scripted three-attempt part-selection scenario end to end: attempt 1 refuses with a verified blocker and the pipeline stops after one attempt with the decision block and the draft BOM in a stash entry.
+
+## 8. Interrupted create attempts
+
+- [x] 8.1 Route SIGINT during an agent turn through failed-run preservation and stop the pipeline before diagnosis.
+- [x] 8.2 Check stash recovery, pre-existing edits, no retry and CLI exit code 130 in the create sandbox and offline tests.

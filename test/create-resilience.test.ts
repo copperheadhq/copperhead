@@ -396,3 +396,24 @@ describe('create pipeline resilience (review F3)', () => {
     }
   });
 });
+
+it('stops create without diagnosis or retry after an interrupted attempt', async () => {
+  const { repo, cleanup } = await tempFixtureRepo();
+  try {
+    const briefPath = await seedRepo(repo);
+    const controller = new AbortController();
+    mockRunAgentLoop.mockImplementation(async (opts) => {
+      expect(opts.signal).toBe(controller.signal);
+      controller.abort();
+      return { ...ok(), outcome: 'failure', exitPath: 'interrupted' };
+    });
+    const result = await runCreate({
+      repoRoot: repo, briefPath, model: 'gpt-5', signal: controller.signal, log: () => {},
+    });
+    expect(result.ok).toBe(false);
+    expect(mockRunAgentLoop).toHaveBeenCalledTimes(1);
+    expect(mockDiagnose).not.toHaveBeenCalled();
+  } finally {
+    await cleanup();
+  }
+});

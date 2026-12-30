@@ -71,3 +71,12 @@ The create cost table and its JSON form SHALL label the cache column as turns re
 
 - **WHEN** a create run makes every model call live
 - **THEN** the cost table's column header is `Replayed` and the total line says `0% turns replayed`
+
+### Requirement: Interrupt an active create agent turn
+
+The pipeline SHALL handle SIGINT during an agent turn through failed-run preservation and rollback, without automatic diagnosis or retry.
+
+#### Scenario: Interrupt after a partial edit
+
+- **WHEN** the user presses Ctrl+C during a create agent turn after a partial edit
+- **THEN** the edit is recoverable in the failed-run stash, the pre-attempt working tree is restored, and the CLI exits with code 130
