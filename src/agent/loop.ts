@@ -51,6 +51,7 @@ import { styleHeaderLines } from './theme.js';
 import { ObligationsLedger } from './ledger.js';
 import { markTouched } from '../capabilities/helpers.js';
 import { gitPreflight, isDirty, snapshot, restore, commitAll, changedFiles, preserveFailedRun, fileAtCommit } from '../util/git.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withRetry, isRateLimit, sessionLimit } from '../util/retry.js';
 import { openspecArchive } from '../openspec/cli.js';
 import { existsSync } from 'node:fs';
@@ -73,6 +74,7 @@ export interface BudgetExhaustedStats {
 }
 
 export interface RunOptions {
+  signal?: AbortSignal;
   repoRoot: string;
   request: string;
   model: string;
@@ -500,7 +502,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     };
   };
 
+  const interrupted = () => fail('interrupted by Ctrl+C', 'interrupted');
   for (let turn = 0; ; turn++) {
+    if (opts.signal?.aborted) return interrupted();
     if (turn >= budget) {
       // Budget exhausted. In an attended run this is a user decision made with
       // the cost visible, not an unconditional rollback (issue #15).
@@ -570,18 +574,26 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
           withWatchdog(
             (activity) =>
               provider.chat(messages, tools, {
+                ...(opts.signal ? { signal: opts.signal } : {}),
                 onStream: (chars) => {
                   streamedChars = chars;
                   activity();
                 },
               }),
-            { idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.() },
+            {
+              ...(opts.signal ? { signal: opts.signal } : {}),
+              idleMs: config.turnTimeoutMs, maxMs: config.turnMaxMs, onTimeout: () => provider.close?.(),
+            },
           ),
         // A 429's retry-after is honoured here, between watched attempts, so
         // the wait never counts against turnTimeoutMs (AC-3.25).
-        { onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`) },
+        {
+          ...(opts.signal ? { sleep: (ms: number) => delay(ms, undefined, { signal: opts.signal }) } : {}),
+          onRetry: (attempt, _err, waitMs) => log(`rate limited; retry ${attempt} in ${fmtDuration(waitMs)}`),
+        },
       );
     } catch (err) {
+      if (opts.signal?.aborted) return interrupted();
       if (err instanceof TurnTimeoutError && err.kind === 'max') {
         // Still producing output at the hard cap: the turn is too large, not
         // hung. Resending the identical request would stream just as long and
@@ -691,6 +703,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     nudges = 0;
 
     for (const call of res.toolCalls) {
+      if (opts.signal?.aborted) return interrupted();
       // An accepted finish ends the run on the checks it just passed: a call
       // after it in the same reply would change the board or sheet those checks
       // saw, and nothing re-checks before the commit, so it is answered, not run.
@@ -760,6 +773,8 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       await transcript.event('undispatched-calls', { ...res.undispatched });
       messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
     }
+
+    if (opts.signal?.aborted) return interrupted();
 
     // Not when this same turn went on to finish: a finish done is approved only
     // after the checks passed, and nothing after it in the turn runs, so its
@@ -914,6 +929,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // (AC-8.6): roll back per the snapshot contract and report commit-failed.
       let commit: string;
       try {
+        if (opts.signal?.aborted) return interrupted();
         commit = await commitAll(repoRoot, commitMsg);
       } catch (err) {
         return fail(`commit failed: ${(err as Error).message}`, 'commit-failed');

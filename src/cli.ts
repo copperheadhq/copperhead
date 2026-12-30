@@ -65,8 +65,8 @@ program
   .option('--json', 'machine-readable output')
   .option('--plain', 'plain log-style output (no interactive status line)');
 
-const rendererOf = () =>
-  makeRenderer({ json: Boolean(program.opts().json), plain: Boolean(program.opts().plain) });
+const rendererOf = (callerHandlesSigint = false) =>
+  makeRenderer({ callerHandlesSigint, json: Boolean(program.opts().json), plain: Boolean(program.opts().plain) });
 
 program
   .command('repl', { isDefault: true })
@@ -668,25 +668,31 @@ program
   .option('--interactive', 're-enable the human gates (spec approval, pre-export)')
   .action(async (opts: { brief: string; model?: string; interactive?: boolean }) => {
     const repo = repoOf(program.opts());
+    const controller = new AbortController();
+    const interrupt = () => controller.abort();
+    process.on('SIGINT', interrupt);
     try {
       const kicadVer = await kicadCliVersion();
       const config = await loadConfig(repo);
       const { model, source } = resolveModel(opts.model, config);
       const continuePrompt = budgetContinuePrompt();
       const res = await runCreate({
+        signal: controller.signal,
         repoRoot: repo,
         briefPath: opts.brief,
         model,
         interactive: opts.interactive ?? false,
         ...(continuePrompt ? { onBudgetExhausted: continuePrompt } : {}),
         log: (s) => console.log(s),
-        renderer: rendererOf(),
+        renderer: rendererOf(/* callerHandlesSigint */ true),
         meta: { command: 'create', modelSource: source, version, kicadCliVersion: kicadVer },
       });
-      process.exit(res.ok ? 0 : 1);
+      process.exit(controller.signal.aborted ? 130 : res.ok ? 0 : 1);
     } catch (err) {
       console.error((err as Error).message);
-      process.exit(1);
+      process.exit(controller.signal.aborted ? 130 : 1);
+    } finally {
+      process.off('SIGINT', interrupt);
     }
   });
 

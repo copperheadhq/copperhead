@@ -890,3 +890,16 @@ describe('a refusal in the reply that unlocked the tools it lacked (#606)', () =
     }
   });
 });
+
+it('leaves SIGINT to the caller during an interactive create rollback', () => {
+  const before = process.listeners('SIGINT');
+  const previous = process.listeners('exit');
+  try {
+    new InteractiveRenderer({ write: () => true, columns: 80 }, true);
+    expect(process.listeners('SIGINT')).toEqual(before);
+  } finally {
+    for (const listener of process.listeners('exit')) {
+      if (!previous.includes(listener)) process.off('exit', listener);
+    }
+  }
+});

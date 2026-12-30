@@ -105,10 +105,10 @@ export class InteractiveRenderer implements ProgressRenderer {
     process.exit(130);
   };
 
-  constructor(out: TtyLike = process.stdout) {
+  constructor(out: TtyLike = process.stdout, callerHandlesSigint = false) {
     this.out = out;
     process.on('exit', this.cleanup);
-    process.on('SIGINT', this.onSigint);
+    if (!callerHandlesSigint) process.on('SIGINT', this.onSigint);
   }
 
   private statusText(): string {
@@ -229,11 +229,11 @@ export class InteractiveRenderer implements ProgressRenderer {
  * Under --json, progress goes to stderr so stdout stays machine-parseable
  * (AC-2.4): the only thing a --json invocation writes to stdout is its JSON.
  */
-export function makeRenderer(opts: { json: boolean; plain: boolean }): ProgressRenderer {
+export function makeRenderer(opts: { json: boolean; plain: boolean; callerHandlesSigint?: boolean }): ProgressRenderer {
   const interactive = !opts.json && !opts.plain && Boolean(process.stdout.isTTY);
   // Color tracks the interactive path so --plain / pipes stay zero-ANSI (AC-8.9).
   setColorEnabled(interactive && !process.env.NO_COLOR);
   if (opts.json) return plainRenderer((line) => console.error(line));
-  if (interactive) return new InteractiveRenderer();
+  if (interactive) return new InteractiveRenderer(process.stdout, opts.callerHandlesSigint);
   return plainRenderer((line) => console.log(line));
 }
