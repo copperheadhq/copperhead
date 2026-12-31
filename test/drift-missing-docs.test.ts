@@ -68,5 +68,6 @@ describe('the create schematic stage', () => {
   it('tells the agent to create PINOUT.md, which nothing else writes before it', () => {
     const stage = STAGES.find((s) => s.name === 'schematic')!;
     expect(stage.prompt('', 'docs/')).toContain('write docs/PINOUT.md (create it if absent)');
+    expect(stage.prompt('', 'hw-docs/')).toContain('write hw-docs/PINOUT.md (create it if absent)');
   });
 });
