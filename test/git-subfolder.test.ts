@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execa } from 'execa';
-import { applyFailedRun, changedFiles, fileAtCommit, preserveFailedRun, restore, snapshot } from '../src/util/git.js';
+import { applyFailedRun, changedFiles, commitAll, fileAtCommit, preserveFailedRun, restore, snapshot } from '../src/util/git.js';
 
 // git prints some paths from the top of the repo and others from the folder it
 // runs in. They only differ when the project is a folder inside a bigger repo.
@@ -66,4 +66,17 @@ describe.each(['.', 'hardware'])('a failed run in a project at %s', (folder) => 
     await writeFile(path.join(repo, 'docs/µC-notes.md'), 'new\n');
     expect((await changedFiles(repo, 'HEAD')).sort()).toEqual(['board.txt', 'docs/µC-notes.md']);
   });
+});
+
+it('commits only the project when the project is a subfolder', async () => {
+  const repo = await project('hardware');
+  await writeFile(path.join(top, 'main.c'), 'int main(void);\n');
+  await writeFile(path.join(repo, 'docs', 'SPEC.md'), 'the spec\n');
+  expect(await changedFiles(repo, 'HEAD')).toEqual(['docs/SPEC.md']);
+  await commitAll(repo, 'copperhead: test');
+  const { stdout } = await execa('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: top });
+  // commitAll also writes the project's .gitignore lines
+  expect(stdout.split('\n').filter(Boolean).sort()).toEqual(['hardware/.gitignore', 'hardware/docs/SPEC.md']);
+  const { stdout: status } = await execa('git', ['status', '--porcelain'], { cwd: top });
+  expect(status).toContain('main.c');
 });

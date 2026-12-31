@@ -500,7 +500,8 @@ export async function commitAll(repo: string, message: string): Promise<string> 
   // run log out: they are unstaged after `add -A` (an exclude pathspec would
   // also skip a copy the user deliberately tracks)
   const keepOut = await unignoredSecrets(repo);
-  await git(repo, ['add', '-A']);
+  // only the project: changedFiles, which callers check first, lists only its files
+  await git(repo, ['add', '-A', '--', '.']);
   if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
   await git(repo, ['commit', '-m', message]);
   return git(repo, ['rev-parse', 'HEAD']);
