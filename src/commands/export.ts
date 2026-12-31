@@ -50,7 +50,11 @@ export async function runExportBom(opts: ExportBomOptions): Promise<ExportBomRes
   // be trusted as an ordering source (requirement "BOM.md is the sole input").
   // Refuse loudly here rather than let a drifted BOM become a wrong order.
   if (config.schematic && existsSync(path.join(opts.repoRoot, config.schematic))) {
-    const drift = await checkDrift(opts.repoRoot, config.docs, config.schematic);
+    // the BOM is the only input here: an absent PINOUT.md is `check`'s business
+    const hasPinout = existsSync(path.join(opts.repoRoot, config.docs, 'PINOUT.md'));
+    const drift = (await checkDrift(opts.repoRoot, config.docs, config.schematic)).filter(
+      (m) => hasPinout || m.doc !== 'PINOUT.md',
+    );
     if (drift.length) {
       const lines = drift.map((m) => `  - ${m.doc} claims "${m.claim}" but actual is "${m.actual}"`).join('\n');
       throw new ExportError(

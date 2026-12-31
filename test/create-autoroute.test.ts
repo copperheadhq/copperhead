@@ -131,6 +131,7 @@ async function projectAtLayoutDraft(): Promise<{ repo: string; brief: string; cl
   await bootstrapKicadProject(repo, '# Demo board');
   await cp(path.join(DRAFT_FIXTURE, 'schematic.intent.json'), path.join(repo, 'schematic.intent.json'));
   await cp(path.join(DRAFT_FIXTURE, 'docs'), path.join(repo, 'docs'), { recursive: true });
+  await writeFile(path.join(repo, 'docs', 'PINOUT.md'), '# Pinout\n', 'utf8'); // the stage 4 contract needs the table doc
   const res = await draftSchematic({ repoRoot: repo, schematic: SCH, intentPath: 'schematic.intent.json', docsDir: path.join(repo, 'docs'), symbolDirs: [SYMLIB] });
   if (!res.ok) throw new Error(res.message);
   await writeFile(path.join(repo, 'docs', 'SPEC.md'), '# Demo board\n\n## Budgets\n\n- sleep_current_uA: 25\n', 'utf8');
