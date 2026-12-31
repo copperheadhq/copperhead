@@ -777,14 +777,15 @@ describe('the shell wraps the run questions', () => {
       };
       const done = runRepl(opts);
       await new Promise((r) => setTimeout(r, 30));
-      input.write('/quit\n');
-      await done;
 
+      // asked while the shell is open, as a run would: the answer is logged to the session file
       const signal = new AbortController().signal;
       await (opts.confirm as (...a: unknown[]) => Promise<boolean>)('go?', signal);
       await (opts.onBudgetExhausted as (...a: unknown[]) => Promise<number>)('stats', signal);
       expect(confirm).toHaveBeenCalledWith('go?', signal);
       expect(onBudgetExhausted).toHaveBeenCalledWith('stats', signal);
+      input.write('/quit\n');
+      await done;
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
