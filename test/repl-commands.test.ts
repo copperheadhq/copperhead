@@ -125,3 +125,12 @@ describe('a terminal that reports 0 columns', () => {
     expect(idleHint(0)).toBe(idleHint());
   });
 });
+
+describe('/model with a near miss of a claude name', () => {
+  it.each(['claude-codex', 'claude-cod', 'gpt-x'])('refuses %s instead of sending it to the paid API', async (id) => {
+    const s = await session('/tmp/repo', [`/model ${id}`]);
+    const text = await quit(s, id);
+    expect(s.opts.model).toBe('claude-code');
+    expect(text).toContain(`unknown model "${id}"`);
+  });
+});

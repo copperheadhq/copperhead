@@ -253,7 +253,9 @@ function isKnownModel(name: string): boolean {
   return (
     MODEL_CHOICES.some((c) => c.value === name) ||
     /^(codex|claude-code|cursor|compat):\S+$/.test(name) ||
-    /^(claude|gpt-|chatgpt-|o\d)[\w.-]*$/.test(name) ||
+    // a direct API id carries a version digit, so `claude-codex` is not one
+    /^(claude|gpt|chatgpt)-[\w.-]*\d[\w.-]*$/.test(name) ||
+    /^o\d[\w.-]*$/.test(name) ||
     // OpenAI fine-tunes: ft:<base>:<org>:<suffix>:<id>.
     /^ft:\S+$/.test(name)
   );
