@@ -375,8 +375,8 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
 
   // beside a kept schematic, `board: null` is a choice too, not a gap to fill
   const excluded = kept !== null && config.board === null && (await namesBoard(repoRoot));
-  // a configured board that still exists is kept even when its schematic is gone
-  const keptBoard = opts.searchPath === undefined ? configuredFile(repoRoot, config.board) : null;
+  // without its schematic the board is detected again too, so the two never come from different projects
+  const keptBoard = kept !== null ? configuredFile(repoRoot, config.board) : null;
   const pcb = excluded ? null : (keptBoard ?? (await pickBoard(sch, files)));
   config.schematic = toConfigRel(repoRoot, sch);
   config.board = pcb ? toConfigRel(repoRoot, pcb) : null;

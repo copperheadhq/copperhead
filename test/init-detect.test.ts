@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFile, writeFile, rm, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, rm, mkdir, copyFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { runInit, InitError } from '../src/memory/scaffold.js';
 import { loadConfig } from '../src/config.js';
@@ -123,18 +123,16 @@ describe('copperhead init: which KiCad files it picks', () => {
       expect((await detected(repo))[0]).toBe('hardware/open-key.kicad_sch');
     }));
 
-  it('keeps the configured board when the configured schematic is gone', () =>
+  it('re-detects both files when the configured schematic is gone, never pairing two projects', () =>
     withRepo(async (repo) => {
-      await rm(path.join(repo, 'hardware'), { recursive: true, force: true });
-      const fixture = await tempFixtureRepo();
-      for (const [rel, ext] of [['new.kicad_sch', 'kicad_sch'], ['x/other.kicad_sch', 'kicad_sch'], ['main.kicad_pcb', 'kicad_pcb']] as const) {
-        await mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
-        await copyFile(path.join(fixture.repo, 'hardware', `open-key.${ext}`), path.join(repo, rel));
-      }
-      await fixture.cleanup();
+      await place(repo, 'A/a.kicad_sch', 'A/a.kicad_pcb');
+      await place(repo, 'B/b.kicad_sch', 'B/b.kicad_pcb');
+      await rm(path.join(repo, 'hardware', 'open-key.kicad_sch'));
+      await rm(path.join(repo, 'hardware', 'open-key.kicad_pcb'));
       await mkdir(path.join(repo, '.copperhead'), { recursive: true });
-      await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ schematic: 'old.kicad_sch', board: 'main.kicad_pcb' }));
-      expect(await detected(repo)).toEqual(['new.kicad_sch', 'main.kicad_pcb']);
+      await writeFile(path.join(repo, '.copperhead', 'config.json'), JSON.stringify({ schematic: 'A/a.kicad_sch', board: 'A/a.kicad_pcb' }));
+      await rename(path.join(repo, 'A', 'a.kicad_sch'), path.join(repo, 'A', 'main.kicad_sch'));
+      expect(await detected(repo)).toEqual(['B/b.kicad_sch', 'B/b.kicad_pcb']);
     }));
 
   it('fills the board for a config that names a schematic and has no board key', () =>
