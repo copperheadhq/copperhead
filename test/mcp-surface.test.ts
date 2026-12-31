@@ -16,9 +16,13 @@ import { tempFixtureRepo } from './helpers.js';
  * - Removing a tool, or removing, renaming or retyping an input, is a breaking
  *   change. It fails here while the protocol is copperhead-run/1, whatever the
  *   schemaVersion says.
+ * - Adding a required input to an existing tool, or making an optional input
+ *   required, is breaking too: callers that omit it start failing.
  * - Any other input-schema change must bump the tool's schemaVersion. Then
  *   regenerate the snapshot deliberately:
  *     UPDATE_MCP_SURFACE=1 npx vitest run test/mcp-surface.test.ts
+ *   Regeneration still checks the committed snapshot first, so it can record a
+ *   bump or a new tool but never a breaking change.
  */
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,29 +79,46 @@ export function contractViolations(before: Snapshot, now: Snapshot): string[] {
       }
     }
     for (const input of cur.inputSchema.required ?? []) {
-      if (old.inputSchema.properties?.[input] && !(old.inputSchema.required ?? []).includes(input)) {
-        problems.push(`${name}.${input}: optional input made required within ${now.protocol} (breaking)`);
-      }
+      if ((old.inputSchema.required ?? []).includes(input)) continue;
+      problems.push(
+        old.inputSchema.properties?.[input]
+          ? `${name}.${input}: optional input made required within ${now.protocol} (breaking)`
+          : `${name}.${input}: new required input within ${now.protocol} (breaking)`,
+      );
     }
     const changed = JSON.stringify(cur.inputSchema) !== JSON.stringify(old.inputSchema);
     if (changed && cur.schemaVersion === old.schemaVersion) {
       problems.push(`${name}: input schema changed without a schemaVersion bump`);
     }
     if (cur.schemaVersion !== old.schemaVersion) {
-      problems.push(`${name}: schemaVersion ${old.schemaVersion} -> ${cur.schemaVersion}; regenerate the snapshot`);
+      problems.push(`${name}: schemaVersion ${old.schemaVersion} -> ${cur.schemaVersion}; ${REGENERATE}`);
     }
   }
   return problems;
 }
 
+/** The suffix of the one violation kind that regenerating the snapshot resolves. */
+const REGENERATE = 'regenerate the snapshot';
+
 describe('MCP surface stability contract', () => {
   it('matches the committed copperhead-run/1 snapshot', async () => {
     const now = await liveSurface();
-    if (process.env.UPDATE_MCP_SURFACE === '1' || !existsSync(SNAPSHOT)) {
+    const update = process.env.UPDATE_MCP_SURFACE === '1';
+    if (!existsSync(SNAPSHOT)) {
+      // A missing snapshot is never recreated silently: that would accept any surface.
+      expect(update, `${SNAPSHOT} is missing; create it deliberately with UPDATE_MCP_SURFACE=1`).toBe(true);
       writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`, 'utf8');
+      return;
     }
+    // Check against the committed snapshot before any regeneration, so an update
+    // can record a schemaVersion bump or a new tool but never a breaking change.
     const before = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
-    expect(contractViolations(before, now)).toEqual([]);
+    const violations = contractViolations(before, now);
+    expect(update ? violations.filter((v) => !v.endsWith(REGENERATE)) : violations).toEqual([]);
+    if (update) {
+      writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`, 'utf8');
+      return;
+    }
     // New tools are additive, but the snapshot must still record them.
     expect(Object.keys(now.tools).sort()).toEqual(Object.keys(before.tools).sort());
   });
@@ -124,6 +145,21 @@ describe('MCP surface stability contract', () => {
       tools: { t: { schemaVersion: 2, inputSchema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } } },
     };
     expect(contractViolations(base, tightened)).toContainEqual(expect.stringMatching(/^t\.a: optional input made required/));
+    const newRequired: Snapshot = {
+      ...base,
+      tools: {
+        t: {
+          schemaVersion: 2,
+          inputSchema: { type: 'object', properties: { a: { type: 'string' }, d: { type: 'string' } }, required: ['d'] },
+        },
+      },
+    };
+    expect(contractViolations(base, newRequired)).toContainEqual(expect.stringMatching(/^t\.d: new required input/));
+    const newOptional: Snapshot = {
+      ...base,
+      tools: { t: { schemaVersion: 2, inputSchema: { type: 'object', properties: { a: { type: 'string' }, e: { type: 'number' } } } } },
+    };
+    expect(contractViolations(base, newOptional)).toEqual(['t: schemaVersion 1 -> 2; regenerate the snapshot']);
     const nextMajor: Snapshot = { protocol: 'copperhead-run/2', tools: {} };
     expect(contractViolations(base, nextMajor)).toEqual([]);
   });

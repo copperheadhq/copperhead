@@ -5,7 +5,7 @@ Depends on `add-run-protocol-handshake` (#367), rebased onto main as `feat/run-p
 ## 1. Surface table and stability contract
 
 - [x] 1.1 Add `src/mcp/surface.ts`: one entry per tool, giving name, title, description, `schemaVersion`, annotations and `needsModel`. It must import neither the MCP SDK nor zod. Verify with a test that imports it and asserts it pulls in neither `@modelcontextprotocol/sdk` nor `zod`.
-- [x] 1.2 Add a surface snapshot test. It freezes each tool's input-schema JSON beside its `schemaVersion`, and fails, naming the tool, when a schema changes without a version bump or when an input is removed or renamed. Verify by deliberately mutating one schema locally and seeing the named failure.
+- [x] 1.2 Add a surface snapshot test. It freezes each tool's input-schema JSON beside its `schemaVersion`, and fails, naming the tool, when a schema changes without a version bump, when an input is removed or renamed, or when an existing tool gains a required input. Regeneration (`UPDATE_MCP_SURFACE=1`) checks the committed snapshot first and cannot record a breaking change, and a missing snapshot fails. Verify by deliberately mutating one schema locally and seeing the named failure.
 
 ## 2. Server changes
 

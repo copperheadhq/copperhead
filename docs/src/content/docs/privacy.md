@@ -27,7 +27,9 @@ The provider you choose can be any of these:
 - an OpenAI-compatible endpoint you configured
 - the provider behind the Claude Code, Codex, or Cursor CLI, when you select one of those as the model
 
-Your API key goes only to that provider. That provider's own terms and privacy policy govern what it does with the content. `copperhead check`, `copperhead explain`, `copperhead doctor`, `copperhead init`, and over MCP `copperhead_check`, `copperhead_sync`, `copperhead_doctor`, and `copperhead_init` make no network request at all.
+**Rate-limit failover.** If you export both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and the one your run uses rate-limits it, copperhead fails over to the other provider and resends the run's conversation there. To keep a run on one provider, export only that provider's key. An OpenAI-compatible endpoint and the Claude Code, Codex and Cursor CLIs never fail over.
+
+Each API key goes only to its own provider. Each provider's own terms and privacy policy govern what it does with the content. `copperhead check`, `copperhead explain`, `copperhead doctor`, `copperhead init`, and over MCP `copperhead_check`, `copperhead_sync`, `copperhead_doctor`, and `copperhead_init` make no network request at all.
 
 **Installing copperhead.** Installing copperhead, or running it through `npx` as the Claude Code plugin does, downloads the `copperhead` package and its dependencies from the public npm registry (`registry.npmjs.org`). The npm registry's own terms apply to that download.
 

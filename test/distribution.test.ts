@@ -206,7 +206,8 @@ describe('one version across distribution files', () => {
 
 describe('privacy facts the code can check', () => {
   // The policy says copperhead has no telemetry and only reaches the model
-  // provider the user chose. Network clients may live only where providers are
+  // provider the user chose, apart from the keyed Anthropic/OpenAI rate-limit
+  // failover it discloses. Network clients may live only where providers are
   // built; adding one anywhere else fails here, and the policy must change with it.
   const ALLOWED = new Set([
     'src/agent/providers/anthropic.ts',
@@ -231,6 +232,21 @@ describe('privacy facts the code can check', () => {
     };
     scan(path.join(ROOT, 'src'));
     expect(offenders).toEqual([]);
+  });
+
+  it('discloses the Anthropic/OpenAI rate-limit failover wherever the data flow is described', () => {
+    // loop.ts otherProvider(): a rate-limited keyed run resends its conversation to
+    // the other keyed provider when that key is also set. If this stops being true,
+    // the three texts below must change with it.
+    const loop = readFileSync(path.join(ROOT, 'src', 'agent', 'loop.ts'), 'utf8');
+    expect(loop).toMatch(/function otherProvider\(/);
+    for (const rel of [
+      'docs/src/content/docs/privacy.md',
+      'docs/src/content/docs/reference/mcp.md',
+      'plugins/copperhead/README.md',
+    ]) {
+      expect(readFileSync(path.join(ROOT, rel), 'utf8'), rel).toMatch(/fails over/);
+    }
   });
 
   it('publishes the policy page the plugin links', () => {

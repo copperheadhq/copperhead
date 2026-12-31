@@ -100,7 +100,7 @@ The surface is versioned by the run protocol, `copperhead-run/1`:
 Within `copperhead-run/1`:
 
 - No tool is removed or renamed.
-- No input is removed, renamed, retyped, or made required.
+- No input is removed, renamed, retyped, or made required, and no tool gains a required input.
 - The envelope fields above stay as they are.
 - New tools, new optional inputs and new result fields may appear. A tool whose inputs change bumps its `schemaVersion`.
 
@@ -129,4 +129,4 @@ stdout carries JSON-RPC alone; every human-readable line goes to stderr. A host 
 
 ## Privacy
 
-Copperhead collects nothing and has no telemetry. Only `copperhead_do` and `copperhead_sync_resolve` send design content off your machine, and only to the model provider you chose. See the [privacy policy](/privacy/).
+Copperhead collects nothing and has no telemetry. Only `copperhead_do` and `copperhead_sync_resolve` send design content off your machine, and only to the model provider you chose. The one exception: with both an Anthropic and an OpenAI key set, a rate-limited run fails over to the other provider. See the [privacy policy](/privacy/).

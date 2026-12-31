@@ -93,15 +93,23 @@ The server SHALL report `serverInfo.name` `copperhead` and `serverInfo.version` 
 - **THEN** the tool names, schema versions and annotations are identical
 
 ### Requirement: Stability contract for the MCP surface
-Within `copperhead-run/1`, a tool's name, an input's name and type, and the result envelope fields SHALL NOT be removed or change type. Breaking any of these SHALL require a new protocol major. An additive change (a new tool, a new optional input, a new result field) SHALL keep the major, and a tool whose inputs change SHALL bump its `schemaVersion`.
+Within `copperhead-run/1`, a tool's name, an input's name and type, and the result envelope fields SHALL NOT be removed or change type, and no existing tool SHALL gain a required input or make an optional input required. Breaking any of these SHALL require a new protocol major. An additive change (a new tool, a new optional input, a new result field) SHALL keep the major, and a tool whose inputs change SHALL bump its `schemaVersion`.
 
 #### Scenario: Removing an input is a breaking change
 - **WHEN** a change removes or renames a tool input while the protocol stays `copperhead-run/1`
 - **THEN** the surface snapshot test fails, naming the tool and the input
 
+#### Scenario: A new required input is a breaking change
+- **WHEN** a change adds a required input to an existing tool, or makes an optional input required, while the protocol stays `copperhead-run/1`
+- **THEN** the surface snapshot test fails, naming the tool and the input
+
 #### Scenario: An input change without a schema-version bump fails
 - **WHEN** a tool's input schema changes and its `schemaVersion` does not
 - **THEN** the surface snapshot test fails, naming the tool
+
+#### Scenario: Regenerating the snapshot cannot accept a breaking change
+- **WHEN** the snapshot is regenerated (`UPDATE_MCP_SURFACE=1`) while the live surface breaks the committed one, or the committed snapshot is missing and regeneration was not requested
+- **THEN** the test fails and leaves the committed snapshot unchanged
 
 ### Requirement: Tool annotations state each tool's effects
 Every tool SHALL carry a `title` and the MCP annotations `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`, set to its actual effects: `check`, `sync` and `doctor` are read-only and closed-world; `init` writes additively and is idempotent; `do` and `sync_resolve` are destructive and open-world.

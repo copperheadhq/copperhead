@@ -797,7 +797,7 @@ Placement, routing, and legibility are computed from the netlist rather than sam
 - **AC-26.3 (factual descriptions)** No tool description and not the server instructions contain "instead of", "only way", "do not use", "never edit" or "call this first".
 - **AC-26.4 (version and protocol)** `serverInfo.version` equals `package.json`'s version; the instructions and every tool's `_meta.protocol` name `copperhead-run/1`; startup writes `copperhead mcp <version> (copperhead-run/1)` to stderr with no experimental notice.
 - **AC-26.5 (handshake agrees)** The `mcp` block of `capabilities --json` (run outside any repo, with no credential) lists the same tool names, schema versions and annotations as the server.
-- **AC-26.6 (stability contract)** Within `copperhead-run/1`, removing a tool or an input, renaming, retyping or making an input required, or changing an input schema without a `schemaVersion` bump fails the surface snapshot test, naming the tool.
+- **AC-26.6 (stability contract)** Within `copperhead-run/1`, removing a tool or an input, renaming or retyping an input, adding a required input to an existing tool or making an optional one required, or changing an input schema without a `schemaVersion` bump fails the surface snapshot test, naming the tool. Regenerating the snapshot checks it first and cannot record a breaking change, and a missing snapshot fails unless regeneration was requested.
 
 **Sync split**
 

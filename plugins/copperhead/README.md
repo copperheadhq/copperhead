@@ -73,7 +73,10 @@ machine. They send your request and the design content the pipeline works with
 (schematic and board excerpts, docs, check results) to the model provider you
 chose: Anthropic (`api.anthropic.com`), OpenAI (`api.openai.com`), an
 OpenAI-compatible endpoint you configured, or the provider behind the
-`claude-code`, `codex` or `cursor` CLI. Your API key goes only to that provider.
+`claude-code`, `codex` or `cursor` CLI. If both an Anthropic and an OpenAI key are
+set and the chosen one rate-limits a run, copperhead fails over to the other and
+resends the conversation there; set only one key to prevent that. Each API key
+goes only to its own provider.
 `copperhead_check`, `copperhead_sync`, `copperhead_doctor` and `copperhead_init`
 make no network call. Copperhead has no telemetry and no analytics.
 
