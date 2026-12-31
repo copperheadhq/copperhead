@@ -195,7 +195,8 @@ describe('a commit the signal killed after it had landed', () => {
     });
   }, 30_000);
 
-  it('is kept when the tree still holds a file the commit left out', async () => {
+  // root writes a 0o444 .gitignore anyway, so the tree would end up clean
+  it.skipIf(process.getuid?.() === 0)('is kept when the tree still holds a file the commit left out', async () => {
     await repoWith(async (repo) => {
       const before = (await execa('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout;
       // A .env that commitAll leaves out and cannot add to .gitignore keeps the tree dirty.
