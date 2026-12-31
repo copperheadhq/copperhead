@@ -6,7 +6,7 @@
  */
 
 import { bright, copper, copperLight, dim, warn } from '../agent/theme.js';
-import { rule, statusBar, visibleWidth, wrapSpans, type Span } from '../agent/box.js';
+import { graphemes, rule, statusBar, visibleWidth, wrapSpans, wrapVisible, type Span } from '../agent/box.js';
 import { TerminalDock } from './dock.js';
 import type { SelectItem } from './select.js';
 
@@ -14,6 +14,8 @@ export interface LivePromptOptions {
   /** Plain-text prompt prefix; the box paints it (do not pre-color). */
   prompt: string;
   commands: SelectItem[];
+  /** Accepted spellings that have no menu row of their own (`/exit` for `/quit`). */
+  aliases?: string[];
   output?: NodeJS.WriteStream;
   /** Next keypress; null means EOF. */
   readKey: () => Promise<string | null>;
@@ -34,6 +36,8 @@ export interface LivePromptOptions {
   echo?: (line: string) => void;
   /** Session log lines for PgUp/PgDn history scrolling. */
   history?: () => string[];
+  /** The lines currently on screen, when `/clear` has left it shorter than the history. */
+  screen?: () => string[];
 }
 
 /** Visible width ignoring SGR; kept for existing callers/tests. */
@@ -45,6 +49,16 @@ export function visibleLen(s: string): number {
 export function inputRowRows(prompt: string, buffer: string, cols: number): number {
   const w = Math.max(1, cols || 80);
   return Math.max(1, Math.ceil(visibleLen(prompt + buffer) / w));
+}
+
+/** A command Enter will run although no menu row matches: one with arguments, or an alias. */
+function isRunnable(buffer: string, commands: SelectItem[], aliases: string[]): boolean {
+  const p = buffer.toLowerCase();
+  if (aliases.some((a) => a.startsWith(p))) return true;
+  const space = p.indexOf(' ');
+  if (space < 0) return false;
+  const head = p.slice(0, space);
+  return aliases.includes(head) || commands.some((c) => c.value === head);
 }
 
 function matchesFor(buffer: string, commands: SelectItem[]): SelectItem[] {
@@ -395,11 +409,13 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
   /** Real-cursor position: dock-relative row (1-based) and column of the caret. */
   const caretPos = (headRows: number): { row: number; col: number } => {
     const w = boxWidth();
-    const len = visibleWidth(opts.prompt) + visibleWidth(buffer);
-    const bodyRows = Math.max(1, Math.ceil(Math.max(1, len + 1) / w));
-    const rowIdx = Math.min(Math.floor(len / w), bodyRows - 1);
-    const col = Math.min(len - rowIdx * w + 1, w);
-    return { row: headRows + 1 + rowIdx + 1, col };
+    // lay the text out exactly as it is drawn: a wide character that moves down
+    // leaves a spare cell, so the caret cannot be derived from the total width
+    const body = wrapSpans([{ text: opts.prompt + buffer }], w);
+    const last = visibleWidth(body[body.length - 1]!);
+    const full = last >= w;
+    const rowIdx = body.length - (full ? 0 : 1);
+    return { row: headRows + 1 + rowIdx + 1, col: full ? 1 : last + 1 };
   };
 
   const renderDock = (): void => {
@@ -427,8 +443,8 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
     const maxItems = Math.max(3, Math.min(10, winRows - inputLines.length - (statusLine ? 1 : 0) - 12));
 
     let head: string[];
-    if (buffer.startsWith('/')) {
-      const matches = matchesFor(buffer, opts.commands);
+    const matches = matchesFor(buffer, opts.commands);
+    if (buffer.startsWith('/') && (matches.length || !isRunnable(buffer, opts.commands, opts.aliases ?? []))) {
       if (index >= matches.length) index = Math.max(0, matches.length - 1);
       head = suggestionLines(matches, index, maxItems, w);
     } else {
@@ -451,17 +467,21 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
     // Keep the dock (and its scroll fence) through the turn so output stays
     // in the content region and the banner is never scrolled away; show a
     // passive input row until the next prompt.
-    const w = boxWidth();
-    dock.set([
-      ...(opts.meta ? [statusBar('', `${opts.meta()} `, w)] : []),
-      rule(w),
-      dim('  … working — ctrl+c interrupts'),
-      rule(w),
-      ...(opts.status ? [(() => {
-        const { left, right } = opts.status!();
-        return statusBar(`  ${left}`, `${right} `, w);
-      })()] : []),
-    ]);
+    const renderBusy = (): void => {
+      const w = boxWidth();
+      dock.set([
+        ...(opts.meta ? [statusBar('', `${opts.meta()} `, w)] : []),
+        rule(w),
+        dim('  … working — ctrl+c interrupts'),
+        rule(w),
+        ...(opts.status ? [(() => {
+          const { left, right } = opts.status!();
+          return statusBar(`  ${left}`, `${right} `, w);
+        })()] : []),
+      ]);
+    };
+    renderBusy();
+    dock.watchResize(() => redraw(renderBusy));
     // Commit the submitted line into the content region so history shows
     // what actually ran (e.g. `/demo` picked from the bare-`/` dropdown).
     if (opts.echo) opts.echo(opts.prompt + value);
@@ -469,14 +489,26 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
     return value;
   };
 
+  /** Lines as the rows they take at the current width; scrolling counts these. */
+  const wrapped = (lines: string[]): string[] => lines.flatMap((l) => wrapVisible(l, dock.cols() - 1));
+  const historyRows = (): string[] => wrapped(opts.history?.() ?? []);
+
   /** Repaint the content region at the current history offset. */
   const paintHistory = (): void => {
-    const hist = opts.history?.() ?? [];
+    const hist = scrollOffset > 0 ? historyRows() : wrapped((opts.screen ?? opts.history)?.() ?? []);
     const end = Math.max(0, hist.length - scrollOffset);
     dock.paintContent(hist.slice(Math.max(0, end - dock.contentRows()), end));
   };
 
+  /** Repaint everything at the terminal's new size. */
+  const redraw = (renderCurrent: () => void): void => {
+    scrollOffset = 0;
+    dock.reset((opts.screen ?? opts.history)?.() ?? []);
+    renderCurrent();
+  };
+
   renderDock();
+  dock.watchResize(() => redraw(renderDock));
 
   for (;;) {
     const raw = await opts.readKey();
@@ -486,7 +518,7 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
     // PgUp/PgDn scroll the session history in the content region; any other
     // key snaps back to the live tail.
     if ((key === '\x1b[5~' || key === '\x1b[6~') && opts.history) {
-      const hist = opts.history();
+      const hist = historyRows();
       const page = Math.max(1, dock.contentRows() - 2);
       const maxOff = Math.max(0, hist.length - dock.contentRows());
       scrollOffset =
@@ -549,7 +581,7 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
       } else if (buffer === '' && opts.history) {
         // Mouse wheels send arrow keys in the alternate screen: line-scroll
         // the session history at an empty prompt.
-        const hist = opts.history();
+        const hist = historyRows();
         const maxOff = Math.max(0, hist.length - dock.contentRows());
         scrollOffset = navUp ? Math.min(maxOff, scrollOffset + 2) : Math.max(0, scrollOffset - 2);
         paintHistory();
@@ -569,7 +601,7 @@ export async function promptWithSlashHints(opts: LivePromptOptions): Promise<str
 
     if (key === '\x7f' || key === '\b') {
       if (buffer.length) {
-        buffer = buffer.slice(0, -1);
+        buffer = graphemes(buffer).slice(0, -1).join(''); // a whole character, emoji sequences included
         index = 0;
         renderDock();
       }

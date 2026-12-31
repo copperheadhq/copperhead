@@ -754,3 +754,41 @@ describe('runRepl', () => {
     void output; // keep stream alive for typing
   });
 });
+
+describe('the shell wraps the run questions', () => {
+  it('passes every argument on, so an abort signal reaches the question', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-repl-ask-'));
+    try {
+      const { input, output } = fakeTty();
+      const confirm = vi.fn(async () => true);
+      const onBudgetExhausted = vi.fn(async () => 0);
+      const opts = {
+        repoRoot: repo,
+        model: 'gpt-5',
+        modelSource: 'flag' as const,
+        version: '0.7.0',
+        kicadCliVersion: '9.0.0',
+        renderer: plainRenderer(() => {}),
+        input,
+        output,
+        confirm,
+        onBudgetExhausted,
+        runRequest: vi.fn(async () => ({ outcome: 'success' as const })),
+      };
+      const done = runRepl(opts);
+      // the wrappers are installed after the git probe, so wait for them rather than a fixed time
+      await vi.waitFor(() => expect(opts.confirm).not.toBe(confirm), { timeout: 20_000 });
+
+      // asked while the shell is open, as a run would: the answer is logged to the session file
+      const signal = new AbortController().signal;
+      await (opts.confirm as (...a: unknown[]) => Promise<boolean>)('go?', signal);
+      await (opts.onBudgetExhausted as (...a: unknown[]) => Promise<number>)('stats', signal);
+      expect(confirm).toHaveBeenCalledWith('go?', signal);
+      expect(onBudgetExhausted).toHaveBeenCalledWith('stats', signal);
+      input.write('/quit\n');
+      await done;
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+});
