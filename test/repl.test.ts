@@ -776,7 +776,8 @@ describe('the shell wraps the run questions', () => {
         runRequest: vi.fn(async () => ({ outcome: 'success' as const })),
       };
       const done = runRepl(opts);
-      await new Promise((r) => setTimeout(r, 30));
+      // the wrappers are installed after the git probe, so wait for them rather than a fixed time
+      await vi.waitFor(() => expect(opts.confirm).not.toBe(confirm), { timeout: 20_000 });
 
       // asked while the shell is open, as a run would: the answer is logged to the session file
       const signal = new AbortController().signal;
