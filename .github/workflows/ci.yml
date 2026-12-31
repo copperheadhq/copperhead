@@ -68,3 +68,26 @@ jobs:
           path: golden-renders/
       # The published tarball is what users get; make sure it still packs.
       - run: npm pack --dry-run
+
+  # The Claude Code plugin and its marketplace, checked by Claude Code's own
+  # validator with the plugin directory's profile, so a change that the
+  # directory would refuse fails here first (stabilize-mcp-distribution).
+  # Needs no KiCad and no login: `plugin validate` reads files only.
+  plugin:
+    runs-on: ubuntu-latest
+    env:
+      # Pinned; bump deliberately. The directory profile needs v2.1.305+.
+      CLAUDE_CODE_VERSION: 2.1.358
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+      DISABLE_AUTOUPDATER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate the plugin against the directory profile
+        run: npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate ./plugins/copperhead --profile directory --strict
+      - name: Validate the marketplace
+        run: npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate . --strict
+      - name: Distribution files name package.json's version
+        run: node scripts/sync-release-versions.mjs --check

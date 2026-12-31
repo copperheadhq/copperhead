@@ -5,18 +5,10 @@ import {
   execBoundedProcess,
   type BoundedProcessResult,
 } from '../kicad/cli.js';
+import { COPPERHEAD_RUN_PROTOCOL, SUPPORTED_PROTOCOL_MAJOR } from '../protocol.js';
+import { mcpCapabilityBlock, type McpCapabilityBlock } from '../mcp/surface.js';
 
-/**
- * Protocol identifier for the Copperhead CLI-to-consumer boundary (Issue #258).
- * Breaking wire or semantic changes increment the protocol major.
- * Additive enhancements retain the major version.
- */
-export const COPPERHEAD_RUN_PROTOCOL = 'copperhead-run/1';
-
-/**
- * The protocol major version supported by this build of Copperhead.
- */
-export const SUPPORTED_PROTOCOL_MAJOR = 1;
+export { COPPERHEAD_RUN_PROTOCOL, SUPPORTED_PROTOCOL_MAJOR };
 
 /**
  * Protocol features implemented and supported on the wire in this build.
@@ -44,6 +36,12 @@ export interface CapabilityReport {
   commands: string[];
   features: string[];
   tools: ToolVersions;
+  /**
+   * The MCP surface `copperhead mcp` serves, read from the same table the
+   * server registers from, so the two cannot disagree. Additive to
+   * copperhead-run/1 (stabilize-mcp-distribution D1).
+   */
+  mcp: McpCapabilityBlock;
 }
 
 export interface CapabilityDeps {
@@ -214,6 +212,7 @@ export async function collectCapabilities(
       openspec,
       node: nodeVersion,
     },
+    mcp: mcpCapabilityBlock(),
   };
 }
 
@@ -268,6 +267,7 @@ export function formatCapabilities(report: CapabilityReport): string {
     `  kicad-cli: ${report.tools.kicadCli ?? 'none (not found / not installed)'}`,
     `  git:       ${report.tools.git ?? 'none (not found / not installed)'}`,
     `  openspec:  ${report.tools.openspec ?? 'none (not found / not installed)'}`,
+    `MCP tools:   ${report.mcp.tools.map((t) => t.name).join(', ')}`,
   ];
   return lines.join('\n');
 }

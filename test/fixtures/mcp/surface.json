@@ -1,0 +1,72 @@
+{
+  "protocol": "copperhead-run/1",
+  "tools": {
+    "copperhead_check": {
+      "schemaVersion": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "copperhead_do": {
+      "schemaVersion": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "minLength": 1,
+            "description": "the change request, in natural language"
+          },
+          "dry_run": {
+            "description": "propose the change and write nothing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "copperhead_doctor": {
+      "schemaVersion": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "copperhead_init": {
+      "schemaVersion": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "where to look for KiCad files, relative to the repo root",
+            "type": "string"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "copperhead_sync": {
+      "schemaVersion": 2,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {}
+      }
+    },
+    "copperhead_sync_resolve": {
+      "schemaVersion": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  }
+}

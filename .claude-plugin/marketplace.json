@@ -1,0 +1,17 @@
+{
+  "name": "copperhead",
+  "owner": {
+    "name": "Copperhead",
+    "url": "https://copperhead.sh"
+  },
+  "description": "Copperhead's own plugins: the gated KiCad pipeline for Claude Code.",
+  "plugins": [
+    {
+      "name": "copperhead",
+      "source": "./plugins/copperhead",
+      "description": "Change and verify KiCad projects through a spec-gated, ERC/DRC-verified pipeline.",
+      "category": "development",
+      "homepage": "https://docs.copperhead.sh/reference/mcp/"
+    }
+  ]
+}

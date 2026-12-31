@@ -142,7 +142,7 @@ copperhead capabilities [--json]     # offline run-protocol handshake: protocol,
 copperhead sync [--dry-run]          # verify the whole design state, resolve drift
 copperhead create --brief brief.md   # brief → full output package
 copperhead export bom --supplier jlcpcb   # supplier-ready ordering file from docs/BOM.md
-copperhead mcp                       # EXPERIMENTAL: serve the gated pipeline to MCP hosts over stdio
+copperhead mcp                       # serve the gated pipeline to MCP hosts over stdio (copperhead-run/1)
 ```
 
 Global flags: `--repo <path>` (default: cwd) and `--json` for machine-readable output. `--model` is available on `do`, `sync`, `create`, `skill run`, and `doctor`; `--interactive` only on `do` and `create`; `do` also takes `--dry-run`, `--max-turns`, and `--allow-dirty`.
@@ -194,15 +194,31 @@ copperhead export bom --supplier mouser --spares 15     # Mouser cart CSV, 15% s
 
 Nothing is a black box: decisions land in an append-only `docs/DECISIONS.md`, every run writes a human-readable summary next to its transcript, and a per-run `docs/CHANGELOG.md` narrates the design history.
 
-## MCP server (experimental)
+## MCP server and Claude Code
 
 Coding agents are already pointed at KiCad repos through generic file tools, which
 means a host agent can rewrite a `.kicad_sch` with no spec gate, no verification,
-and no rollback. `copperhead mcp` closes that: it serves the gated pipeline to any
-MCP host as five opaque, outcome-level tools — `copperhead_check`, `copperhead_do`,
-`copperhead_sync`, `copperhead_init`, `copperhead_doctor` — and nothing finer. There is no file-edit
-tool, no raw KiCad tool, and no partial-loop tool to reach around, so a host agent
-cannot skip spec-gating or verification by any sequence of calls.
+and no rollback. `copperhead mcp` closes that. It serves the gated pipeline to any
+MCP host as six opaque, outcome-level tools, and nothing finer:
+
+- `copperhead_check`, `copperhead_sync` and `copperhead_doctor` read only.
+- `copperhead_init` writes the docs scaffold.
+- `copperhead_do` and `copperhead_sync_resolve` change the project through the full
+  loop.
+
+There is no file-edit tool, no raw KiCad tool, and no partial-loop tool to reach
+around, so a host agent cannot skip spec-gating or verification by any sequence of
+calls.
+
+In Claude Code, install the plugin. It bundles the server and a skill that tells
+Claude when to use it:
+
+```text
+/plugin marketplace add copperheadhq/copperhead
+/plugin install copperhead@copperhead
+```
+
+For any other stdio MCP host:
 
 ```jsonc
 // .mcp.json
@@ -216,16 +232,25 @@ cannot skip spec-gating or verification by any sequence of calls.
 }
 ```
 
-> **The surface is experimental and unstable.** It declares a `0.` protocol major:
-> tool names, inputs, and result shapes may change in any release, and there is no
-> registry listing until the stabilization criteria are met. Host configuration for
-> Claude Code and generic stdio hosts, the companion skill, the Codex gap, and those
-> criteria are all in [`integrations/`](integrations/README.md).
+The surface is stable under the `copperhead-run/1` protocol:
 
-`copperhead_check`, `copperhead_init` and `copperhead_doctor` need no credential; `copperhead_do` and
-`copperhead_sync` with `resolve: true` refuse with a typed error naming the missing
-environment variable. The server opens no network transport of its own — stdio only,
-and LLM calls happen exactly where the CLI already makes them.
+- Tool names, input names and types, and the result envelope do not change within
+  it.
+- Every tool carries MCP annotations (read-only, destructive, open-world).
+- `copperhead capabilities --json` reports the same surface.
+- The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/)
+  as `io.github.copperheadhq/copperhead`.
+
+[MCP server and Claude](https://docs.copperhead.sh/reference/mcp/) covers install
+paths, Claude Desktop, the tool table, and the contract.
+[`integrations/`](integrations/README.md) has host notes and the Codex gap.
+
+`copperhead_check`, `copperhead_sync`, `copperhead_init` and `copperhead_doctor` need
+no credential. `copperhead_do` and `copperhead_sync_resolve` refuse with a typed error
+naming the missing environment variable. The server opens no network transport of
+its own: it uses stdio only, and LLM calls happen exactly where the CLI already makes
+them. Before 0.16, `copperhead_sync` took `resolve: true`; that call now returns a
+`validation` error naming `copperhead_sync_resolve`.
 
 ## What it is not
 
@@ -272,7 +297,7 @@ Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and 
 
 - [`AGENTS.md`](AGENTS.md): repository instructions loaded automatically by Codex and compatible coding agents; [`CLAUDE.md`](CLAUDE.md) provides the corresponding Claude Code guidance
 - [`src/`](src/): CLI ([`cli.ts`](src/cli.ts), [`commands/`](src/commands/)), the provider-agnostic agent loop ([`agent/`](src/agent/)), the `kicad-cli` wrapper and s-expression reader ([`kicad/`](src/kicad/)), the board routing engine behind one public API ([`routing-engine/`](src/routing-engine/)), and doc/constraint memory ([`memory/`](src/memory/))
-- [`integrations/`](integrations/README.md): MCP host configuration and the companion Claude Code skill
+- [`integrations/`](integrations/README.md): MCP host configuration; the Claude Code plugin is in [`plugins/copperhead/`](plugins/copperhead/README.md)
 - [`test/`](test/): offline suite plus [`fixtures/`](test/fixtures/), a tiny known-good KiCad project
 - [`openspec/specs/SPEC.md`](openspec/specs/SPEC.md): the full technical specification, including binary acceptance criteria
 - [`openspec/changes/build-copperhead-phase-1/`](openspec/changes/build-copperhead-phase-1/): the implementation plan with proposal, design decisions, capability specs, and task checklist
