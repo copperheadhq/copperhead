@@ -307,7 +307,7 @@ export function createMcpServer(opts: ServerOptions): McpServer {
         'that runs copperhead check before each commit. Idempotent, and refuses rather than overwriting docs ' +
         'a human has hand-edited.',
       inputSchema: {
-        path: z.string().optional().describe('where to look for KiCad files, relative to the repo root'),
+        path: z.string().optional().describe('search here for KiCad files again, replacing the configured ones; relative to the repo root'),
       },
       _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_init },
     },
