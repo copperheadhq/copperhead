@@ -262,7 +262,13 @@ copperhead [repl] ["<change request>"] [--model …] [--allow-dirty]
     resolve / create). An optional first request runs before the loop. Non-TTY
     without a request refuses and points at `copperhead do`. With no model
     configured anywhere, a TTY session offers an interactive picker (also
-    reachable later via /model). Session output mirrors to
+    reachable later via /model). `/model <id>` switches to a known id directly
+    (a picker choice, a `claude-*`, `gpt-*` or `chatgpt-*` id with a version
+    digit, an `o<digit>*` or `ft:` model, or a `codex:`, `claude-code:`, `cursor:` or `compat:` id) and refuses any other, keeping the
+    current model. `/check` does not report "all green" under an error-severity
+    legibility finding, which still does not gate the result. The startup banner
+    stays inside the terminal width, and the idle footer drops hints before it
+    cuts the quit key. Session output mirrors to
     `.copperhead/runs/repl-<ts>.log` with AC-4.1 redaction applied.
 
 copperhead demo [--tour] [--model …] [--dir <path>]
@@ -653,7 +659,7 @@ Format: Given / When / Then. "Fixture" = the open-telegraph repo (or the tiny te
 
 ### AC-8 · Run observability (change: record-run-metadata)
 
-- **AC-8.1 (metadata completeness)** The `run-start` event of any agent-loop run contains: copperhead version + install path, `kicad-cli`/Node/platform versions, model id + provider + selection source (`flag`/`env`/`config`/`openai-key`/`anthropic-key`), run id + ISO timestamp + command, interactive flag, the resolved config snapshot (`schematic`, `board`, `docs`, effective `maxTurns`, `maxRepairCycles`, `budgets`), git commit/branch/dirty + uncommitted count, pre-commit-hook presence, and open-constraint + prior-run counts. The pre-existing `request`/`model`/`provider` fields keep their names. Collection is LLM-free and network-free.
+- **AC-8.1 (metadata completeness)** The `run-start` event of any agent-loop run contains: copperhead version + install path, `kicad-cli`/Node/platform versions, model id + provider + selection source (`flag`/`env`/`config`/`openai-key`/`anthropic-key`/`picker`/`command`), run id + ISO timestamp + command, interactive flag, the resolved config snapshot (`schematic`, `board`, `docs`, effective `maxTurns`, `maxRepairCycles`, `budgets`), git commit/branch/dirty + uncommitted count, pre-commit-hook presence, and open-constraint + prior-run counts. The pre-existing `request`/`model`/`provider` fields keep their names. Collection is LLM-free and network-free.
 - **AC-8.2 (resolved, not raw)** `do "x" --max-turns 12` in a repo whose config says `maxTurns: 40` records turn budget **12**, and the selection source names the actual winner of flag > `COPPERHEAD_MODEL` > config > key-fallback. A repo with no schematic records `schematic: null` (key present).
 - **AC-8.3 (probe degradation)** A failing environment probe (e.g. git branch unavailable) yields `null` for that field only; all other fields populate and the run proceeds — a metadata failure never aborts or alters a run.
 - **AC-8.4 (three surfaces, one source)** `summary.md` contains an `## Environment` section whose values match the `run-start` event, and the CLI prints a header of ≤ 2 lines before the first turn showing at minimum: version, model + provider + selection source, stage `name (k/N)` when in a `create` pipeline, and turn budget.
