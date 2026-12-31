@@ -65,12 +65,22 @@ The loop SHALL catch failures of the final commit, roll back per the existing sn
 
 ### Requirement: Live progress output shows position against the turn budget and token usage
 
-During the loop the CLI SHALL surface, continuously, the current turn number, the turn budget, and cumulative token usage for the run so far (e.g. `turn 7/40 · 12.3k in / 4.1k out`), and SHALL keep tool-call results to one line each as today. In plain (non-interactive) mode this SHALL take the form of a `[turn k/N · <in> in / <out> out]` prefix on each turn's output.
+During the loop the CLI SHALL surface, continuously, the current turn number, the turn budget, and cumulative token usage for the run so far (e.g. `turn 7/40 · 12.3k in / 4.1k out`), and SHALL keep tool-call results to one line each, except a refused `finish`, which lists its reasons indented under its line. A `validate_change` with no proposal SHALL NOT be marked successful. In plain (non-interactive) mode this SHALL take the form of a `[turn k/N · <in> in / <out> out]` prefix on each turn's output.
 
 #### Scenario: Turn marker carries counter and cumulative tokens
 
 - **WHEN** a run in plain mode is on its 7th turn of a 40-turn budget having consumed 12,300 input and 4,100 output tokens so far
 - **THEN** the live output for that turn begins with a `[turn 7/40 · 12.3k in / 4.1k out]` marker
+
+#### Scenario: finish lists its reasons (AC-8.7)
+
+- **WHEN** `finish` is answered with `cannot finish yet`
+- **THEN** every reason is printed under the tool line, and the text sent to the model is unchanged
+
+#### Scenario: validate_change before a proposal (AC-8.7)
+
+- **WHEN** `validate_change` is called before `propose_change`
+- **THEN** the call is recorded as refused and its line carries no success mark
 
 ### Requirement: Output is interactive on a TTY and plain otherwise
 
