@@ -185,7 +185,10 @@ async function readConfig(file: string): Promise<string | null> {
     const there = (p: string) => lstat(p).then(() => true, () => false);
     const brokenDir = (await there(dir)) && !(await stat(dir).then((s) => s.isDirectory(), () => false));
     if (brokenDir || (await there(file))) {
-      throw new Error(`${brokenDir ? dir : file} cannot be read: a dangling symlink, or not a directory`, { cause: err });
+      throw new Error(
+        brokenDir ? `${dir} cannot be read: a dangling symlink, or not a directory` : `${file} is a dangling symlink`,
+        { cause: err },
+      );
     }
     return null;
   }

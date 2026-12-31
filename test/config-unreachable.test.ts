@@ -29,7 +29,7 @@ describe('loadConfig on a config that exists but cannot be reached', () => {
     const repo = await emptyRepo();
     await mkdir(path.join(repo, '.copperhead'));
     await symlink('nowhere', path.join(repo, '.copperhead', 'config.json'));
-    await expect(loadConfig(repo)).rejects.toThrow(`${path.join(repo, '.copperhead', 'config.json')} cannot be read`);
+    await expect(loadConfig(repo)).rejects.toThrow(`${path.join(repo, '.copperhead', 'config.json')} is a dangling symlink`);
   });
 
   it.runIf(posix)('refuses a dangling .copperhead symlink', async () => {
