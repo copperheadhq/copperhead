@@ -69,7 +69,7 @@ export async function checkDrift(repoRoot: string, docsDir: string, schematic: s
   const missing = (doc: string): DriftMismatch => ({
     doc,
     claim: 'documents the schematic',
-    actual: `${path.posix.join(docsDir, doc)} not found`,
+    actual: `${path.posix.join(docsDir, doc)} not found (run copperhead init to scaffold it)`,
   });
 
   const bomPath = path.join(repoRoot, docsDir, 'BOM.md');

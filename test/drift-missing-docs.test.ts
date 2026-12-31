@@ -4,6 +4,7 @@ import path from 'node:path';
 import { runInit } from '../src/memory/scaffold.js';
 import { runCheck } from '../src/commands/check.js';
 import { checkDrift } from '../src/memory/drift.js';
+import { STAGES } from '../src/commands/create.js';
 import { runExportBom } from '../src/commands/export.js';
 import { tempFixtureRepo } from './helpers.js';
 
@@ -26,7 +27,7 @@ describe('drift: a doc table that is not there', () => {
         await rm(path.join(repo, 'docs', doc));
         const drift = await checkDrift(repo, 'docs/', SCH);
         expect(drift).toHaveLength(1);
-        expect(drift[0]).toMatchObject({ doc, actual: `docs/${doc} not found` });
+        expect(drift[0]).toMatchObject({ doc, actual: `docs/${doc} not found (run copperhead init to scaffold it)` });
         expect((await runCheck(repo, () => {})).ok).toBe(false);
       }));
   }
@@ -50,7 +51,9 @@ describe('drift: a doc table that is not there', () => {
   it('reports both tables when the docs directory is mistyped', () =>
     withRepo(async (repo) => {
       const drift = await checkDrift(repo, 'dcos/', SCH);
-      expect(drift.map((m) => m.actual)).toEqual(['dcos/BOM.md not found', 'dcos/PINOUT.md not found']);
+      expect(drift.map((m) => m.actual)).toEqual(
+        ['BOM.md', 'PINOUT.md'].map((d) => `dcos/${d} not found (run copperhead init to scaffold it)`),
+      );
     }));
 
   it('does not stop export bom when only PINOUT.md is missing', () =>
@@ -59,4 +62,11 @@ describe('drift: a doc table that is not there', () => {
       const opts = { repoRoot: repo, supplier: 'digikey', boards: 1, spares: 10, includeUnverified: true } as const;
       await expect(runExportBom(opts)).resolves.toBeDefined();
     }));
+});
+
+describe('the create schematic stage', () => {
+  it('tells the agent to create PINOUT.md, which nothing else writes before it', () => {
+    const stage = STAGES.find((s) => s.name === 'schematic')!;
+    expect(stage.prompt('', 'docs/')).toContain('write docs/PINOUT.md (create it if absent)');
+  });
 });
