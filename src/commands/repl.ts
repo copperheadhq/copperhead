@@ -658,17 +658,18 @@ export async function runRepl(opts: ReplOptions): Promise<{ ok: boolean; turns: 
   // resize redraws until it is answered, then record it so a redraw keeps it.
   const { confirm, onBudgetExhausted } = opts;
   if (confirm) {
-    opts.confirm = (question) =>
+    // every argument is passed on: a caller may add one, such as the run's abort signal
+    opts.confirm = (...args) =>
       dock.holdResize(async () => {
-        const approved = await confirm(question);
-        remember(`${question} [y/N] ${approved ? 'y' : 'n'}`);
+        const approved = await confirm(...args);
+        remember(`${args[0]} [y/N] ${approved ? 'y' : 'n'}`);
         return approved;
       });
   }
   if (onBudgetExhausted) {
-    opts.onBudgetExhausted = (stats) =>
+    opts.onBudgetExhausted = (...args) =>
       dock.holdResize(async () => {
-        const extra = await onBudgetExhausted(stats);
+        const extra = await onBudgetExhausted(...args);
         remember(`turn budget question answered: ${extra > 0 ? `${extra} more turns` : 'stop'}`);
         return extra;
       });

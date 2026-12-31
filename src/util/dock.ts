@@ -77,7 +77,9 @@ export class TerminalDock {
    * activates the dock afresh.
    */
   reset(content: string[]): void {
-    const shown = content.flatMap((l) => wrapVisible(l, this.cols() - 1)).slice(-Math.max(1, this.rows() - 1));
+    const rows = Math.max(1, this.rows() - 1);
+    // every line takes at least one row, so only the last `rows` lines can show
+    const shown = content.slice(-rows).flatMap((l) => wrapVisible(l, this.cols() - 1)).slice(-rows);
     this.out.write(`${SYNC_ON}${REGION_RESET}\x1b[2J\x1b[H${shown.map((l) => `${l}\n`).join('')}${SYNC_OFF}`);
     this.dockH = 0;
     this.parked = false;

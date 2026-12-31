@@ -754,3 +754,39 @@ describe('runRepl', () => {
     void output; // keep stream alive for typing
   });
 });
+
+describe('the shell wraps the run questions', () => {
+  it('passes every argument on, so an abort signal reaches the question', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'copperhead-repl-ask-'));
+    try {
+      const { input, output } = fakeTty();
+      const confirm = vi.fn(async () => true);
+      const onBudgetExhausted = vi.fn(async () => 0);
+      const opts = {
+        repoRoot: repo,
+        model: 'gpt-5',
+        modelSource: 'flag' as const,
+        version: '0.7.0',
+        kicadCliVersion: '9.0.0',
+        renderer: plainRenderer(() => {}),
+        input,
+        output,
+        confirm,
+        onBudgetExhausted,
+        runRequest: vi.fn(async () => ({ outcome: 'success' as const })),
+      };
+      const done = runRepl(opts);
+      await new Promise((r) => setTimeout(r, 30));
+      input.write('/quit\n');
+      await done;
+
+      const signal = new AbortController().signal;
+      await (opts.confirm as (...a: unknown[]) => Promise<boolean>)('go?', signal);
+      await (opts.onBudgetExhausted as (...a: unknown[]) => Promise<number>)('stats', signal);
+      expect(confirm).toHaveBeenCalledWith('go?', signal);
+      expect(onBudgetExhausted).toHaveBeenCalledWith('stats', signal);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+});
