@@ -80,3 +80,15 @@ it('commits only the project when the project is a subfolder', async () => {
   const { stdout: status } = await execa('git', ['status', '--porcelain'], { cwd: top });
   expect(status).toContain('main.c');
 });
+
+it('leaves an edit the user staged outside the project out of the commit', async () => {
+  const repo = await project('hardware');
+  await writeFile(path.join(top, 'main.c'), 'int main(void);\n');
+  await execa('git', ['add', '--', 'main.c'], { cwd: top });
+  await writeFile(path.join(repo, 'docs', 'SPEC.md'), 'the spec\n');
+  await commitAll(repo, 'copperhead: test');
+  const { stdout } = await execa('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: top });
+  expect(stdout.split('\n').filter(Boolean).sort()).toEqual(['hardware/.gitignore', 'hardware/docs/SPEC.md']);
+  const { stdout: staged } = await execa('git', ['diff', '--cached', '--name-only'], { cwd: top });
+  expect(staged).toBe('main.c');
+});

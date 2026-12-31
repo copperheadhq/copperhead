@@ -503,7 +503,8 @@ export async function commitAll(repo: string, message: string): Promise<string> 
   // only the project: changedFiles, which callers check first, lists only its files
   await git(repo, ['add', '-A', '--', '.']);
   if (keepOut.length) await git(repo, ['reset', '-q', '--', ...keepOut]);
-  await git(repo, ['commit', '-m', message]);
+  // the pathspec keeps out what the user staged elsewhere in the repo, and leaves it staged
+  await git(repo, ['commit', '-m', message, '--', '.']);
   return git(repo, ['rev-parse', 'HEAD']);
 }
 
