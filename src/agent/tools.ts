@@ -1,8 +1,10 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { CatalogEntry, CatalogSkill } from '../capabilities/index.js';
 import { corruptionError } from '../capabilities/helpers.js';
 import { flatten, failResult, seal, unavailable, type ToolResult } from './envelope.js';
 import { registry } from './registry.js';
 import { withRetry, isRateLimit } from '../util/retry.js';
+import { abortable } from '../util/interrupt.js';
 import { MAX_TURN_TIMEOUTS, TurnTimeoutError, withWatchdog } from './recovery.js';
 import type { RunContext } from './context.js';
 import type { Msg, Provider, Turn } from './types.js';
@@ -20,6 +22,8 @@ export interface DispatchOpts {
   provider?: Provider;
   /** Skill sub-run: only these names may dispatch (never `finish`). */
   only?: ReadonlySet<string>;
+  /** Aborts when the run is interrupted: a skill sub-run then stops. */
+  signal?: AbortSignal;
 }
 
 export async function dispatchToolResult(
@@ -34,7 +38,13 @@ export async function dispatchToolResult(
   try {
     if (entry.kind === 'skill') {
       if (!opts.provider) return failResult('validation', `skill "${name}" requires a provider`, 'diagnostic');
-      return await runSkillSubRun({ ctx, skill: entry, args, provider: opts.provider });
+      return await runSkillSubRun({
+        ctx,
+        skill: entry,
+        args,
+        provider: opts.provider,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      });
     }
     // Unified retry policy (design D10): a thrown 429 backs off through the
     // same withRetry/isRateLimit pair the provider path uses. Typed envelope
@@ -60,8 +70,9 @@ export async function runSkillSubRun(opts: {
   skill: CatalogSkill;
   args: Record<string, unknown>;
   provider: Provider;
+  signal?: AbortSignal;
 }): Promise<ToolResult> {
-  const { ctx, skill, args, provider } = opts;
+  const { ctx, skill, args, provider, signal } = opts;
   const savedFinish = ctx.finishRequest;
   const savedReadOnly = ctx.readOnly;
   const only = new Set(skill.tools.filter((n) => n !== 'finish'));
@@ -79,7 +90,7 @@ export async function runSkillSubRun(opts: {
 
   try {
     for (let turn = 0; turn < (skill.maxTurns ?? 8); turn++) {
-      if (await skill.isComplete(ctx, args)) break;
+      if (signal?.aborted || (await skill.isComplete(ctx, args))) break;
       const tools = registry.list(ctx).filter((e) => e.kind === 'tool' && only.has(e.name)).map((e) => e.schema);
       let res: Turn;
       let timeoutRetries = 0;
@@ -87,17 +98,26 @@ export async function runSkillSubRun(opts: {
         try {
           // The main loop's watchdog: streamed progress restarts the idle
           // deadline, and turnMaxMs caps a turn that keeps streaming.
-          res = await withRetry(
+          const reply = withRetry(
             () =>
-              withWatchdog((activity) => provider.chat(messages, tools, { onStream: () => activity() }), {
-                idleMs: ctx.config.turnTimeoutMs,
-                maxMs: ctx.config.turnMaxMs,
-                onTimeout: () => provider.close?.(),
-              }),
-            { isRetryable: isRateLimit, baseMs: 250 },
+              withWatchdog(
+                (activity) => provider.chat(messages, tools, { ...(signal ? { signal } : {}), onStream: () => activity() }),
+                { idleMs: ctx.config.turnTimeoutMs, maxMs: ctx.config.turnMaxMs, onTimeout: () => provider.close?.() },
+              ),
+            {
+              isRetryable: isRateLimit,
+              baseMs: 250,
+              sleep: (ms) => delay(ms, undefined, signal ? { signal } : {}),
+            },
           );
+          res = await abortable(reply, signal);
           break;
         } catch (err) {
+          if (signal?.aborted) {
+            // Stop a subprocess provider before the rollback touches the tree.
+            await provider.close?.().catch(() => {});
+            throw err;
+          }
           // Only a hung turn retries: one stopped at the hard cap is too large,
           // and resending it would only run into the cap again.
           if (err instanceof TurnTimeoutError && err.kind === 'idle' && timeoutRetries++ < MAX_TURN_TIMEOUTS) {
@@ -124,6 +144,7 @@ export async function runSkillSubRun(opts: {
         continue;
       }
       for (const call of res.toolCalls) {
+        if (signal?.aborted) break;
         const envelope = await dispatchToolResult(ctx, call.name, call.args, { only });
         results.push({ name: call.name, result: envelope });
         const flat = flatten(envelope);

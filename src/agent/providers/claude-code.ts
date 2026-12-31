@@ -148,8 +148,9 @@ export class ClaudeCodeProvider implements Provider {
   // honored: this provider streams, so it reports cumulative streamed-text length
   // as blocks arrive, which the loop turns into a liveness heartbeat (5.1).
   async chat(messages: Msg[], tools: ToolSchema[], opts: ChatOpts = {}): Promise<Turn> {
-    const query = await this.resolveQuery();
     const generation = this.generation;
+    const query = await this.resolveQuery();
+    this.assertLaunchable(generation, opts.signal);
 
     const system = messages
       .filter((m) => m.role === 'system')
@@ -164,6 +165,7 @@ export class ClaudeCodeProvider implements Provider {
     const prompt = resume ? renderDelta(messages, this.sentCount) : renderConversation(messages);
     const catalog = new Set(tools.map((t) => t.name));
     const cwd = await this.ensureCwd();
+    this.assertLaunchable(generation, opts.signal);
 
     let text: string | null = null;
     let inputTokens = 0;
@@ -335,6 +337,13 @@ export class ClaudeCodeProvider implements Provider {
     const now = new Date();
     await utimes(cwd, now, now).catch(() => {});
     return cwd;
+  }
+
+  /** close() or an abort during setup finds no subprocess to stop, so none may start after it. */
+  private assertLaunchable(generation: number, signal?: AbortSignal): void {
+    if (generation !== this.generation || signal?.aborted) {
+      throw new Error('claude-code: turn cancelled before launch');
+    }
   }
 
   private async resolveQuery(): Promise<QueryLike> {
