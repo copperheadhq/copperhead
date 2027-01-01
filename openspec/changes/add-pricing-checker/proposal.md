@@ -6,7 +6,7 @@
 
 This change asks for a parts budget at the start, steers part selection toward it, and estimates the finished BOM while parts can still be swapped cheaply. The budget is a target. Copperhead tries to meet it and says plainly when it did not, but it never stops a run over cost and never gives up a rating, a requirement or a verified part number to save money.
 
-One website's price is not an answer either. The same part costs different amounts at different sellers and quantities, and a single figure hides that. So the estimate is a range across several websites, using the web check of [#653](https://github.com/copperheadhq/copperhead/pull/653) to find the pages. No supplier key is needed to start.
+One website's price is not an answer either. The same part costs different amounts at different sellers and quantities, and a single figure hides that. So the estimate is a range across several websites, using the web check of [#653](https://github.com/copperheadhq/copperhead/pull/653) to find the pages. No supplier key is needed to start, but a dependable range needs an aggregator's key.
 
 This builds on the costing plan in [#696](https://github.com/copperheadhq/copperhead/pull/696) and the discussion on [#585](https://github.com/copperheadhq/copperhead/pull/585#issuecomment-7797932344). The order calculation, the worked examples and the standalone use are that plan's. It is proposed as the one plan for the feature. [design.md](design.md#relation-to-696) lists what is kept and what differs.
 
@@ -15,7 +15,7 @@ This builds on the costing plan in [#696](https://github.com/copperheadhq/copper
 - **`create` asks for a budget first.** In a terminal it asks for a target parts cost per board, the number of boards, and whether to look up prices on the web, before stage 1. Enter skips it. `--budget`, `--boards`, `--web-prices` and `--no-budget` answer without a prompt, and a run with no terminal never waits for one. A resumed run does not ask again.
 - **The target is soft, by construction.** It is stored as `costTarget` in the config, never in `budgets` and never in the constraint registry. The agent sees it in its own prompt section with a fixed order of priorities, in which cost comes last.
 - **Prices from several websites.** A model with web search finds product pages for the exact part at different sellers. It returns links only. Code downloads each page, proves it is about that part, and reads the price breaks itself. Seller and aggregator APIs add more sellers when their keys are set.
-- **A range, not one price.** Each line and the whole BOM get a low, a typical and a high cost, with the number of sellers behind them. Reel-only offers, outliers and brokers are listed but do not stretch the range. One seller is shown as one seller, never as a range.
+- **A range, not one price.** Each line and the whole BOM get a low, a typical and a high cost, with the number of sellers behind them. Reel-only offers, outliers, brokers and copied price lists are listed but do not stretch the range. One seller is shown as one seller, never as a range.
 - **Other currencies are converted** at a dated public reference rate, because many sites answer in the visitor's currency.
 - **A cost check after part selection**, before any schematic exists. The typical total is compared with the target: `within`, `likely`, `near`, `over` or `unknown`, with every unpriced line named.
 - **One bounded cost revision when the estimate is over.** The agent gets the lines that cost the most and one attempt to lower them. Code accepts the result only if every requirement still holds and the typical total went down. Otherwise the original selection stays. Either way the run continues.
@@ -24,7 +24,9 @@ This builds on the costing plan in [#696](https://github.com/copperheadhq/copper
 
 ### What the web can and cannot give
 
-Measured on 17 pages from 16 sites: of nine large distributors, only LCSC could be read by a program. The others refused or showed no price. The sites that do show many sellers, Findchips and Octopart, restrict automated access in their terms. So without any key many parts will have one seller, and a dependable range needs an aggregator's API. The design says how both work, and task 0.3 measures it on 20 parts before anything else is built.
+A field trial ran the finder of #653 on 20 real parts. With the first instructions, 5 parts got two or more sellers. With instructions that skip sites known to refuse, 9 did, not counting copied price lists and sellers with large minimum orders. No other large distributor than LCSC gave a price, and nearly all refused every page. LCSC was read for 18 parts and was the only usable seller for 7. The sites that do show many sellers, Findchips and Octopart, restrict automated access in their terms.
+
+That is below the mark set for the trial, which was half of the parts. So the aggregator's API is built before prices from websites. Without a key, the estimate is mostly a single-seller one and says so. [design.md](design.md#field-trial-on-20-parts) has the results.
 
 ## Capabilities
 

@@ -18,6 +18,17 @@ For each distinct part the system SHALL look for prices at several sellers, from
 - **WHEN** the report is printed
 - **THEN** the line shows one figure marked as 1 seller, and `--sources` lists why each other site gave nothing
 
+#### Scenario: The finder leaves LCSC out
+
+- **GIVEN** a part whose manifest entry has an LCSC number
+- **WHEN** its prices are looked up on the web
+- **THEN** the LCSC page is downloaded directly, whether or not the finder names it
+
+#### Scenario: A site known to refuse
+
+- **WHEN** the finder proposes a page on a site listed as refusing, or on a marketplace
+- **THEN** it is not downloaded, and it is listed as `known-to-refuse` or `marketplace`
+
 #### Scenario: The search limit is reached
 
 - **GIVEN** 40 distinct parts and a limit of 25 searches
@@ -54,6 +65,24 @@ A page price SHALL be used only if the page is about exactly this part number an
 - **GIVEN** a page for `USB4105-GF-A-060`
 - **WHEN** prices for `USB4105-GF-A` are read
 - **THEN** the page gives no offer, with the reason `not-this-part`
+
+#### Scenario: Two products with one part number
+
+- **GIVEN** an LCSC page for `AO3400A` that also lists another product code with the part number `AO3400A`
+- **WHEN** it is read
+- **THEN** only the price list under the page's own product code is used
+
+#### Scenario: Prices that are not an offer
+
+- **GIVEN** a page whose table says $0.24 for 1 and $0.00 for 25 and is marked for reference only
+- **WHEN** it is read
+- **THEN** no row of it is used, and the reason is `not-an-offer`
+
+#### Scenario: A minimum above the first price break
+
+- **GIVEN** a page with a price from 1 piece that states a minimum and a step of 100
+- **WHEN** a need of 10 is priced
+- **THEN** the order is for 100 pieces
 
 #### Scenario: A site changes its layout
 
@@ -92,7 +121,7 @@ For each seller the calculator SHALL choose the lowest total cost over every pri
 
 ### Requirement: The range is not distorted
 
-Each seller SHALL count once per line, however many pages or aggregators show it. Reel-only offers that cost more than a smaller order, costs more than three times or less than a third of the median of three or more sellers, and brokers where another seller exists SHALL be listed and left out of the range. The typical cost SHALL be the median.
+Each seller SHALL count once per line, however many pages or aggregators show it. Two shops with the same quantity steps and prices in one constant proportion SHALL count as one seller. Reel-only offers that cost more than a smaller order, costs more than three times or less than a third of the median of three or more sellers, and brokers where another seller exists SHALL be listed and left out of the range. The typical cost SHALL be the median.
 
 #### Scenario: Three sellers
 
@@ -111,6 +140,12 @@ Each seller SHALL count once per line, however many pages or aggregators show it
 - **GIVEN** one seller found on its own page and through an aggregator
 - **WHEN** the range is made
 - **THEN** it counts as one seller, and its own page is used
+
+#### Scenario: A copied price list
+
+- **GIVEN** two shops with the same six quantity steps, one 13% below the other at every step
+- **WHEN** the range is made
+- **THEN** they count as one seller, and the other is listed as `copied-list`
 
 ### Requirement: The BOM range says what it means
 

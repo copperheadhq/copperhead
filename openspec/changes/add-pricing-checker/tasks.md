@@ -6,7 +6,7 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 
 - [ ] 0.1 Agree with #696's author and reviewers that this is the one plan for the feature, and settle the open questions in design.md
 - [ ] 0.2 Read the terms of each source (shop sites the finder returns often, Supplyframe, Octopart and Nexar, DigiKey, LCSC, TME, Farnell): automated reading, storing, committing, showing to a hosted model. Write the answers into design D6 and D11 before coding against a source
-- [ ] 0.3 Field trial with the finder of #653 and a throwaway reader: 20 real parts across ICs, connectors, passives and discretes. Record the sellers readable per part, the reasons for the rest, and the time and searches used. If fewer than half of the parts get two or more sellers, build 5.4 before group 4
+- [x] 0.3 Field trial with the finder of #653 and a throwaway reader: 20 real parts across ICs, connectors, passives and discretes. Result in design.md: 5 parts with two or more usable sellers, 9 with better instructions. That is fewer than half, so the aggregator API (group 4) comes before prices from websites (group 5)
 
 ## 1. Calculator and range (design D4, D8, D9; starts from #696's first slice; needs `main` only)
 
@@ -20,7 +20,7 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 ## 2. The question and the soft target (design D1 to D3; needs `main` only)
 
 - [ ] 2.1 `src/costing/target.ts` and `src/config.ts`: read, validate and write `costTarget`, including a skip
-- [ ] 2.2 `create --budget`, `--boards`, `--web-prices`, `--no-budget`, and the terminal questions with the brief's amount as a suggestion. The web question ships with group 4
+- [ ] 2.2 `create --budget`, `--boards`, `--web-prices`, `--no-budget`, and the terminal questions with the brief's amount as a suggestion. The web question ships with group 5
 - [ ] 2.3 Hold the target in memory and write it again after a rollback; test a stage 1 failure followed by a retry
 - [ ] 2.4 The soft-target prompt section and the stage 1 instruction; test that prompts and tools are byte-identical without a target
 - [ ] 2.5 `record_constraint` refuses cost and price keys during `create`, and `finish` rejects a refusal whose only blockers are about cost; test that AC-3.4 still holds with a target set
@@ -34,36 +34,40 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 - [ ] 3.4 Tests: omitted connector, `dnp`, `noPart`, off-board, unverified and conflicting parts; exit codes; an empty directory; order files byte-identical
 - [ ] 3.5 Document the command, the config key and the offers file format
 
-## 4. Prices from websites (design D6 to D8, D11; needs #653, 0.2 and 0.3)
+## 4. Prices from an aggregator API (design D6, D11; needs group 3, 0.2, and an answer to open question 2)
 
-- [ ] 4.1 The price finder: #653's session with the price instructions, distinct sellers, known pages first, priority order, `--price-limit`, three at once
-- [ ] 4.2 `src/research/web/price-page.ts`: structured data with quantities, price tables, the refusals of design D7, proof and replay
-- [ ] 4.3 The LCSC site reader, with a test that an unknown shape gives no price
-- [ ] 4.4 Findchips and Octopart on the built-in denylist, with the reason
-- [ ] 4.5 `src/research/rates.ts` and its `net.ts` profile with one fixed host
-- [ ] 4.6 `parts cost --web` and `--offline`; the web question of `create`, naming the provider
-- [ ] 4.7 Tests on made-up pages: near-miss part numbers, price with no quantity, prose price, two lists, tax included, bare `$`, reel-only, 403, robots refusal; a page that gives the finder instructions; byte-identical replay
-- [ ] 4.8 Extend the import-graph test of #653 to the new modules
+- [ ] 4.1 Source permissions, and the full and shareable estimates; test that a restricted source leaves no price in prompts, transcripts or tracked files
+- [ ] 4.2 The aggregator adapter (Nexar, if 0.2 allows it), with a cache that deletes itself after 24 hours and a count of matched parts left
+- [ ] 4.3 `parts cost --refresh`, sharing quotas with `parts verify`
 
-## 5. Prices from APIs (design D6, D11; needs 0.2, and #585's source modules for 5.2 and 5.3)
+## 5. Prices from websites (design D6 to D8, D11; needs group 3, #653 and 0.2)
 
-- [ ] 5.1 Source permissions, and the full and shareable estimates; test that a restricted source leaves no price in prompts, transcripts or tracked files
-- [ ] 5.2 `lcsc` and `jlcpcb` responses to offers
-- [ ] 5.3 `digikey` responses to offers
-- [ ] 5.4 The aggregator adapter (Nexar, if 0.2 allows it), with a cache that deletes itself after 24 hours and a count of matched parts left
-- [ ] 5.5 `parts cost --refresh`, sharing quotas with `parts verify`
+- [ ] 5.1 The price finder: #653's session with the price instructions, distinct sellers, known pages first, LCSC always asked for, the list of sites not worth asking, priority order, `--price-limit`, three at once
+- [ ] 5.2 `src/research/web/price-page.ts`: structured data with quantities, price tables, stated minimums and steps, the refusals of design D7, proof and replay
+- [ ] 5.3 The LCSC site reader, reading only the list under the page's own product code, with a test that an unknown shape gives no price
+- [ ] 5.4 Findchips and Octopart on the built-in denylist, with the reason
+- [ ] 5.5 `src/research/rates.ts` and its `net.ts` profile with one fixed host
+- [ ] 5.6 `parts cost --web` and `--offline`; the web question of `create`, naming the provider
+- [ ] 5.7 Tests on made-up pages: near-miss part numbers, price with no quantity, prose price, two lists, tax included, bare `$`, reel-only, 403, robots refusal, reference-only prices, a zero price, a line total that does not match, another distributor's list, a minimum above the first price break, a second product with the same part number; a page that gives the finder instructions; byte-identical replay
+- [ ] 5.8 Extend the import-graph test of #653 to the new modules
+- [ ] 5.9 `copied-list` in `src/costing/sellers.ts`: two shops with one price list count as one seller
 
-## 6. Cost check and revision (design D10, D12; needs groups 2 to 4)
+## 6. Prices from seller APIs (design D6, D11; needs 4.1 and #585's source modules)
 
-- [ ] 6.1 Run the check between part selection and the schematic scaffold; print the report and write the DECISIONS.md entry
-- [ ] 6.2 `estimate_cost`, a read-only tool present only when there is a source the model may see
-- [ ] 6.3 The revision run and its acceptance check in `finish`, with prices looked up for the new parts
-- [ ] 6.4 Approval of a revision under `--interactive`, the result cache for resume, and the question when a run is still over
-- [ ] 6.5 Tests with a scripted provider and finder: accepted swap, lower rating, unlisted IC, changed refs, higher total, fewer sellers, out of turns, every site down, no terminal, resume, swap declined
+- [ ] 6.1 `lcsc` and `jlcpcb` responses to offers
+- [ ] 6.2 `digikey` responses to offers
 
-## 7. Prove it
+## 7. Cost check and revision (design D10, D12; needs groups 2 to 5)
 
-- [ ] 7.1 Update the create walkthrough, the CLI reference and the configuration reference, including that the target is committed and that web prices send part numbers to the model provider
-- [ ] 7.2 Manual run in the create sandbox: skip, met, missed, one seller only and no source, with screenshots that use made-up prices
-- [ ] 7.3 Repeat the trial of 0.3 with the finished code, and record the result in design.md
-- [ ] 7.4 Live evaluation: the same three briefs with and without a target; compare cost, requirement violations and completed stages
+- [ ] 7.1 Run the check between part selection and the schematic scaffold; print the report and write the DECISIONS.md entry
+- [ ] 7.2 `estimate_cost`, a read-only tool present only when there is a source the model may see
+- [ ] 7.3 The revision run and its acceptance check in `finish`, with prices looked up for the new parts
+- [ ] 7.4 Approval of a revision under `--interactive`, the result cache for resume, and the question when a run is still over
+- [ ] 7.5 Tests with a scripted provider and finder: accepted swap, lower rating, unlisted IC, changed refs, higher total, fewer sellers, out of turns, every site down, no terminal, resume, swap declined
+
+## 8. Prove it
+
+- [ ] 8.1 Update the create walkthrough, the CLI reference and the configuration reference, including that the target is committed and that web prices send part numbers to the model provider
+- [ ] 8.2 Manual run in the create sandbox: skip, met, missed, one seller only and no source, with screenshots that use made-up prices
+- [ ] 8.3 Repeat the trial of 0.3 with the finished code and copperhead's own user agent, and record the result in design.md
+- [ ] 8.4 Live evaluation: the same three briefs with and without a target; compare cost, requirement violations and completed stages

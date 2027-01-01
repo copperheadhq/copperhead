@@ -36,6 +36,42 @@ What follows from it:
 4. **Prices come in local currency.** Findchips, Octopart and Lion Circuits answered in the visitor's currency, not USD. Refusing other currencies would throw away most web prices (D8).
 5. **Neighbouring parts are everywhere.** Searches for one part returned pages for `ATMEGA328PB-AU`, `USB4105-GF-A-060` and `-120`. The part number must match exactly.
 
+### Field trial on 20 parts
+
+Run on 2027-01-01 for task 0.3: 6 ICs and modules, 4 connectors, 5 passives and 5 discretes, with the real finder and page download of #653 at `91ca1bb`, the price instructions of D6, and a throwaway price reader. Every part was searched twice. Run A used the instructions as first drafted. Run B also named 12 distributors that were expected to refuse, and told the finder to look elsewhere.
+
+| Measure | Run A | Run B |
+| --- | ---: | ---: |
+| Parts with two or more sellers, as the throwaway reader read them | 4 | 8 |
+| The same, with the pages read by hand (the best a reader could do) | 5 | 12 |
+| The same, by hand, without copies of another seller and sellers whose smallest order is over 100 pieces | 5 | 9 |
+| Pages proposed | 136 | 95 |
+| Pages refused with 403 | 97 | 39 |
+| Searches, all parts | 64 | 91 |
+| Pages opened by the finder, all parts | 6 | 98 |
+| Time to find pages for one part, median and longest | 16 s, 115 s | 44 s, 110 s |
+
+**Fewer than half of the parts got two or more usable sellers, so the aggregator API (task group 4) is built before prices from websites (group 5).** Run B passes the mark of 10 only if copies and large minimum orders are counted.
+
+- **LCSC was read for 18 of 20 parts**, and was the only usable seller for 7. PCBX gave prices for 4 parts, and every other site for one or two.
+- **DigiKey, Mouser, Arrow, Newark, Farnell, TME, RS and Future refused every page.** Most smaller shops did too. Other pages opened as a bot check or as an empty shell. No page was refused by `robots.txt`.
+- **One part had no usable seller**: the terminal block `1935161`.
+- **Two sellers do not make a useful range.** Over both runs, 11 parts had two or more independent sellers. After the rules of D9, the highest cost was within three times the lowest for 5 of them at 10 pieces, and for 7 at 100. The widest was a 4.7 kΩ resistor: $0.36 at one seller and $16.00 at the other, each for an order of 100 pieces.
+
+The pages also held traps that the rules now cover:
+
+| Seen | Rule |
+| --- | --- |
+| The finder left LCSC out for two parts that LCSC sells | LCSC is always asked for (D6) |
+| Most of run A went to sites that refuse | Sites known to refuse are not proposed (D6) |
+| LCSC's `AO3400A` page also lists another product code with the same part number, at less than half the price | Only the list under the page's own product code is read (D7) |
+| Hotenda shows $0.24 for 1 and $0.00 for 25, marked "for reference only". The throwaway reader accepted part of it | The whole table is refused (D7) |
+| OMO Electronic shows its own prices, and below them a "market price" list with DigiKey's stock numbers | A list that belongs to another seller is not an offer (D7) |
+| Concentric Silicon lists a price from 1, with a minimum and steps of 100 | The stated minimum wins over the table (D7) |
+| HS Electronik lists `MMBT3904LT1G` at LCSC's exact six quantity steps, each about 13% lower | A copied price list does not add a seller (D9) |
+
+Limits of the trial: one day, one location, one model (the login's default, Claude Sonnet 5). Pages were downloaded under a generic user agent, not copperhead's own, so some sites may answer copperhead differently. Findchips and Octopart were left out because of their terms. Task 8.3 repeats it with the finished code.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -179,27 +215,35 @@ The quantity is `orderQuantity`, the rule `export bom` uses for distributors, wi
 
 | Source | Key needed | Gives | State |
 | --- | --- | --- | --- |
-| Shop product pages, found by web search | No: uses the configured model provider | The sellers whose pages can be read | Built on #653, with the price reader of D7 |
-| Aggregator API (Nexar, which carries Octopart data) | Yes: the free plan covers 100 matched parts | Many sellers in one call | New adapter; terms checked first (task 0.2) |
+| Aggregator API (Nexar, which carries Octopart data) | Yes: the free plan covers 100 matched parts | Many sellers in one call | New adapter, built first; terms checked before that (task 0.2) |
+| Shop product pages, found by web search | No: uses the configured model provider | The sellers whose pages can be read: often only LCSC | Built on #653, with the price reader of D7 |
 | Seller APIs (DigiKey, LCSC, JLCPCB) | Yes | One seller each | Shares the source modules of add-part-verification |
 | Other seller APIs (TME, Farnell) | Yes | One seller each | Candidates: their terms have not been read |
 | Supplied offers file | No | Whatever the user has | D15 |
 
 *Finding pages.* For each distinct part, a price finder runs in the same isolated session as #653's finder, and returns only `{"pages": [...]}`. Its instructions differ: product pages for exactly this part number, each at a **different seller**, where a price is shown, five to eight of them. It is told the part number, the maker and known supplier numbers. It is never told the quantity, the budget or any price seen so far, so it has nothing to steer toward. Product pages already in the verification record are downloaded first, and the finder runs only if fewer than three sellers came from them.
 
+*LCSC is always asked for.* It is the one large distributor that can be read, and the finder still left it out for two parts of the trial. When the manifest has the part's LCSC number, its page is downloaded directly, with no search. Otherwise the finder's instructions ask for the LCSC page by name, and if none comes back the line says `lcsc-not-found`.
+
+*Sites not worth asking.* The finder's instructions name the sites that cannot give a price, so it does not spend its eight pages on them: the distributors that refused every page in the trial, and the marketplaces Amazon, eBay and Walmart, where a listing is a pack from an unknown seller. The list is in `sellers.ts`, and a proposed page on it is not downloaded (`known-to-refuse` or `marketplace`). It saves requests and is not a verdict on terms, so it is kept apart from the denylist. An entry for a refusal comes off when a check with copperhead's own user agent shows that the site can be read.
+
 *Which sites.* `net.ts` decides, as for the web check: HTTPS, public addresses, `robots.txt`, the built-in and configured denylists, one request a second per host, an honest user agent, no second try after a 403. Findchips and Octopart pages join the denylist because of their terms. They come off only with written permission.
 
 *Cost of looking.* One search session per distinct part is the expensive step. Parts are looked up in order of likely cost: ICs and modules, then connectors and electromechanical parts, then the rest, with larger quantities first. `--price-limit` caps the sessions in one run (default 25, as `--web-limit`). Up to three run at once. What a run does not reach is listed as `not-looked-up`, and the next run continues from there. Pages and responses under 24 hours old are reused.
 
-*What to expect.* With no key, many lines will have one seller or none. The report says so on each line and names the keys that would add sellers. Task 0.3 measures this on 20 real parts before the rest is built.
+*What to expect.* With no key, more than half of the lines will have one seller or none, as the field trial showed. So without an aggregator key the report calls itself a single-seller estimate wherever that is what it is, says so on each line, and names the keys that would add sellers.
 
 **D7. Reading a price from a page.** The page must first pass #653's identity proof: it names this exact part number under the MPN key. Then the price reader looks for offers, in this order, and the first kind that gives one is used:
 
 1. *Structured data with quantities.* JSON-LD `Offer` entries whose price states the quantity it starts at (`eligibleQuantity`), on a `Product` whose `mpn` or `sku` is this part.
 2. *A price table.* Rows pairing a quantity with a unit price, inside the part of the page that #653's row rules assign to this part.
-3. *A site reader.* A small, versioned reader for one site whose prices sit in page data. LCSC is the only one at first, because it is the one large distributor that could be read. Add-part-verification rejects scrapers for many sites as fragile, and that still holds: a site reader is added only where a measurement shows it is worth it, and if the page changes, the result is no price.
+3. *A site reader.* A small, versioned reader for one site whose prices sit in page data. LCSC is the only one at first, because it is the one large distributor that could be read. Add-part-verification rejects scrapers for many sites as fragile, and that still holds: a site reader is added only where a measurement shows it is worth it, and if the page changes, the result is no price. An LCSC page also carries the price lists of related products, some with the same part number. Only the list under the product code in the page's own address is read.
 
 What is never used: a single price with no quantity, prose (a "frequently asked" block), a price under "similar products", a price range, or any number the model wrote. Two different price lists for the same part, packaging and currency on one page give `ambiguous`.
+
+A whole table is refused, not only its bad rows, when the page calls its prices reference prices, when a unit price is zero, or when a stated line total does not match the quantity times the unit price within rounding (`not-an-offer`). A list that the page attributes to other sellers or to "the market", or that carries another distributor's stock numbers, is not this seller's offer either.
+
+A stated minimum or order step is part of the offer, and it wins over a table that starts lower.
 
 Each offer keeps its proof: the URL, the text or data path it was read from, the reader's name and version, and the hash of the stored page. `--offline` reads the same bytes again and gives the same offers, with no model and no network.
 
@@ -209,7 +253,7 @@ A price that says it includes tax is left out, with the reason `tax-included`. A
 
 **D9. The range.** For each line:
 
-1. *One price per seller.* Offers are grouped by seller, not by page. The same seller found twice (two URLs, or directly and through an aggregator) counts once; the seller's own page or API wins, then the newest. Each seller gives the cost of its cheapest order that covers the need.
+1. *One price per seller.* Offers are grouped by seller, not by page. The same seller found twice (two URLs, or directly and through an aggregator) counts once; the seller's own page or API wins, then the newest. Two shops whose price lists have the same three or more quantity steps, with unit prices in the same proportion at every step (within 2%), count as one seller, listed as `copied-list`: one is reselling from the other's list. The one marked `distributor` stays, or else the cheaper one. Each seller gives the cost of its cheapest order that covers the need.
 2. *Bulk-only offers are set aside.* If an offer makes you buy more than twice the need, and costs more than a seller who does not, it is listed as `bulk-only`. Otherwise a full reel would set the top of the range for a 50-piece need.
 3. *Outliers are set aside.* With three or more sellers, a cost above three times the median, or below a third of it, is listed as an `outlier`. This catches a price per pack read as a price per piece.
 4. *Brokers are shown apart.* `sellers.ts` marks each seller as `distributor`, `broker` or `unknown`. Only distributors and unknown sellers form the range when there is at least one; brokers are listed below it, because a very low broker price often means old or unverified stock.
@@ -403,9 +447,11 @@ This change takes in #696's architecture and is proposed as the one plan for the
 
 ## Risks / Trade-offs
 
-- **The model treats the target as a hard limit anyway**, and picks a weaker part. Ratings, requirements and verification are checked by the same code as today, and the live evaluation (task 6.3) compares runs with and without a target.
+- **The model treats the target as a hard limit anyway**, and picks a weaker part. Ratings, requirements and verification are checked by the same code as today, and the live evaluation (task 8.4) compares runs with and without a target.
 - **A cheaper part is worse in a way no spec states**, such as quality or lifetime. Every swap is listed in the report and in DECISIONS.md, new parts stay marked UNVERIFIED, and ICs, modules and transistors change only to a listed alternate.
-- **With no key, few sellers can be read.** This is the main risk. In the measurement above, one large distributor out of nine could be read. Task 0.3 repeats it on 20 parts with the real finder. If fewer than half get two or more sellers, the keyless mode is presented as a single-seller estimate and the aggregator API comes first.
+- **With no key, few sellers can be read.** This is the main risk. In the field trial 5 of 20 parts got two or more sellers with the first instructions, and 9 with better ones. So the aggregator API comes first, and the keyless mode is presented as a single-seller estimate.
+- **The aggregator's prices cannot steer the model.** Nexar data is restricted (D11), so the cost revision and `estimate_cost` still rest on web pages and LCSC, often one seller per line. The user sees the better range in the terminal. The revision works from the thinner one, or does not run when that one is `unknown`.
+- **Two sellers can be far apart.** The outlier rule needs three. With two, the typical cost is a midpoint that may match neither (open question 7).
 - **Sites change, and some will object.** A changed page gives no price, not a wrong one. A site that asks is added to the denylist. Terms are checked per site, not only `robots.txt`.
 - **Web search costs money and time**, one session per distinct part. Price order, the limit, reuse for 24 hours and reading known pages first keep it down.
 - **Searching reveals the BOM.** Part numbers go to the model provider's search. The question says so before anything is sent, and it is off without a yes.
@@ -421,8 +467,9 @@ None. An existing project has no `costTarget` and behaves as before, except that
 ## Open questions
 
 1. Do reviewers, including #696's author, agree that this change replaces #696 as the plan?
-2. Is Nexar acceptable as the first aggregator? Its free plan covers 100 matched parts, about two or three boards, and add-part-verification rejected it for a different reason (storage).
+2. Is Nexar acceptable as the first aggregator? After the field trial this blocks task group 4. Its free plan covers 100 matched parts, about two or three boards, and add-part-verification rejected it for a different reason (storage).
 3. Should someone ask Supplyframe or Octopart for written permission to read their pages?
 4. Should the web question default to yes, as drafted, or to no like `verify.web`?
 5. Is the typical total the right one to compare with the target?
 6. Are 10% tolerance, one revision and 5 boards the right defaults?
+7. When a line has only two sellers and they are more than three times apart, should it still show a typical cost? The field trial had five such lines of 11 at 10 pieces. The alternative is to show both costs and let the line count as `unknown`.
