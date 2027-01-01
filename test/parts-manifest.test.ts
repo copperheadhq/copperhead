@@ -9,6 +9,7 @@ import { validatePartsManifest, formatManifestFindings, subsystemHeadings } from
 import { SymbolSource } from '../src/kicad/draft/symsource.js';
 import { FootprintResolver, footprintSearchDirs } from '../src/kicad/footprints.js';
 import { symbolSearchDirs, resolveLibrarySymbol } from '../src/kicad/symlib.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // structured-part-selection: the parts manifest is the stage-3 artifact, and
 // the validator is the one function behind draft_bom, the completion
@@ -64,7 +65,7 @@ const R1 = { ref: 'R1', value: '10k', package: '0603', group: 'MCU' };
 const C1 = { ref: 'C1', value: '100n', package: '0402', group: 'MCU' };
 
 function manifest(parts: object[], extra: object = {}): string {
-  return JSON.stringify({ version: MANIFEST_VERSION, parts, ...extra });
+  return flatJson({ version: MANIFEST_VERSION, parts, ...extra });
 }
 
 async function validate(json: string, subsystems: string | null = SUBSYSTEMS) {
@@ -77,7 +78,7 @@ describe('parseManifest (shape)', () => {
   it('refuses invalid JSON, a wrong version, and a non-array parts', () => {
     expect(parseManifest('{').manifest).toBeNull();
     expect(parseManifest('{').findings[0]!.detail).toMatch(/not valid JSON/);
-    expect(parseManifest('{"version":2,"parts":[]}').findings[0]!.detail).toMatch(/unsupported manifest version 2/);
+    expect(parseManifest('{"version":3,"parts":[]}').findings[0]!.detail).toMatch(/unsupported manifest version 3; this validator supports version 1 or 2/);
     expect(parseManifest('{"version":1,"parts":{}}').findings[0]!.detail).toMatch(/"parts" must be an array/);
   });
 
@@ -106,7 +107,7 @@ describe('parseManifest (shape)', () => {
 
   it('trims and keeps optional fields, dropping empty ones', () => {
     const r = parseManifest(manifest([{ ref: ' R1 ', value: ' 10k ', package: '0603', mpn: '', verified: true }]));
-    expect(r.manifest?.parts[0]).toEqual({ ref: 'R1', value: '10k', package: '0603', verified: true });
+    expect(r.manifest?.parts[0]).toEqual({ ref: 'R1', component: 'R1', value: '10k', package: '0603', verified: true });
   });
 });
 
@@ -285,7 +286,7 @@ describe('"noPart": a board feature with nothing to buy (AC-19.9)', () => {
 
   it('refuses noPart with an mpn, and noPart with offBoard', async () => {
     const both = await validate(manifest([{ ...H1, noPart: true, mpn: 'NPTH-3.2mm (fab-drilled)' }]));
-    expect(both.findings.map((f) => f.detail).join('\n')).toMatch(/H1: "noPart" is true but "mpn" is "NPTH-3.2mm \(fab-drilled\)"/);
+    expect(both.findings.map((f) => f.detail).join('\n')).toMatch(/H1: "noPart" is true but the entry names component "NPTH-3.2mm \(fab-drilled\)"/);
     const off = await validate(manifest([{ ref: 'H1', value: 'MountingHole', group: 'Power', offBoard: true, noPart: true }]));
     expect(off.findings.map((f) => f.detail).join('\n')).toMatch(/"offBoard" and "noPart" cannot both be true/);
   });
@@ -300,5 +301,34 @@ describe('"noPart": a board feature with nothing to buy (AC-19.9)', () => {
     const { manifest: m, findings } = parseManifest(manifest([{ ...H1, noPart: 'yes' }]));
     expect(m).toBeNull();
     expect(findings[0]!.detail).toMatch(/H1: "noPart" must be true or false/);
+  });
+});
+
+// add-structured-part-specs: the stage gate (draft_bom, the stage-3
+// predicate, the finish gate) refuses version 2 part data that is wrong, and
+// leaves data that is merely missing to the export's completeness gate, so a
+// create run is never blocked on alternates it has not researched yet.
+describe('stage gate on version 2 part data', () => {
+  const v2 = (parts: object[]) => flatJson({ version: 2, parts });
+
+  it('passes a version 2 manifest whose structured data is only incomplete', async () => {
+    const v = await validate(v2([U1, R1, { ...C1, category: 'capacitor', specs: { capacitance: '100nF' } }]));
+    expect(v.findings).toEqual([]);
+    expect(v.ok).toBe(true);
+  });
+
+  it('refuses wrong version 2 data with the same finding the export gives', async () => {
+    const v = await validate(v2([U1, { ...R1, specs: { resistance: '10k', power: 'lots' } }, { ...C1, category: 'resistor' }, { ...J1, suppliers: [{ supplier: 'lcsc', partNumber: 'nope' }] }]));
+    expect(v.ok).toBe(false);
+    expect(v.findings.map((f) => f.detail)).toEqual([
+      expect.stringMatching(/^R1: specs.power: "lots" is not a power/),
+      expect.stringMatching(/^C1: category "resistor" does not fit refdes prefix C/),
+      expect.stringMatching(/^J1: lcsc part number "nope" is not an LCSC number/),
+    ]);
+  });
+
+  it('applies no version 2 rule to a version 1 manifest, whatever keys it carries', async () => {
+    const v1 = JSON.stringify({ version: 1, parts: [U1, { ...R1, specs: { power: 'lots' }, category: 'capacitor' }] });
+    expect((await validate(v1)).findings).toEqual([]);
   });
 });

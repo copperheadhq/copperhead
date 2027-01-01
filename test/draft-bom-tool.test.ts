@@ -9,6 +9,8 @@ import { ObligationsLedger } from '../src/agent/ledger.js';
 import { catalog } from '../src/capabilities/index.js';
 import { renderManifest } from '../src/kicad/parts/render.js';
 import { parseManifest } from '../src/kicad/parts/manifest.js';
+import { formatManifest } from '../src/kicad/parts/format.js';
+import { flatJson } from './helpers/flat-manifest.js';
 
 // structured-part-selection: the draft_bom tool (agent-core delta) mirrors
 // draft_schematic — validate, render on clean, leave BOM.md alone on
@@ -75,12 +77,24 @@ const CLEAN = {
 };
 
 describe('draft_bom tool', () => {
+  it('counts what is missing by kind in the notes, names the first, and still renders', async () => {
+    const { root, ctx, cleanup } = await repo();
+    try {
+      const out = await dispatchTool(ctx, 'draft_bom', { manifest_json: flatJson({ version: 2, parts: CLEAN.parts }) });
+      expect(out).toMatch(/\d+ alternates/);
+      expect(out).toMatch(/R1: no "manufacturer"/);
+      expect(await readFile(path.join(root, 'docs', 'BOM.md'), 'utf8')).toContain('| R1 | 10k |');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('is registered as a gated mutation whose description carries the manifest schema', () => {
     const t = catalog.find((e) => e.name === 'draft_bom');
     expect(t?.kind).toBe('tool');
     expect(t?.viewHint).toBe('mutation');
     const d = (t as { schema?: { description: string } }).schema?.description ?? '';
-    for (const word of ['"ref"', '"value"', '"group"', '"libId"', '"footprint"', '"mpn"', '"rationale"', '"verified"', '"package"', '"offBoard": true', '"substitutions"', '"reason"', 'UNVERIFIED']) {
+    for (const word of ['"ref"', '"value"', '"group"', '"libId"', '"footprint"', '"mpn"', '"rationale"', '"verified"', '"package"', '"offBoard": true', '"noPart": true', '"components"', '"substitutions"', '"reason"']) {
       expect(d, word).toContain(word);
     }
   });
@@ -91,13 +105,30 @@ describe('draft_bom tool', () => {
       const out = await dispatchTool(ctx, 'draft_bom', { manifest_json: JSON.stringify(CLEAN) });
       expect(out).toMatch(/draft_bom: clean — 3 part\(s\) \(2 on the board, 1 off-board\) rendered to docs\/BOM.md/);
       const bom = await readFile(path.join(root, 'docs', 'BOM.md'), 'utf8');
-      expect(bom).toBe(renderManifest(parseManifest(JSON.stringify(CLEAN)).manifest!));
+      expect(bom).toBe(renderManifest(parseManifest(flatJson(CLEAN)).manifest!));
       expect(bom).toContain('| R1 | 10k | Resistor_SMD:R_0603_1608Metric |  |  | Device:R |');
       expect([...ctx.filesTouched]).toEqual(['docs/parts.intent.json', 'docs/BOM.md']);
       expect(ctx.ledger.openOfKind('drift')).toHaveLength(1); // a doc write opens the drift obligation
       // a second call on the same file reports the match and writes nothing new
       const again = await dispatchTool(ctx, 'draft_bom', {});
       expect(again).toContain('docs/BOM.md already matches');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('writes a version 2 manifest in the one key and refdes order, and a version 1 manifest as given', async () => {
+    const { root, ctx, cleanup } = await repo();
+    const file = path.join(root, 'docs', 'parts.intent.json');
+    try {
+      const v2 = flatJson({ parts: CLEAN.parts, version: 2 });
+      expect(await dispatchTool(ctx, 'draft_bom', { manifest_json: v2 })).toMatch(/draft_bom: clean/);
+      const text = await readFile(file, 'utf8');
+      expect(text).toBe(formatManifest(v2));
+      expect(JSON.parse(text).parts.map((p: { ref: string }) => p.ref)).toEqual(CLEAN.parts.map((p) => p.ref).sort());
+      expect(await readFile(path.join(root, 'docs', 'BOM.md'), 'utf8')).toBe(renderManifest(parseManifest(text).manifest!));
+      await dispatchTool(ctx, 'draft_bom', { manifest_json: JSON.stringify(CLEAN) });
+      expect(await readFile(file, 'utf8')).toBe(`${JSON.stringify(CLEAN)}\n`);
     } finally {
       await cleanup();
     }

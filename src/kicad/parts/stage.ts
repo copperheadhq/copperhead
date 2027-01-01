@@ -60,6 +60,15 @@ export async function checkPartsManifest(repoRoot: string, config: PartsCheckCon
   const { manifest, findings: shapeFindings } = parseManifest(await readFile(manifestAbs, 'utf8'));
   const out: PartsCheck = { manifestPath: manifestRel, manifest, shapeFindings, validation: null, rendered: null, bomMatches: false };
   if (!manifest) return out;
+  out.validation = await validateHere(repoRoot, config, manifest, opts);
+  out.rendered = renderManifest(manifest);
+  const bomAbs = path.join(repoRoot, config.docs, 'BOM.md');
+  out.bomMatches = existsSync(bomAbs) && canon(await readFile(bomAbs, 'utf8')) === canon(out.rendered);
+  return out;
+}
+
+/** A manifest, on disk or about to be, judged against this machine's libraries. */
+export async function validateHere(repoRoot: string, config: PartsCheckConfig, manifest: PartsManifest, opts: PartsCheckOptions = {}): Promise<ManifestValidation> {
   const anchor = config.board ?? config.schematic;
   const projectDir = anchor ? path.dirname(path.join(repoRoot, anchor)) : repoRoot;
   // vendor=false: stage 3 has no schematic to vendor symbols for, and a
@@ -68,11 +77,7 @@ export async function checkPartsManifest(repoRoot: string, config: PartsCheckCon
   const footprints = opts.footprints ?? (await FootprintResolver.create({ projectDir }));
   const subsystemsPath = path.join(repoRoot, config.docs, 'SUBSYSTEMS.md');
   const subsystemsMd = existsSync(subsystemsPath) ? await readFile(subsystemsPath, 'utf8') : null;
-  out.validation = await validatePartsManifest(manifest, { symbols, footprints, subsystemsMd, ...(opts.maxFindings !== undefined ? { maxFindings: opts.maxFindings } : {}) });
-  out.rendered = renderManifest(manifest);
-  const bomAbs = path.join(repoRoot, config.docs, 'BOM.md');
-  out.bomMatches = existsSync(bomAbs) && canon(await readFile(bomAbs, 'utf8')) === canon(out.rendered);
-  return out;
+  return validatePartsManifest(manifest, { symbols, footprints, subsystemsMd, ...(opts.maxFindings !== undefined ? { maxFindings: opts.maxFindings } : {}) });
 }
 
 /** The stage-3 contract: a manifest that validates clean and a BOM.md that is its render. */

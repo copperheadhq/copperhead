@@ -157,6 +157,13 @@ file's path and modification time, so a retried stage, the schematic stage and
 \`check\` do not re-parse unchanged KiCad libraries. Disposable and gitignored:
 delete it at any time and it is rebuilt.
 
+## backups/
+
+Copies of \`docs/BOM.md\` and \`docs/parts.intent.json\` that \`copperhead parts
+import\` and \`copperhead parts render\` replaced, one directory per run, named by
+time. Gitignored: copy a file back by hand to undo, and delete the directory
+when you no longer need it.
+
 ## docs/parts.intent.json (in the docs directory, not here)
 
 The parts manifest \`create\` writes in part selection: one entry per refdes
