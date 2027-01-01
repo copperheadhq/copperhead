@@ -25,7 +25,7 @@
 
 import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { buildExport, markdownText, orderableMpn, parseBomRecords, SUPPLIERS, type BomRow } from '../bom-export.js';
-import { DIGIT_COMMA, REGISTRY, bareRating, isBValueToken, ratingsInValue, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
+import { REGISTRY, bareRating, hasDigitComma, isBValueToken, tooShortForBValue, ratingsInValue, categoryFitsPrefix, fieldsOf, inferCategory, isCategory, parseField, sameSpec, type FieldSpec, type PartCategory, type SpecValue } from './categories.js';
 import { TEMP_RANGE, isPlaceholder } from './data.js';
 import { formatManifest } from './format.js';
 import { PART_IDENTITY, mpnKey, sameManufacturer } from './manufacturers.js';
@@ -145,8 +145,8 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
   // A comma between digits (`4,7uF 6,3V`) is a decimal comma or a thousands
   // separator, which the text cannot tell apart: splitting on it would record
   // `6,3V` as 3V. Such a Value fills no field (design D4); `parts check` says how to write it.
-  const tokens = DIGIT_COMMA.test(value) ? [] : value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean);
-  if (DIGIT_COMMA.test(value)) notes.push(`${ref}: value "${value}" has a comma between digits, so no spec was read from it; write it with a decimal point`);
+  const tokens = hasDigitComma(value) ? [] : value.replace(/\s*@\s*/g, '@').split(/[\s,]+/).filter(Boolean);
+  if (hasDigitComma(value)) notes.push(`${ref}: value "${value}" has a comma between digits, so no spec was read from it; write it with a decimal point`);
   // `600R @ 100MHz` is one rating: its condition must not be read as a rating of its own
   for (const tok of tokens) {
     // a bare number ("0805", "100") names no unit: it can only be the part's
@@ -156,6 +156,8 @@ function specsFrom(ref: string, category: PartCategory, value: string, cells: Re
       if (field.columnOnly || (bare && field.name !== primary)) return [];
       // a thermistor's `3950K` is its B-value in kelvin, not a 3.95 MΩ resistance
       if (field.name === primary && isBValueToken(category, tok)) return [];
+      // and its `10K` is its resistance, not a B-value of 10 kelvin
+      if (field.name === 'bValue' && tooShortForBValue(tok)) return [];
       // a text field of no set shape accepts anything, so only a typed field can claim a token
       if (field.type.kind === 'text' && !field.type.read) return [];
       const parsed = parseField(field, tok);
@@ -342,14 +344,13 @@ function csvs(rows: BomRow[]): Map<string, string> {
   return out;
 }
 
-/** The first line two texts differ on, for an actionable self-check failure. */
+/** The first line two different texts differ on, for an actionable self-check failure. */
 function firstDifference(a: string, b: string): string {
   const la = a.split('\n');
   const lb = b.split('\n');
-  for (let i = 0; i < Math.max(la.length, lb.length); i++) {
-    if (la[i] !== lb[i]) return `line ${i + 1}: was ${JSON.stringify(la[i] ?? '')}, would be ${JSON.stringify(lb[i] ?? '')}`;
-  }
-  return 'no line differs';
+  let i = 0;
+  while (i < la.length && la[i] === lb[i]) i++;
+  return `line ${i + 1}: was ${JSON.stringify(la[i] ?? '')}, would be ${JSON.stringify(lb[i] ?? '')}`;
 }
 
 /**

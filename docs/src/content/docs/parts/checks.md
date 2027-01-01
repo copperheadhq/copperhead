@@ -33,7 +33,7 @@ copperhead reads every rating, but it never guesses a unit. A few rules cover mo
 - **Write tolerance** as a percent or in the part's own unit: `±5%`, `±0.25pF`.
 - **Keep AC and DC apart.** `250Vac` goes in `voltageAc`, not `voltage`.
 - **Give both ends of a range:** `1.8V..3.6V`, `-40°C..85°C`. An en dash works too, as datasheets print it: `-40°C–125°C`.
-- **Use a point, not a comma, for decimals.** A value like `4,7k` could mean 4.7k or 4700, so copperhead won't read it. Write `4.7k` or `4k7`, in the parts file and on the schematic.
+- **Use a point, not a comma, for decimals.** A value like `4,7k` could mean 4.7k or 4700, so copperhead won't read it. Write `4.7k` or `4k7`, in the parts file and on the schematic. A comma next to a chip size, as in `0402,100nF`, is fine.
 
 On P-channel and PNP parts you can copy the minus signs from the datasheet or leave them out. `45mΩ @ -4.5V` and `45mΩ @ 4.5V` mean the same thing there.
 

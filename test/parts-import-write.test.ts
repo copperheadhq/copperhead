@@ -1,11 +1,11 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
-// rename is wrapped so one test can fail only the BOM.md rename, after the manifest's has landed
+// wrapped so a test can fail only the BOM.md rename, after the manifest's has landed, or only the restore
 vi.mock('node:fs/promises', async (orig) => {
   const m = await orig<typeof import('node:fs/promises')>();
-  return { ...m, rename: vi.fn(m.rename) };
+  return { ...m, rename: vi.fn(m.rename), copyFile: vi.fn(m.copyFile) };
 });
-import { readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { runPartsImport } from '../src/commands/parts.js';
@@ -23,6 +23,7 @@ describe('parts import writes both files or neither (AC-19.21)', () => {
   let cleanup: (() => Promise<void>) | null = null;
   afterEach(async () => {
     vi.mocked(rename).mockReset();
+    vi.mocked(copyFile).mockReset();
     if (cleanup) await cleanup();
     cleanup = null;
   });
@@ -66,5 +67,24 @@ describe('parts import writes both files or neither (AC-19.21)', () => {
     const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).rename;
     vi.mocked(rename).mockImplementation(real);
     await expect(runPartsImport({ repoRoot: r })).resolves.toMatchObject({ source: 'manifest-v1', written: true });
+  });
+
+  it('names the file left at the new version, and its backup, when putting it back fails too', async () => {
+    const r = await repo({ 'docs/parts.intent.json': V1 });
+    const bomBefore = await readFile(path.join(r, 'docs', 'BOM.md'), 'utf8');
+    await failBomRename();
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).copyFile;
+    vi.mocked(copyFile).mockImplementation(async (from, to, mode) => {
+      // the backup copy goes through; the copy back over docs/ does not
+      if (String(to) === path.join(r, 'docs', 'parts.intent.json')) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      return real(from, to, mode);
+    });
+    const message = await runPartsImport({ repoRoot: r }).then(() => '', (e: Error) => e.message);
+    expect(message).toMatch(/\(EBUSY.+\); the files it was replacing are kept at .+; docs\/parts\.intent\.json could not be put back and holds the new version$/);
+    // what the message says is true: the new manifest is in place, the old one is in the backup it names
+    expect(JSON.parse(await readFile(path.join(r, 'docs', 'parts.intent.json'), 'utf8'))).toMatchObject({ version: 2 });
+    const backup = /\.copperhead\/backups\/[^/]+\/parts\.intent\.json/.exec(message)![0];
+    expect(await readFile(path.join(r, backup), 'utf8')).toBe(V1);
+    expect(await readFile(path.join(r, 'docs', 'BOM.md'), 'utf8')).toBe(bomBefore);
   });
 });

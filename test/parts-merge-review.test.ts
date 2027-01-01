@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { checkPartData } from '../src/kicad/parts/data.js';
 import { parseManifest } from '../src/kicad/parts/manifest.js';
-import { isBValueToken, ratingsInValue, specsFromDesign } from '../src/kicad/parts/categories.js';
+import { hasDigitComma, isBValueToken, ratingsInValue, specsFromDesign } from '../src/kicad/parts/categories.js';
 import { importBom } from '../src/kicad/parts/import.js';
 import { blockPipeWrites } from '../src/util/pipes.js';
 import { flatJson } from './helpers/flat-manifest.js';
@@ -33,6 +33,32 @@ describe('a decimal comma in a Value cell fills no spec on import', () => {
   });
 });
 
+describe('a comma beside a chip size only separates', () => {
+  it.each([
+    ['capacitor', '0402,100nF', 1e-7],
+    ['capacitor', '100nF,0402', 1e-7],
+    ['resistor', '0603,10k', 10000],
+    ['resistor', '0R01,2512', 0.01],
+    ['resistor', '10k,0603,1%', 10000],
+  ] as const)('reads the %s "%s"', (category, value, rating) => {
+    expect(hasDigitComma(value)).toBe(false);
+    expect(ratingsInValue(category, value)).toEqual([rating]);
+  });
+  it.each(['4,7k', '0,1uF', '1,000uF', '4,7uF 6,3V', '0402,4,7uF', '4,7uF,0402'])('still cannot read "%s"', (value) => {
+    expect(hasDigitComma(value)).toBe(true);
+    expect(ratingsInValue('capacitor', value)).toEqual([]);
+    expect(ratingsInValue('resistor', value)).toEqual([]);
+  });
+  it('imports and checks the row with no comma note or error', () => {
+    const r = imported(bom('| C1 | 0402,100nF | Capacitor_SMD:C_0402_1005Metric | GRM155R71C104KA88D | Murata |'));
+    expect(r.errors).toEqual([]);
+    expect(r.notes.filter((n) => /comma/.test(n))).toEqual([]);
+    expect(checkPartData(r.manifest!).errors).toEqual([]);
+    const bad = imported(bom('| C1 | 0,1uF | Capacitor_SMD:C_0402_1005Metric | GRM155R71C104KA88D | Murata |'));
+    expect(checkPartData(bad.manifest!).errors.map((e) => e.detail)).toContainEqual(expect.stringContaining('has a comma between digits'));
+  });
+});
+
 describe("a thermistor's B-value is never read as its resistance", () => {
   it('names a B-value token only on a thermistor', () => {
     expect(isBValueToken('thermistor', '3950K')).toBe(true);
@@ -46,6 +72,9 @@ describe("a thermistor's B-value is never read as its resistance", () => {
     expect(ratingsInValue('thermistor', '3950K')).toEqual([]);
     expect(specsFromDesign('thermistor', 'NTC 3950K', null)).toEqual({});
     expect(specsFromDesign('thermistor', '10k 3950K', null).resistance?.value).toBe(10000);
+    // whatever joins the two
+    for (const v of ['10K/3950K', '3950K/10K', '10K,3950K', '10K;3950K']) expect(ratingsInValue('thermistor', v)).toEqual([10000]);
+    expect(specsFromDesign('thermistor', '10K/3950K', null).resistance?.value).toBe(10000);
     // a resistor's 3950K is still 3.95 MΩ
     expect(ratingsInValue('resistor', '3950K')).toEqual([3950000]);
   });
@@ -73,6 +102,12 @@ describe("a thermistor's B-value is never read as its resistance", () => {
     const r = imported(bom('| TH1 | 10k 3950K | Resistor_SMD:R_0603_1608Metric | NCP18XH103F03RB | Murata |'));
     expect(r.notes).toContainEqual(expect.stringContaining('TH1: "3950K" in value "10k 3950K" is bValue without its condition'));
     expect(r.notes.some((n) => /could be resistance/.test(n))).toBe(false);
+  });
+  it.each(['10K 3950', 'NTC 10K B3950', '10K 3950K'])('does not ask whether the 10K of "%s" is a B-value', (value) => {
+    const r = imported(bom(`| TH1 | ${value} | Resistor_SMD:R_0603_1608Metric | NCP18XH103F03RB | Murata |`));
+    expect(r.errors).toEqual([]);
+    expect(r.notes.filter((n) => /could be resistance or bValue/.test(n))).toEqual([]);
+    expect((r.components['NCP18XH103F03RB']?.specs as Obj | undefined)?.bValue).toBeUndefined();
   });
 });
 

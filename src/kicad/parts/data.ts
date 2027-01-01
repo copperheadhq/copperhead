@@ -22,11 +22,11 @@ import { isPlaceholderCell } from '../../memory/bom-table.js';
 import { lcscNumber, orderableMpn } from '../bom-export.js';
 import {
   CATEGORIES,
-  DIGIT_COMMA,
   REGISTRY,
   categoryFitsPrefix,
   fieldOf,
   fieldsOf,
+  hasDigitComma,
   inferCategory,
   isCategory,
   parseField,
@@ -362,7 +362,7 @@ export function checkPartData(manifest: PartsManifest): PartDataReport {
       // the value drawn on the sheet and the spec must name the same part
       const primary = spec!.primary;
       const own = primary ? specs[primary] : undefined;
-      if (v2 && primary && DIGIT_COMMA.test(e.value)) {
+      if (v2 && primary && hasDigitComma(e.value)) {
         const field = fieldOf(category, primary)!;
         err(`value "${e.value}" has a comma between digits, which can be a decimal point or a thousands separator, so its ${field.label} cannot be read; write it without a comma, like "${field.example}", here and on the schematic`);
       }

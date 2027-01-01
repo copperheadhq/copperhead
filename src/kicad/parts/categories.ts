@@ -853,9 +853,17 @@ export const ratingsInValue = (category: PartCategory, value: string): number[] 
  * A comma between digits (`4,7k`, `0,1uF`, `1,000uF`): a decimal comma or a
  * thousands separator, which the text cannot tell apart. Splitting on it would
  * read a different rating, and the unit parser refuses it in a spec, so a Value
- * holding one says nothing (design D4).
+ * holding one says nothing (design D4). A comma beside a chip size
+ * (`0402,100nF`, `0R01,2512`) only separates the two.
  */
-export const DIGIT_COMMA = /\d,\d/;
+export const hasDigitComma = (value: string): boolean =>
+  value.split(/[\s;/]+/).some((chunk) => {
+    const pieces = chunk.split(',');
+    return pieces.some((after, i) => {
+      const before = pieces[i - 1];
+      return before !== undefined && /\d$/.test(before) && /^\d/.test(after) && !CHIP_SIZE.test(before) && !CHIP_SIZE.test(after);
+    });
+  });
 
 /**
  * A thermistor's B-value in its Value cell (`NTC 3950K`, `10k 3435K`): four or
@@ -868,11 +876,15 @@ export const DIGIT_COMMA = /\d,\d/;
 export const isBValueToken = (category: PartCategory, token: string): boolean =>
   category === 'thermistor' && /^\d{4,}(?:\.\d+)?K$/.test(token.trim());
 
+/** A Value token with too few digits for a B-value: a thermistor's `10K` is its resistance, never 10 kelvin. */
+export const tooShortForBValue = (token: string): boolean => !/\d{4}/.test(token);
+
 function readingsInValue(category: PartCategory, value: string): SpecValue[] {
   const primary = REGISTRY[category].primary;
-  if (!primary || DIGIT_COMMA.test(value)) return [];
+  if (!primary || hasDigitComma(value)) return [];
   if (category === 'thermistor') {
-    value = value.split(/\s+/).filter((t) => !isBValueToken(category, t)).join(' ');
+    // dropped in place, so the separators around it (`10K/3950K`) still split the rest
+    value = value.replace(/[^\s,;/]+/g, (t) => (isBValueToken(category, t) ? ' ' : t));
     if (!value.trim()) return [];
   }
   const field = fieldOf(category, primary)!;
