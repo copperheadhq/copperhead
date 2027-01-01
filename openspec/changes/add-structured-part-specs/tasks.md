@@ -97,3 +97,9 @@ Status (2026-12-17): all groups are implemented on `feat/parts-manifest-v2` (#64
 - [x] 13.2 D21: a thermistor's B-value in its Value cell (`NTC 3950K`: four or more digits and a capital K) is never read as its resistance, in `parts check` or in `parts import` (`test/parts-merge-review.test.ts`)
 - [x] 13.3 D1: a version 2 manifest compares refs case-insensitively, so `R1` and `r1` are a duplicate refdes; a version 1 manifest keeps its exact comparison, so its exports do not change (`test/parts-merge-review.test.ts`)
 - [x] 13.4 Pipe writes block for every command but `copperhead mcp`, a long-lived server that a host which stops reading its stderr log would otherwise freeze (`src/util/pipes.ts`, `test/parts-merge-review.test.ts`)
+
+## 14. Fixes from the third review pass on #641 (2026-12-25)
+
+- [x] 14.1 D4: a comma beside a chip size (`0402,100nF`, `0603,10k`, `0R01,2512`) is a separator, not a decimal comma, so the row imports, checks and exports; `4,7k`, `0,1uF` and `0402,4,7uF` stay errors (`test/parts-merge-review.test.ts`)
+- [x] 14.2 D21: a thermistor's B-value is dropped from its Value whatever joins it to the resistance (`10K/3950K`), and import no longer asks whether the `10K` of `10K 3950` is a B-value (`test/parts-merge-review.test.ts`)
+- [x] 14.3 D6: a test covers an import whose rollback also fails: the error names the file that holds the new version and its backup (`test/parts-import-write.test.ts`); an unreachable fallback in the import's self-check is removed
