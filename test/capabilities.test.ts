@@ -498,6 +498,30 @@ describe('hermetic collectCapabilities with injected dependencies', () => {
   });
 });
 
+/**
+ * True while `pid` is running. A killed child whose parent has not reaped it yet
+ * still answers signal 0, so on Linux a zombie (State Z in /proc/<pid>/status)
+ * counts as not running: a container that reaps orphans slowly would otherwise
+ * fail a test whose kill worked.
+ */
+function isProcessRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+    const match = status.match(/^State:\s+([A-Za-z])/m);
+    if (match && (match[1] === 'Z' || match[1] === 'z')) {
+      return false;
+    }
+  } catch {
+    // Non-Linux, or the process exited before the status read.
+  }
+  return true;
+}
+
 describe('subprocess adapter and probe deadline enforcement', () => {
   it('prints a version then hangs, degrades to null, and terminates the process tree within the deadline', async () => {
     const scratchDir = await mkdtemp(path.join(tmpdir(), 'copperhead-wrapper-hang-'));
@@ -506,8 +530,15 @@ describe('subprocess adapter and probe deadline enforcement', () => {
     const fakeKicad = path.join(scratchDir, isWin ? 'fake-kicad.cmd' : 'fake-kicad.sh');
 
     if (isWin) {
-      const nodeCode = `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log('10.0.4'); setTimeout(() => {}, 10000);`;
-      await writeFile(fakeKicad, `@node -e "${nodeCode}"\n`, 'utf8');
+      // The script lives in its own file: inlining it in `node -e "…"` would nest the
+      // JSON-quoted path inside cmd's double quotes, which cmd strips, leaving invalid JS.
+      const script = path.join(scratchDir, 'fake-kicad.js');
+      await writeFile(
+        script,
+        `const fs = require('fs');\nfs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nconsole.log('10.0.4');\nsetTimeout(() => {}, 10000);\n`,
+        'utf8',
+      );
+      await writeFile(fakeKicad, `@node "${script}"\r\n`, 'utf8');
     } else {
       await writeFile(
         fakeKicad,
@@ -549,32 +580,28 @@ describe('subprocess adapter and probe deadline enforcement', () => {
       // Handshake must complete well below the 10s child delay.
       expect(elapsed).toBeLessThan(6000);
 
-      // Verify that the descendant process was terminated and not orphaned.
-      if (existsSync(pidFile)) {
-        const descendantPid = Number((await readFile(pidFile, 'utf8')).trim());
-        if (Number.isInteger(descendantPid) && descendantPid > 0) {
-          if (isWin) {
-            let tasklistOutput = '';
-            try {
-              tasklistOutput = execFileSync('tasklist', ['/FI', `PID eq ${descendantPid}`], {
-                encoding: 'utf8',
-                windowsHide: true,
-              });
-            } catch {}
-            expect(tasklistOutput).not.toContain(String(descendantPid));
-          } else {
-            let alive = true;
-            for (let attempt = 0; attempt < 20 && alive; attempt++) {
-              try {
-                process.kill(descendantPid, 0);
-                await delay(50);
-              } catch {
-                alive = false;
-              }
-            }
-            expect(alive).toBe(false);
-          }
+      // Verify that the descendant process was terminated and not orphaned. The
+      // descendant must have started: a wrapper that failed to launch it would
+      // otherwise pass here without the cleanup ever being checked.
+      expect(existsSync(pidFile), 'the fake kicad-cli never started its descendant').toBe(true);
+      const descendantPid = Number((await readFile(pidFile, 'utf8')).trim());
+      expect(Number.isInteger(descendantPid) && descendantPid > 0).toBe(true);
+      if (isWin) {
+        let tasklistOutput = '';
+        try {
+          tasklistOutput = execFileSync('tasklist', ['/FI', `PID eq ${descendantPid}`], {
+            encoding: 'utf8',
+            windowsHide: true,
+          });
+        } catch {}
+        expect(tasklistOutput).not.toContain(String(descendantPid));
+      } else {
+        let alive = isProcessRunning(descendantPid);
+        for (let attempt = 0; attempt < 20 && alive; attempt++) {
+          await delay(50);
+          alive = isProcessRunning(descendantPid);
         }
+        expect(alive).toBe(false);
       }
     } finally {
       if (savedEnv !== undefined) {
@@ -936,26 +963,6 @@ describe('subprocess adapter and probe deadline enforcement', () => {
         descendantPid = Number((await readFile(pidFile, 'utf8')).trim());
         expect(Number.isInteger(descendantPid)).toBe(true);
         expect(descendantPid).toBeGreaterThan(0);
-
-        // Helper to check whether a process is running and not a defunct zombie
-        const isProcessRunning = (pid: number): boolean => {
-          try {
-            process.kill(pid, 0);
-          } catch {
-            return false;
-          }
-          // On Linux, inspect /proc/<pid>/status to ensure the process is active and not a zombie
-          try {
-            const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-            const match = status.match(/^State:\s+([A-Za-z])/m);
-            if (match && (match[1] === 'Z' || match[1] === 'z')) {
-              return false;
-            }
-          } catch {
-            // Non-Linux or process exited before status read
-          }
-          return true;
-        };
 
         // Verify that both leader and descendant are actively running and not zombies before killing
         expect(isProcessRunning(descendantPid)).toBe(true);
