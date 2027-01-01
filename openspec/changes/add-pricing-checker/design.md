@@ -283,7 +283,7 @@ With `--interactive`, which turns the human gates back on, the user sees each pr
 3. `finish` looks up prices for the new parts and runs the acceptance check in code. Every rule must hold:
    - the manifest validates, and BOM.md is its render (the stage 3 contract);
    - the same refs are fitted, with the same values and categories, and `requirements` is unchanged;
-   - each replaced part is no worse than the original in any spec the original states, by the registry comparator of add-structured-part-specs; a field the comparator cannot judge counts as worse;
+   - each replaced part is no worse than the original in any spec the original states, by the registry comparator of add-structured-part-specs (`compareSpec` in `src/kicad/parts/compare.ts`, part of #641). It reads `category`, `specs` with their test conditions, and the listed alternates from the version 2 manifest. A field it cannot judge, or that the replacement does not state, counts as worse. A part that lacks a spec its category requires is not replaced, because there is nothing to compare with;
    - an IC, a module or a transistor is replaced only by an alternate the baseline manifest already lists for it;
    - no part gains a verification conflict, and every replacement is priced by at least as many sellers as the part it replaces, or by three;
    - with one set of offers and one time, the typical total of the new manifest is lower.
@@ -302,13 +302,20 @@ In a terminal, a run that is still `over` asks once: continue (the default), or 
 | --- | --- | --- | --- |
 | Shop pages | Page bytes, in the evidence store | Totals only | Yes: public pages the search already reads |
 | `lcsc`, `jlcpcb` APIs | Evidence store | Totals only | Yes, as in add-part-research-tools D3 |
-| `digikey` API | Evidence store | Nothing | No |
-| Nexar API | At most 24 hours, in a cache that deletes itself | Nothing | No |
+| `digikey` API | Private store | Nothing | No |
+| Nexar API | Private store, at most 24 hours, then deleted | Nothing | No |
 | Supplied offers file | The user's file | Nothing | Only if the file says `"shareWithModel": true` |
 
 DigiKey's agreement forbids disclosing its data to third parties, and a hosted model is one. Nexar forbids redistribution and caps storage at 24 hours, which is why add-part-verification does not use it. That cap does not hurt here, since a price older than 24 hours is not used anyway.
 
 Anything computed from a restricted price is restricted too. So two estimates are made when restricted sources are in use: the *full* one, printed in the terminal, and the *shareable* one, from the other sources alone. Prompts, tool results, transcripts, DECISIONS.md and the cost revision see only the shareable one. If that one is `unknown`, no revision runs, and the report says that the full estimate could not be used for it.
+
+*The private store.* `read_file` and the other file tools can read any file in the project, gitignored or not. So nothing restricted is written inside it: not the responses, not the full estimate, not a cached result. Those go to the user's cache directory, `copperhead/prices/<hash of the project path>/` under `$XDG_CACHE_HOME`, `~/.cache` or `%LOCALAPPDATA%`, readable by that user only. The file tools are confined to the project, so no path they accept leads there, unless the user puts a link to it in the project.
+
+- If the cache directory resolves to a place inside the project, links included, nothing restricted is stored and the report says so. The full estimate is then only printed.
+- The run directory and `.copperhead/cache/` hold the shareable estimate only. That file may say that restricted sources were left out, and never what they showed. With only restricted sources it holds no estimate.
+- Warnings and errors about a restricted source name the source and the reason, never an amount.
+- An offers file is the user's own, and they choose where it lives. If one without `"shareWithModel": true` is inside the project, `parts cost` warns that the agent can read it there.
 
 Lookups happen in two places only: `parts cost` when asked to fetch, and the cost check of a `create` run that has a target and an allowed source. Task 0.2 confirms each source's terms before its code is written.
 
@@ -335,7 +342,7 @@ Left out: J1 at Seller D (bulk-only, 800 pieces), U1 at Seller E (outlier).
 Not included: PCB, assembly and setup fees, shipping, tax.
 ```
 
-The prices above are made up. `--sources` adds each seller's quantity, unit price and link. The full report goes in the run directory, which is gitignored. The pipeline appends one entry to `docs/DECISIONS.md` with the target, the result, the shareable range, the number of sellers, the time and any swap made for cost. Prices never enter the manifest, BOM.md, `constraints.json` or the verification record.
+The prices above are made up. `--sources` adds each seller's quantity, unit price and link. The shareable report goes in the run directory. The full one, when it differs, goes only to the terminal and the private store (D11). The pipeline appends one entry to `docs/DECISIONS.md` with the target, the result, the shareable range, the number of sellers, the time and any swap made for cost. Prices never enter the manifest, BOM.md, `constraints.json` or the verification record.
 
 **D14. `copperhead parts cost`.** `parts cost [--boards N] [--spares P] [--budget AMOUNT] [--web] [--refresh] [--offline] [--price-limit N] [--offers file] [--demand file] [--sources] [--as-of T] [--json]`.
 
@@ -443,7 +450,7 @@ This change takes in #696's architecture and is proposed as the one plan for the
 | Coverage | Missing connector, `dnp`, `noPart`, off-board, conflict, empty BOM | No required part disappears |
 | Target | Skip, flag, resume, rollback, no terminal, exactly on the target, within tolerance, incomplete | No hang, no second question, no false `within` or `likely` |
 | Revision | Better, worse, unlisted IC, changed refs, out of turns, declined by the user | The baseline survives every rejection |
-| Boundaries | `check`, `export`, no credentials, restricted source, error paths | No new network call, no disclosed price, identical order files |
+| Boundaries | `check`, `export`, no credentials, restricted source, error paths, file tools reading every file a run left in the project | No new network call, no disclosed price, identical order files |
 
 ## Risks / Trade-offs
 
@@ -454,6 +461,7 @@ This change takes in #696's architecture and is proposed as the one plan for the
 - **Two sellers can be far apart.** The outlier rule needs three. With two, the typical cost is a midpoint that may match neither (open question 7).
 - **Sites change, and some will object.** A changed page gives no price, not a wrong one. A site that asks is added to the denylist. Terms are checked per site, not only `robots.txt`.
 - **Web search costs money and time**, one session per distinct part. Price order, the limit, reuse for 24 hours and reading known pages first keep it down.
+- **Another part of copperhead stores a restricted price in the project.** The evidence store of add-part-verification is `.copperhead/evidence/`, inside the project, and its DigiKey responses can carry prices. Task 6.2 does not start until those are kept in the private store or saved without prices.
 - **Searching reveals the BOM.** Part numbers go to the model provider's search. The question says so before anything is sent, and it is off without a yes.
 - **The low total can mislead.** It may need several orders with separate shipping. The report says so beside the number, and the result uses the typical total.
 - **Prices move.** Every report carries its time, offers expire after 24 hours, and the tolerance absorbs small changes.

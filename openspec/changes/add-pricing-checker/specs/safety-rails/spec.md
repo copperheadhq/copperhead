@@ -19,7 +19,7 @@ Prices and exchange rates SHALL be fetched only through the shared egress module
 
 ### Requirement: Restricted prices are not disclosed
 
-Each price source SHALL declare whether its prices may be committed and whether they may be shown to a model. Prices that may not be shown, and results derived from them, SHALL NOT appear in prompts, tool results or transcripts. Prices that may not be committed SHALL NOT be written to a tracked file.
+Each price source SHALL declare whether its prices may be committed and whether they may be shown to a model. Prices that may not be shown, and results derived from them, SHALL NOT appear in prompts, tool results or transcripts. Prices that may not be committed SHALL NOT be written to a tracked file. Prices that may not be shown to a model, and results derived from them, SHALL NOT be written by copperhead to any file inside the project, gitignored or not.
 
 #### Scenario: Restricted and open sources together
 
@@ -32,6 +32,18 @@ Each price source SHALL declare whether its prices may be committed and whether 
 - **GIVEN** prices from the DigiKey API alone, and an estimate over the target
 - **WHEN** the check finishes
 - **THEN** the report is printed in the terminal, no cost revision runs, and no prompt, transcript or tracked file holds a price or the result
+
+#### Scenario: The agent looks for the full report
+
+- **GIVEN** a finished run that used prices from a restricted source
+- **WHEN** a later agent run reads or searches any file in the project, the run directory included
+- **THEN** it finds no restricted price and no result derived from one
+
+#### Scenario: The cache directory is inside the project
+
+- **GIVEN** a user cache directory that resolves to a place inside the project
+- **WHEN** a restricted source is used
+- **THEN** its prices are used for the printed report, nothing restricted is stored, and the report says so
 
 ### Requirement: Cost does not change orders or gates
 

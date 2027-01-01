@@ -43,7 +43,7 @@ That is below the mark set for the trial, which was half of the parts. So the ag
 ## Impact
 
 - **Code**: new `src/costing/` (pure), `src/research/prices.ts`, `src/research/rates.ts`, `src/research/web/price-page.ts`, `src/commands/parts-cost.ts`. Changed: `src/commands/create.ts`, `src/agent/prompts.ts`, `src/capabilities/handlers.ts`, `src/config.ts`, `src/cli.ts`.
-- **Depends on**: nothing for the calculator, the question and the soft-target prompt. The BOM estimate needs the version 2 manifest (#641). Web prices need the finder and page checks of #653. Seller APIs need the source modules of add-part-verification (#585), which are not built yet, and can follow later.
+- **Depends on**: nothing for the calculator, the question and the soft-target prompt. The BOM estimate needs the version 2 manifest (#641), and the cost revision needs its part specs and comparator. Web prices need the finder and page checks of #653. Seller APIs need the source modules of add-part-verification (#585), which are not built yet, and can follow later.
 - **Unchanged**: `check` and `export` stay offline and ignore cost, and order files are byte-identical. ERC, DRC, drift and verification gates do not read a price. Without a target, the agent's prompts and tool list are byte-identical to today's.
 - **New dependencies**: none.
 - **Specs**: SPEC.md §2.5, §3 and §5, and new acceptance criteria AC-28.x, updated with each code change. AC-25 is taken by #585, AC-26 by #589 and AC-27 by #661.

@@ -36,8 +36,8 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 
 ## 4. Prices from an aggregator API (design D6, D11; needs group 3, 0.2, and an answer to open question 2)
 
-- [ ] 4.1 Source permissions, and the full and shareable estimates; test that a restricted source leaves no price in prompts, transcripts or tracked files
-- [ ] 4.2 The aggregator adapter (Nexar, if 0.2 allows it), with a cache that deletes itself after 24 hours and a count of matched parts left
+- [ ] 4.1 Source permissions, and the full and shareable estimates; the private store outside the project for restricted responses and the full estimate. Tests: a restricted source leaves no price in prompts, transcripts or any file in the project; `read_file` and the search tool find none after a run; a cache directory inside the project, directly or through a link, stores nothing
+- [ ] 4.2 The aggregator adapter (Nexar, if 0.2 allows it), with its responses in the private store, deleted after 24 hours, and a count of matched parts left
 - [ ] 4.3 `parts cost --refresh`, sharing quotas with `parts verify`
 
 ## 5. Prices from websites (design D6 to D8, D11; needs group 3, #653 and 0.2)
@@ -55,15 +55,15 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 ## 6. Prices from seller APIs (design D6, D11; needs 4.1 and #585's source modules)
 
 - [ ] 6.1 `lcsc` and `jlcpcb` responses to offers
-- [ ] 6.2 `digikey` responses to offers
+- [ ] 6.2 `digikey` responses to offers, kept in the private store. First settle with #585 that its own DigiKey evidence, stored inside the project, holds no prices
 
-## 7. Cost check and revision (design D10, D12; needs groups 2 to 5)
+## 7. Cost check and revision (design D10, D12; needs groups 2 to 5, and from #641 the version 2 manifest's `category`, `specs` and alternates, the category registry and its comparator)
 
 - [ ] 7.1 Run the check between part selection and the schematic scaffold; print the report and write the DECISIONS.md entry
 - [ ] 7.2 `estimate_cost`, a read-only tool present only when there is a source the model may see
 - [ ] 7.3 The revision run and its acceptance check in `finish`, with prices looked up for the new parts
 - [ ] 7.4 Approval of a revision under `--interactive`, the result cache for resume, and the question when a run is still over
-- [ ] 7.5 Tests with a scripted provider and finder: accepted swap, lower rating, unlisted IC, changed refs, higher total, fewer sellers, out of turns, every site down, no terminal, resume, swap declined
+- [ ] 7.5 Tests with a scripted provider and finder: accepted swap, lower rating, a rating the replacement does not state, a rating under other test conditions, an original without its required specs, unlisted IC, changed refs, higher total, fewer sellers, out of turns, every site down, no terminal, resume, swap declined
 
 ## 8. Prove it
 
