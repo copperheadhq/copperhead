@@ -29,6 +29,8 @@ export async function dispatchToolResult(
   opts: DispatchOpts = {},
 ): Promise<ToolResult> {
   if (opts.only && !opts.only.has(name)) return unavailable(name, ctx.editsUnlocked, 'not part of this skill');
+  const withheld = ctx.withheldTools?.get(name);
+  if (withheld !== undefined) return unavailable(name, ctx.editsUnlocked, `not part of this run: ${withheld}`);
   const entry = availableTools(ctx).find((e) => e.name === name);
   if (!entry) return unavailable(name, ctx.editsUnlocked);
   try {
@@ -143,7 +145,7 @@ export async function runSkillSubRun(opts: {
       if (res.undispatched) {
         const available = new Set(registry.list(ctx).filter((e) => e.kind === 'tool' && only.has(e.name)).map((e) => e.name));
         await ctx.transcript.event('undispatched-calls', { skill: skill.name, ...res.undispatched });
-        messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
+        messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked, ctx.withheldTools) });
       }
     }
   } finally {

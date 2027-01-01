@@ -179,6 +179,21 @@ describe('create layout-draft around board populate (#314)', () => {
     }
   }, 180_000);
 
+  it('withholds auto_route from the layout stage, and its prompt never says to call it (AC-24.33)', async () => {
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      layout.attempts = [async () => 'failure'];
+      await run(repo, brief);
+      const opts = layout.calls[0]!;
+      expect(Object.keys(opts.withheldTools ?? {})).toEqual(['auto_route']);
+      expect(opts.withheldTools?.auto_route).toContain('the pipeline routes the board after you finish');
+      expect(opts.stagePrompt).toContain('this stage has no auto_route');
+      expect(opts.stagePrompt).not.toContain('call auto_route');
+    } finally {
+      await cleanup();
+    }
+  }, 180_000);
+
   it('a numbered Draft quality heading satisfies the layout document gate (#327)', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'copperhead-layout-doc-'));
     try {

@@ -108,6 +108,13 @@ export interface RunOptions {
    * met, else what is missing.
    */
   stageGate?: () => Promise<string | null>;
+  /**
+   * Tools this run never lists, even once edits unlock, by name, each with the
+   * reason the model is told if it asks for one. A `create` stage uses it when a
+   * pipeline step of its own does that work after the run (layout-draft routes
+   * the board itself, so its agent has no `auto_route`: AC-24.33).
+   */
+  withheldTools?: Record<string, string>;
 }
 
 export interface RunResult {
@@ -299,6 +306,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     repairCycles: 0,
     finishRequest: null,
     ...(opts.stageGate ? { stageGate: opts.stageGate } : {}),
+    ...(opts.withheldTools && Object.keys(opts.withheldTools).length
+      ? { withheldTools: new Map(Object.entries(opts.withheldTools)) }
+      : {}),
   };
   if (config.board) {
     try {
@@ -381,7 +391,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     log(`re-opened ${reopened.length} deferred constraint revisit obligation(s)`);
   }
   const constraints = await loadConstraints(repoRoot);
-  let basePrompt = await buildSystemPrompt(repoRoot, config, constraints);
+  let basePrompt = await buildSystemPrompt(repoRoot, config, constraints, { withheld: ctx.withheldTools });
   if (reopened.length) {
     basePrompt += [
       '',
@@ -758,7 +768,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     if (res.undispatched) {
       const available = new Set(availableTools(ctx).map((t) => t.name));
       await transcript.event('undispatched-calls', { ...res.undispatched });
-      messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
+      messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked, ctx.withheldTools) });
     }
 
     // Not when this same turn went on to finish: a finish done is approved only

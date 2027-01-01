@@ -228,11 +228,19 @@ function detectUndispatched(prose: string, catalog: Set<string>): UndispatchedCa
  * sub-run has a fixed catalog without propose_change, so there the proposal advice
  * would point at a tool it cannot call (the same rule `detectMalformedCall` keeps).
  */
-export function renderUndispatched(calls: UndispatchedCalls, available: Set<string>, editsUnlocked: boolean): string {
+export function renderUndispatched(
+  calls: UndispatchedCalls,
+  available: Set<string>,
+  editsUnlocked: boolean,
+  withheld?: ReadonlyMap<string, string>,
+): string {
   const quote = (names: string[]) => names.map((n) => `"${n}"`).join(', ');
-  const unlocked = calls.unavailable.filter((n) => available.has(n));
-  const absent = calls.unavailable.filter((n) => !available.has(n));
+  // a tool the run withholds never appears, so neither "send it again" nor "propose first" applies
+  const kept = calls.unavailable.filter((n) => withheld?.has(n));
+  const unlocked = calls.unavailable.filter((n) => !withheld?.has(n) && available.has(n));
+  const absent = calls.unavailable.filter((n) => !withheld?.has(n) && !available.has(n));
   const lines = ['Some tool calls in your last reply did not run, so nothing they describe happened:'];
+  for (const name of kept) lines.push(`- "${name}": not part of this run, and it will not appear: ${withheld!.get(name)}`);
   if (unlocked.length) {
     lines.push(
       `- ${quote(unlocked)}: not in the tool catalog when you replied. ` +

@@ -90,6 +90,12 @@
 - [x] 10.3 The splice names existing copper that came back on another net (AC-24.32). Verify: a splice test re-nets a fixed segment in the import and checks the message.
 - [x] 10.4 The prompts and the tool description say to route a finished placement, and that the pipeline routes after `finish`. Verify: offline suite.
 
+## 11. One router run per layout-draft attempt
+
+- [x] 11.1 A run can withhold tools by name, each with a reason (`RunOptions.withheldTools`): the registry never lists a withheld tool, whatever its gate, a skill that needs one is absent too, and a call to one returns the reason without dispatching (AC-24.33). Verify: `test/withheld-tools.test.ts` unlocks edits in a run that withholds `auto_route`; every tool list the provider sees lacks it while `move_footprint` appears, the call answers with the reason, and the board is unchanged.
+- [x] 11.2 The workflow prompt and the undispatched-calls notice name a withheld tool for what it is: left out of the tools that unlock, never "call auto_route", and never sent back to `propose_change` (AC-24.33). Verify: the same file checks `buildSystemPrompt` and `renderUndispatched` with and without it.
+- [x] 11.3 `create` withholds `auto_route` from layout-draft, and its stage prompt, routing note and no-progress failure stop telling the agent to call it (AC-24.33, design D6, D10). Verify: `test/create-layout-draft.test.ts` checks the stage's run options and prompt.
+
 ## Workflow follow-up
 
 - Close #328 and #252 against this change once it is merged (the boundary decision is recorded in design D1/D2).

@@ -69,6 +69,11 @@ export interface RunContext {
   reportDrc?: CheckReport | null;
   /** The caller's completion contract, checked by `finish` (see RunOptions.stageGate). */
   stageGate?: () => Promise<string | null>;
+  /**
+   * Tools this run never lists, whatever their gate, by name, each with the
+   * reason the model is told when it asks for one (see RunOptions.withheldTools).
+   */
+  withheldTools?: ReadonlyMap<string, string>;
   /** Last check_legibility counts; feeds the run summary's verification section. */
   lastLegibility: { error: number; advisory: number } | null;
   /** Last score composite (AC-16.21); recorded in the run summary. */

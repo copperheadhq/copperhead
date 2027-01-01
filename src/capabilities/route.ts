@@ -87,7 +87,7 @@ export async function autoRoute(ctx: RunContext, rel: string, boardPath: string)
         : '';
       return {
         ok: false,
-        text: `not routed; the board was not changed: finish placement first. ${why[0]!.toUpperCase()}${why.slice(1)}: fix them, run run_drc, then call auto_route.${stale} The pipeline routes the board itself once the placement passes and you finish.\n${formatViolations(placed)}`,
+        text: `not routed; the board was not changed: finish placement first. ${why[0]!.toUpperCase()}${why.slice(1)}: fix them, run run_drc, then call auto_route.${stale}\n${formatViolations(placed)}`,
       };
     }
   }
