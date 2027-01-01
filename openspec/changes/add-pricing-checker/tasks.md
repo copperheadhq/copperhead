@@ -4,12 +4,12 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 
 ## 0. Decide
 
-- [ ] 0.1 Agree on this plan or #696, so that only one is implemented, and settle the open questions in design.md
+- [ ] 0.1 Agree with #696's author and reviewers that this is the one plan for the feature, and settle the open questions in design.md
 
 ## 1. Calculator (design D4; #696's first slice; needs `main` only)
 
 - [ ] 1.1 `src/costing/money.ts`: exact decimal amounts, half-up rounding to cents, and refusal of values it cannot represent
-- [ ] 1.2 `src/costing/estimate.ts`: offer validation, tier search, minimum, multiple, cap, fee, merging of lines with one SKU, lowest and stock-covered cost
+- [ ] 1.2 `src/costing/estimate.ts`: the versioned demand and offers of design D12, offer validation, tier search, minimum, multiple, cap, fee, merging of lines with one SKU, lowest and stock-covered cost
 - [ ] 1.3 `src/costing/verdict.ts`: `no-target`, `within`, `near`, `over`, `unknown`, compared at build scale
 - [ ] 1.4 Tests: buy-up wins and loses, multiples that skip a tier, cap below the need, ties, zero and unknown stock, stale and future offers, wrong currency; the tier search agrees with a brute-force search over bounded random offers
 - [ ] 1.5 Import test: `src/costing/` reaches no file system, network, clock, provider or KiCad code
@@ -23,12 +23,13 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 - [ ] 2.5 `record_constraint` refuses cost and price keys during `create`, and `finish` rejects a refusal whose only blockers are about cost; test that AC-3.4 still holds with a target set
 - [ ] 2.6 Tests: flag, stored, prompt and no-terminal order; skip; three bad answers; resume; a changed flag on resume
 
-## 3. Offline estimate (design D5, D10, D11; needs group 1 and #641)
+## 3. Offline estimate (design D5, D6, D10 to D13; needs group 1 and #641)
 
 - [ ] 3.1 `src/costing/demand.ts`: manifest to demand, with reasons for unpriced lines and the quantity rule of each basis
 - [ ] 3.2 `src/commands/parts-cost.ts`: the report, `--json`, and the standalone `--demand` and `--offers` files
-- [ ] 3.3 Tests: omitted connector, `dnp`, `noPart`, off-board, unverified and conflicting parts; exit codes; an empty directory; order files byte-identical
-- [ ] 3.4 Document the command, the config key and the offers file format
+- [ ] 3.3 `--compare` across suppliers, and the cart differences of a distributor basis
+- [ ] 3.4 Tests: omitted connector, `dnp`, `noPart`, off-board, unverified and conflicting parts; exit codes; an empty directory; order files byte-identical
+- [ ] 3.5 Document the command, the config key and the offers file format
 
 ## 4. Live prices (design D6, D8; needs the supplier sources of #585)
 
@@ -43,8 +44,8 @@ Each group is one reviewable PR. Groups 1 and 2 need only `main`. Every PR updat
 - [ ] 5.1 Run the check between part selection and the schematic scaffold; print the report and write the DECISIONS.md entry
 - [ ] 5.2 `estimate_cost`, a read-only tool present only when the basis may be shown to the model
 - [ ] 5.3 The revision run and its acceptance check in `finish`
-- [ ] 5.4 The result cache for resume, and the question when a run is still over
-- [ ] 5.5 Tests with a scripted provider: accepted swap, lower rating, unlisted IC, changed refs, higher total, out of turns, supplier down, no terminal, resume
+- [ ] 5.4 Approval of a revision under `--interactive`, the result cache for resume, and the question when a run is still over
+- [ ] 5.5 Tests with a scripted provider: accepted swap, lower rating, unlisted IC, changed refs, higher total, out of turns, supplier down, no terminal, resume, swap declined
 
 ## 6. Prove it
 

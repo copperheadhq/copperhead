@@ -54,6 +54,12 @@ Demand SHALL come from the parts manifest before any order filter. A required pa
 
 An offer SHALL be used only when its part number, manufacturer where known, packaging where pinned, currency and supplier match the line, and it is at most 24 hours old at the evaluation time. Every priced line SHALL show its supplier, SKU, source and time. One total SHALL NOT mix suppliers.
 
+#### Scenario: Two packagings match
+
+- **GIVEN** an unpinned line and two cut-tape offers for its MPN at one supplier
+- **WHEN** the line is priced
+- **THEN** it is unpriced with `ambiguous`, and neither offer is picked
+
 #### Scenario: A stale price
 
 - **GIVEN** an offer read 30 hours before the evaluation time
@@ -65,6 +71,32 @@ An offer SHALL be used only when its part number, manufacturer where known, pack
 - **GIVEN** a supplier that answers in EUR
 - **WHEN** the line is priced
 - **THEN** the offer is not used and nothing is converted
+
+### Requirement: Suppliers are compared as whole builds
+
+When asked to compare, the report SHALL price the whole BOM at each supplier separately and give a range only over suppliers that cover every line. The result against the target SHALL come from the chosen basis alone.
+
+#### Scenario: Range across two suppliers
+
+- **GIVEN** complete stock-covered totals of $40.00 and $44.00 and a build target of $42.00
+- **WHEN** the comparison is printed
+- **THEN** it shows $40.00 to $44.00 as observed totals and names the supplier that meets the target
+
+#### Scenario: One supplier lacks a part
+
+- **GIVEN** a supplier with no offer for a required connector
+- **WHEN** the comparison is printed
+- **THEN** that supplier is listed with the missing connector and is left out of the range
+
+### Requirement: Cart differences are shown
+
+For a distributor basis the report SHALL list required parts the cart file omits, quantities that differ from the priced order, and that packaging is not fixed by a cart that names parts by MPN. It SHALL NOT change the cart file.
+
+#### Scenario: The priced quantity is larger
+
+- **GIVEN** a line priced at 250 pieces where the cart file says 200
+- **WHEN** the report is printed
+- **THEN** it names the line and both quantities, and the cart file is unchanged
 
 ### Requirement: The estimate says what it leaves out
 

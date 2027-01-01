@@ -114,6 +114,12 @@ When the result is `over`, `create` SHALL run at most `maxRevisions` (default 1)
 - **WHEN** the revision replaces U1 with an IC the baseline manifest does not list as its alternate
 - **THEN** `finish` refuses, and the idea can appear only as a suggestion in the report
 
+#### Scenario: The user declines a swap
+
+- **GIVEN** `create --interactive` and a revision that passes every rule
+- **WHEN** the user declines it
+- **THEN** the baseline manifest stays and the run continues to the schematic
+
 #### Scenario: Still over
 
 - **GIVEN** a revision that could not reach the target

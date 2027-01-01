@@ -6,7 +6,7 @@
 
 This change asks for a parts budget at the start, steers part selection toward it, and estimates the finished BOM while parts can still be swapped cheaply. The budget is a target. Copperhead tries to meet it and says plainly when it did not, but it never stops a run over cost and never gives up a rating, a requirement or a verified part number to save money.
 
-It builds on the costing plan in [#696](https://github.com/copperheadhq/copperhead/pull/696) and the discussion on [#585](https://github.com/copperheadhq/copperhead/pull/585#issuecomment-7797932344). The calculator, the worked examples and the standalone use are that plan's. This change adds the architecture around them: the question, the soft-target rules, the cost revision, the price sources and the order to build it in. [design.md](design.md#relation-to-696) lists what is kept and what differs.
+It builds on the costing plan in [#696](https://github.com/copperheadhq/copperhead/pull/696) and the discussion on [#585](https://github.com/copperheadhq/copperhead/pull/585#issuecomment-7797932344). The calculator, the worked examples and the standalone use are that plan's. This change takes them in and adds the architecture around them: the question, the soft-target rules, the cost revision, the price sources and the order to build it in. It is proposed as the one plan for the feature. [design.md](design.md#relation-to-696) lists what is kept and what differs.
 
 ## What Changes
 
@@ -15,7 +15,7 @@ It builds on the costing plan in [#696](https://github.com/copperheadhq/copperhe
 - **A pure price calculator** (`src/costing/`): demand and offers in, an estimate out. Exact money, price breaks, minimums, order multiples and stock. No files, network, clock or model.
 - **A cost check after part selection**, before any schematic exists. The result is `within`, `near`, `over` or `unknown`, with every unpriced line named.
 - **One bounded cost revision when the estimate is over.** The agent gets the lines that cost the most and one attempt to lower them. Code accepts the result only if every requirement still holds and the estimate went down. Otherwise the original selection stays. Either way the run continues.
-- **`copperhead parts cost`**: the same estimate on demand. Offline by default; `--refresh` fetches prices. It also works outside a project, on supplied demand and offer files.
+- **`copperhead parts cost`**: the same estimate on demand. Offline by default; `--refresh` fetches prices. It also works outside a project, on supplied demand and offer files, and `--compare` shows the range across suppliers.
 - **Price sources** reuse the supplier modules of add-part-verification, with its credentials, quotas and network boundary. Each source declares whether its prices may be committed and whether they may be shown to the model.
 
 ## Capabilities

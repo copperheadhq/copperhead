@@ -114,6 +114,7 @@ A user who really wants a hard limit can still put a key in `budgets`, which beh
 - Money is held as integer millionths of a dollar. Each line is rounded once to cents, half up, and the total is the sum of the rounded lines. The per-board figure divides the total and is for display only; the verdict compares whole-build amounts.
 - Lines that buy the same SKU are merged before tiers, minimums and stock apply, so stock is never counted twice.
 - Two costs are computed: the lowest, and the lowest that reported stock covers. Unknown stock is not zero stock, and it is reported as unknown.
+- Graduated prices (a different rate for each slice of one order) and conditional fees ("free above 100") are refused, because the tier search is only correct for one rate per order and a fixed fee.
 - A missing order rule is never guessed. If the multiple or the fee is not known, the price is shown as a reference and the line stays unpriced.
 - An offer older than 24 hours at the evaluation time, dated in the future, in another currency, or for another MPN or packaging is not used, and the reason is listed.
 
@@ -132,7 +133,9 @@ Pricing unverified parts differs from #696. At stage 3 almost every part is unve
 
 For a distributor the quantity is `orderQuantity`, the rule `export bom` uses, with the same spares. For JLCPCB it is count per board × boards, because JLCPCB sets the quantity from the board count and adds its own attrition, which the report says is not included.
 
-**D6. Price the build the pipeline makes.** `create` ends in a JLCPCB order file, so the default basis is JLCPCB's parts catalog, matched by LCSC number. Two bases are never mixed in one total: a total made from the cheapest line at each supplier is an order nobody can place.
+**D6. Price the build the pipeline makes.** `create` ends in a JLCPCB order file, so the default basis is JLCPCB's parts catalog, matched by LCSC number. Two suppliers are never mixed in one total: a total made from the cheapest line at each is an order nobody can place.
+
+When offers from several suppliers are available, `parts cost --compare` prices the whole BOM at each one separately (#696's baskets). It shows the lowest and highest total among the suppliers that cover every line, and lists the others with what they lack. It is an observed range, not a forecast, and there is no averaging. The result against the target always comes from the chosen basis, so adding a supplier cannot change it.
 
 JLCPCB also charges a setup fee per distinct extended part. That is an assembly charge, so it is outside the total, but it can exceed the price of the part on a small build. The report therefore gives the number of extended parts, and the soft-target prompt prefers a basic part where one fits.
 
@@ -149,6 +152,8 @@ JLCPCB also charges a setup fee per distinct extended part. That is an assembly 
 An incomplete estimate can prove `over`, because a missing line only adds cost. It can never prove `within`. The tolerance is there because prices move daily, and reworking a design over 2% is not worth it.
 
 *The cost revision.* It runs at most once per run (`costTarget.maxRevisions`, default 1, 0 to turn it off), after stage 3 has been committed and before the schematic is scaffolded:
+
+With `--interactive`, which turns the human gates back on, the user sees each proposed swap and its saving and approves or declines the set before it is committed. This is #696's engineer review. Without the flag, the rules below decide alone.
 
 1. The pipeline keeps the committed manifest as the baseline and starts one agent run. Its prompt holds the gap, the lines that cost the most and the rules below.
 2. The agent edits `parts.intent.json`, calls `draft_bom`, and calls `finish`.
@@ -198,12 +203,56 @@ Not included: PCB, assembly and setup fees, attrition, shipping, tax.
 
 The prices above are made up. The full report goes in the run directory, which is gitignored. When the basis may be committed, the pipeline also appends one entry to `docs/DECISIONS.md` with the target, the result, the total, the time and any swap made for cost. Otherwise the entry says only that a target was set and the estimate is local. Prices never enter the manifest, BOM.md, `constraints.json` or the verification record.
 
-**D11. `copperhead parts cost`.** `parts cost [--boards N] [--budget USD] [--basis S] [--offers file] [--demand file] [--refresh] [--as-of T] [--json]`.
+**D11. `copperhead parts cost`.** `parts cost [--boards N] [--budget USD] [--basis S] [--compare] [--offers file] [--demand file] [--refresh] [--as-of T] [--json]`.
 
 - It is offline unless `--refresh` is given, and never calls a model.
 - `--demand` with `--offers` works in an empty directory, with no project and no KiCad. This is #696's standalone checker.
 - `--budget` and `--boards` apply to that one report and do not change the config.
 - It exits 0 whenever it produced a report, `over` included, and 2 on bad input. A soft target has no failing exit code, so nobody can turn it into a CI gate by accident.
+
+**D12. Data contract (from #696).** The calculator reads two versioned documents. The manifest adapter and the supplier sources build the same objects in memory, so a project and a pair of files give the same answer.
+
+```json
+{
+  "schemaVersion": 1,
+  "boards": 100,
+  "lines": [
+    { "id": "controller", "refs": ["U1", "U2"], "manufacturer": "Example Devices", "mpn": "EX100", "quantity": 200 }
+  ]
+}
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "shareWithModel": false,
+  "offers": [
+    {
+      "supplier": "Example Parts A", "currency": "USD",
+      "manufacturer": "Example Devices", "mpn": "EX100", "sku": "EX100-CT", "packaging": "cut_tape",
+      "sourceUrl": "https://supplier-a.example/parts/EX100-CT", "observedAt": "2026-12-24T05:00:00Z",
+      "order": { "minimum": 1, "multiple": 1, "cap": null },
+      "tiers": [{ "from": 1, "unitPrice": "0.20" }, { "from": 250, "unitPrice": "0.15" }],
+      "fixedFee": "0.00", "stock": 220
+    }
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `id` | Unique. A duplicate is an input error |
+| `quantity` | Final demand, spares included. Omitted when unknown, which leaves the line unpriced |
+| `sku`, `packaging` on a line | Optional pins. A pinned line matches only that offer |
+| Several offers still match an unpinned line at one supplier | Cut tape is used if exactly one offer has it; otherwise the line is unpriced: `ambiguous` |
+| `cap` | `null` means the supplier states no cap. A missing key means unknown, and the line is unpriced |
+| `multiple` | Counted from zero. #696 also allows an origin; no source here needs one |
+| `fixedFee`, `stock` | `"0.00"` and `0` are values. A missing key means unknown |
+| Money | Decimal strings with at most six decimal places |
+
+A malformed document is an input error (exit 2). One unusable offer is listed with its reason, and the other lines are still priced.
+
+**D13. Compare with the cart, and change nothing.** The DigiKey and Mouser carts name parts by MPN and leave out some rows, so the cart can buy something other than what was priced. For those bases the report lists the parts the cart omits, each quantity that differs (buying 250 when the cart says 200), and that the cart does not fix the packaging. The cart files stay byte-identical.
 
 ## Worked example
 
@@ -229,13 +278,29 @@ The total is $295.00, or $5.90 per board. With 10% tolerance the limit is $275.0
 | Standalone use on supplied files | `price estimate` | Kept, as `parts cost --demand --offers` |
 | Early optional budget, per board, kept apart from `budgets` | Proposed | Kept, with flags, storage and rollback behavior defined (D1 to D3) |
 | First supplier | DigiKey cut tape | JLCPCB, the build `create` makes (D6) |
-| Several suppliers | A range across complete baskets | One basis per estimate; a range can follow |
+| Several suppliers | A range across complete baskets | Kept as `--compare`; one chosen basis decides the result (D6) |
+| Input and output documents | Versioned demand and offers | Kept, with the order origin left out (D12) |
+| Cart differences | Shown, cart unchanged | Kept (D13) |
 | Unverified parts | Unpriced | Priced and counted (D5) |
 | Over budget with lines missing | Indeterminate | `over`, when the priced lines alone exceed the target (D7) |
-| When over | Options for the engineer to choose from | One automatic revision under fixed rules, then a report (D7) |
+| When over | Options for the engineer to choose from | One revision under fixed rules; the engineer approves it with `--interactive` (D7) |
+| Conflicting budget inputs | Rejected | A flag replaces the stored target, and the change is logged (D1, D2) |
 | Restricted prices and the model | Kept out of prompts | Same, enforced per source (D8) |
 
-Only one of the two changes should be implemented. If this one is accepted, #696's calculator slice maps onto task group 1 without changes and can start right away.
+This change takes in #696's architecture and is proposed as the one plan for the feature, so that only one is implemented. #696's calculator slice is task group 1 and can start right away.
+
+## Verification
+
+| Area | Cases | Must hold |
+| --- | --- | --- |
+| Arithmetic | Buying up wins and loses, ties, zero price, fixed fee, fractions of a cent | Matches a brute-force search over bounded random offers |
+| Order rules | Minimum, a multiple that skips a tier, cap below the need, unknown rule | Only legal quantities; unknown is never treated as free |
+| Stock | 220 in stock for 200 needed with a break at 250; zero; unknown; two lines on one SKU | Stock is counted once; unknown is not zero |
+| Offers | Wrong MPN, packaging or currency; stale; dated in the future; ambiguous | Not used, and the reason is shown |
+| Coverage | Missing connector, `dnp`, `noPart`, off-board, conflict, empty BOM | No required part disappears |
+| Target | Skip, flag, resume, rollback, no terminal, exactly on the target, within tolerance, incomplete | No hang, no second question, no false `within` |
+| Revision | Better, worse, unlisted IC, changed refs, out of turns, declined by the user | The baseline survives every rejection |
+| Boundaries | `check`, `export`, no credentials, restricted source, error paths | No new network call, no disclosed price, identical order files |
 
 ## Risks / Trade-offs
 
@@ -244,7 +309,7 @@ Only one of the two changes should be implemented. If this one is accepted, #696
 - **Most users have no supplier credentials**, so their result is `unknown`. Steering still works, and the report says what to set. Task 4.2 measures how many lines of a real BOM can be priced before this ships.
 - **Prices move.** Every report carries its time, offers expire after 24 hours, and the tolerance absorbs small changes.
 - **An extra agent run costs turns.** It happens only on `over`, once, and shows as its own row in the cost table.
-- **Two open plans for one feature.** See the table above.
+- **Two open plans for one feature.** #696 is still open. The table above maps it onto this change, so nothing in it is lost if this one goes forward.
 
 ## Migration
 
@@ -252,7 +317,7 @@ None. An existing project has no `costTarget` and behaves as before, except that
 
 ## Open questions
 
-1. Which plan goes forward: this one, or #696 with these parts added?
+1. Do reviewers, including #696's author, agree that this change replaces #696 as the plan?
 2. Is JLCPCB the right default basis, or should the prompt also ask how the boards will be assembled?
 3. Are 10% tolerance and one revision the right defaults?
 4. Is USD enough for a first version? Other currencies need an exchange rate with its own source and date.
