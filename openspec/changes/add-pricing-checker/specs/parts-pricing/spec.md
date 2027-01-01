@@ -2,37 +2,135 @@
 
 ## ADDED Requirements
 
-### Requirement: The calculator is pure and exact
+### Requirement: Prices come from several sellers
 
-The calculator SHALL take demand, offers, a target and an evaluation time as values, and SHALL give the same result for the same inputs. It SHALL NOT use files, a network, a clock, a provider or KiCad code, and SHALL NOT use floating point for money.
+For each distinct part the system SHALL look for prices at several sellers, from product pages found by web search when the user allows it, and from seller or aggregator APIs whose keys are set. It SHALL say for every line how many sellers were used, and SHALL NOT call the price of one seller a range.
 
-#### Scenario: Same inputs, same result
+#### Scenario: No supplier keys
 
-- **GIVEN** the same demand, offers, target and evaluation time
-- **WHEN** they are evaluated from a project and from standalone files
-- **THEN** the estimates are identical
+- **GIVEN** no supplier credentials and web prices allowed
+- **WHEN** a part is priced
+- **THEN** pages at different sellers are searched for and read, and each usable one adds a seller
 
-### Requirement: The cheapest legal order is found
+#### Scenario: Only one seller can be read
 
-For each line the calculator SHALL choose the lowest total cost over every price tier, using quantities that meet the demand, the minimum, the multiple and the cap. A tie SHALL go to the smaller quantity. It SHALL report separately the lowest cost that reported stock covers.
+- **GIVEN** a part for which four sites refuse the download and one gives price breaks
+- **WHEN** the report is printed
+- **THEN** the line shows one figure marked as 1 seller, and `--sources` lists why each other site gave nothing
+
+#### Scenario: The search limit is reached
+
+- **GIVEN** 40 distinct parts and a limit of 25 searches
+- **WHEN** prices are looked up
+- **THEN** the parts likely to cost the most are searched first, the rest are listed as `not-looked-up`, and the next run continues with them
+
+### Requirement: The model only finds pages
+
+The price finder SHALL return page URLs and nothing else. It SHALL be given the part number, the maker and supplier numbers, and SHALL NOT be given the quantity, the target or any price. Every price SHALL be read by code from the bytes it downloaded.
+
+#### Scenario: The model states a price
+
+- **WHEN** the finder's answer holds a price beside a URL
+- **THEN** the answer is refused and asked for once more, and the price is not used
+
+#### Scenario: Replay without a network
+
+- **GIVEN** stored pages and rates from an earlier run
+- **WHEN** the estimate is repeated with `--offline` and the same evaluation time
+- **THEN** it is identical, with no model call and no request
+
+### Requirement: A price is used only when it is proven
+
+A page price SHALL be used only if the page is about exactly this part number and states the price with its quantity and currency. Prose, a price with no quantity, a price under other products and a tax-included price SHALL NOT be used. Two different price lists for one part, packaging and currency SHALL give `ambiguous`.
+
+#### Scenario: One price with no quantity
+
+- **GIVEN** a page whose structured data says $1.40 with no quantity, and whose price table starts at $2.19 for 1
+- **WHEN** it is read
+- **THEN** the table is used and the $1.40 is ignored
+
+#### Scenario: A neighbouring part
+
+- **GIVEN** a page for `USB4105-GF-A-060`
+- **WHEN** prices for `USB4105-GF-A` are read
+- **THEN** the page gives no offer, with the reason `not-this-part`
+
+#### Scenario: A site changes its layout
+
+- **WHEN** a site reader finds data in a shape it does not know
+- **THEN** that site gives no price, and the reason is listed
+
+### Requirement: Sites that forbid automated reading are respected
+
+Price lookups SHALL obey `robots.txt`, the built-in denylist and the configured one, SHALL identify copperhead honestly, and SHALL NOT retry a refusal under another identity. Sites whose terms bar automated reading SHALL be on the denylist unless written permission is recorded.
+
+#### Scenario: An aggregator page
+
+- **WHEN** the finder proposes a Findchips or Octopart page
+- **THEN** it is not downloaded, and the reason names the site's terms
+
+#### Scenario: A bot wall
+
+- **WHEN** a site answers 403
+- **THEN** it is not asked again in that run, and it is listed as `http-403`
+
+### Requirement: The cheapest legal order is found at each seller
+
+For each seller the calculator SHALL choose the lowest total cost over every price tier, using quantities that meet the need, the minimum, the multiple and the cap. A tie SHALL go to the smaller quantity. The range SHALL use the lowest cost that reported stock covers. Unstated order rules SHALL be assumed to be a multiple of 1 and no fee, and marked.
 
 #### Scenario: Buying more costs less
 
 - **GIVEN** a need of 200, stock of 220, and tiers of $0.20 from 1 and $0.15 from 250
 - **WHEN** the line is priced
-- **THEN** the lowest cost is $37.50 for 250, and the lowest cost covered by stock is $40.00 for 200
+- **THEN** the lowest cost is $37.50 for 250, and the cost used in the range is $40.00 for 200
 
-#### Scenario: A reel does not pay off
+#### Scenario: The order multiple is not stated
 
-- **GIVEN** the same need and an offer of $0.14 with a minimum of 1,000
+- **GIVEN** a page with price breaks and a minimum, and no multiple
 - **WHEN** the line is priced
-- **THEN** that offer costs $140.00 and is not chosen
+- **THEN** the offer is used and marked `rules-assumed`
 
-#### Scenario: An order rule is missing
+### Requirement: The range is not distorted
 
-- **GIVEN** an offer whose order multiple is not stated
+Each seller SHALL count once per line, however many pages or aggregators show it. Reel-only offers that cost more than a smaller order, costs more than three times or less than a third of the median of three or more sellers, and brokers where another seller exists SHALL be listed and left out of the range. The typical cost SHALL be the median.
+
+#### Scenario: Three sellers
+
+- **GIVEN** costs of $135.00, $148.00 and $162.00 for one line
+- **WHEN** the range is made
+- **THEN** it is $135.00 low, $148.00 typical and $162.00 high, from 3 sellers
+
+#### Scenario: A reel for a small need
+
+- **GIVEN** a need of 100, and a seller offering only reels of 800 at a total of $464.00
+- **WHEN** the range is made
+- **THEN** that offer is listed as `bulk-only`, and the high cost stays $162.00
+
+#### Scenario: The same seller twice
+
+- **GIVEN** one seller found on its own page and through an aggregator
+- **WHEN** the range is made
+- **THEN** it counts as one seller, and its own page is used
+
+### Requirement: The BOM range says what it means
+
+The BOM's low, typical and high totals SHALL be the sums over its lines. The report SHALL say that the low total can need several orders, and SHALL list separately the total of each seller that covers every line. It SHALL state the build size, spares, coverage and unverified parts, and that PCB, assembly, setup fees, attrition, shipping and tax are not included.
+
+#### Scenario: One seller covers the board
+
+- **GIVEN** three sellers, of which only Seller A has every part
+- **WHEN** the report is printed
+- **THEN** it shows the BOM range and, separately, Seller A's total for one order
+
+### Requirement: Currencies are converted openly
+
+An offer in another currency SHALL be converted at a dated public reference rate, and the report SHALL show the original amount and the rate's date. An offer with no rate, or a rate more than four days old, SHALL NOT be used.
+
+#### Scenario: A site answers in euros
+
+- **GIVEN** a target in USD and a page with prices in EUR
 - **WHEN** the line is priced
-- **THEN** its price is shown as a reference, and the line is unpriced with the reason
+- **THEN** the cost is converted, marked as converted, and the euro amount is shown with `--sources`
 
 ### Requirement: Every required part is counted
 
@@ -50,60 +148,28 @@ Demand SHALL come from the parts manifest before any order filter. A required pa
 - **WHEN** the BOM is estimated
 - **THEN** it is unpriced with `identity-conflict`
 
-### Requirement: Offers match exactly, are fresh and name their source
+### Requirement: The calculation is pure, exact and dated
 
-An offer SHALL be used only when its part number, manufacturer where known, packaging where pinned, currency and supplier match the line, and it is at most 24 hours old at the evaluation time. Every priced line SHALL show its supplier, SKU, source and time. One total SHALL NOT mix suppliers.
-
-#### Scenario: Two packagings match
-
-- **GIVEN** an unpinned line and two cut-tape offers for its MPN at one supplier
-- **WHEN** the line is priced
-- **THEN** it is unpriced with `ambiguous`, and neither offer is picked
+The calculator SHALL take demand, offers, rates, a target and an evaluation time as values and SHALL give the same result for the same inputs. It SHALL NOT use files, a network, a clock, a provider or floating point for money. An offer more than 24 hours old SHALL NOT be used.
 
 #### Scenario: A stale price
 
 - **GIVEN** an offer read 30 hours before the evaluation time
 - **WHEN** the line is priced
-- **THEN** it is unpriced with `stale`, giving the age
+- **THEN** the offer is left out with `stale`, giving its age
 
-#### Scenario: Currency fallback
+#### Scenario: Same inputs, same result
 
-- **GIVEN** a supplier that answers in EUR
-- **WHEN** the line is priced
-- **THEN** the offer is not used and nothing is converted
-
-### Requirement: Suppliers are compared as whole builds
-
-When asked to compare, the report SHALL price the whole BOM at each supplier separately and give a range only over suppliers that cover every line. The result against the target SHALL come from the chosen basis alone.
-
-#### Scenario: Range across two suppliers
-
-- **GIVEN** complete stock-covered totals of $40.00 and $44.00 and a build target of $42.00
-- **WHEN** the comparison is printed
-- **THEN** it shows $40.00 to $44.00 as observed totals and names the supplier that meets the target
-
-#### Scenario: One supplier lacks a part
-
-- **GIVEN** a supplier with no offer for a required connector
-- **WHEN** the comparison is printed
-- **THEN** that supplier is listed with the missing connector and is left out of the range
+- **GIVEN** the same demand, offers, rates, target and evaluation time
+- **WHEN** they are evaluated from a project and from standalone files
+- **THEN** the estimates are identical
 
 ### Requirement: Cart differences are shown
 
-For a distributor basis the report SHALL list required parts the cart file omits, quantities that differ from the priced order, and that packaging is not fixed by a cart that names parts by MPN. It SHALL NOT change the cart file.
+When a seller's single-order total is shown and copperhead writes a cart for that seller, the report SHALL list required parts the cart omits, quantities that differ, and that a cart naming parts by MPN does not fix the packaging. It SHALL NOT change the cart file.
 
 #### Scenario: The priced quantity is larger
 
 - **GIVEN** a line priced at 250 pieces where the cart file says 200
 - **WHEN** the report is printed
 - **THEN** it names the line and both quantities, and the cart file is unchanged
-
-### Requirement: The estimate says what it leaves out
-
-The report SHALL state the build size, the supplier, the coverage, the number of unverified and extended parts, and that PCB, assembly and setup fees, attrition, shipping and tax are not included.
-
-#### Scenario: Extended parts on a JLCPCB build
-
-- **GIVEN** two distinct extended parts
-- **WHEN** the report is printed
-- **THEN** it gives the count and says their setup fees are not in the total

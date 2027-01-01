@@ -9,8 +9,13 @@
 #### Scenario: Attended first run
 
 - **GIVEN** a terminal, no stored target and no budget flag
-- **WHEN** the user runs `copperhead create --brief brief.md` and answers `12` and `50`
-- **THEN** `costTarget` holds `perBoard` `"12"` in USD for 50 boards before the first model call
+- **WHEN** the user runs `copperhead create --brief brief.md` and answers `12`, `50` and `y`
+- **THEN** `costTarget` holds `perBoard` `"12"` in USD for 50 boards with web prices on, before the first model call
+
+#### Scenario: Web prices are the user's choice
+
+- **WHEN** the web question is asked
+- **THEN** it names the provider that will receive the part numbers, and a `n` means no part number is sent for pricing
 
 #### Scenario: The user skips
 
@@ -74,23 +79,35 @@ The cost target SHALL be stored apart from `budgets` and the constraint registry
 
 ### Requirement: The cost check runs while parts can still change
 
-After part selection completes and before the schematic is scaffolded, `create` SHALL estimate the manifest and report one of `no-target`, `within`, `near`, `over` or `unknown`. Only complete, stock-covered estimates SHALL report `within` or `near`. An incomplete estimate SHALL report `over` when its priced lines alone exceed the target plus the tolerance.
+After part selection completes and before the schematic is scaffolded, `create` SHALL compare the typical total with the target and report `no-target`, `within`, `likely`, `near`, `over` or `unknown`. Only a complete estimate SHALL report `within`, `likely` or `near`. An incomplete one SHALL report `over` when its priced lines alone exceed the target plus the tolerance.
+
+#### Scenario: The range spans the target
+
+- **GIVEN** a complete estimate of $230.00 low, $245.00 typical and $270.00 high, and a build target of $250.00
+- **WHEN** the check runs
+- **THEN** the result is `likely`, and the report shows all three amounts
+
+#### Scenario: One seller is not enough for certainty
+
+- **GIVEN** a complete estimate below the target in which one line has a single seller
+- **WHEN** the check runs
+- **THEN** the result is `likely`, not `within`
 
 #### Scenario: Slightly above the target
 
-- **GIVEN** a complete estimate 6% above the target and a tolerance of 10%
+- **GIVEN** a complete estimate whose typical total is 5% above the target, and a tolerance of 10%
 - **WHEN** the check runs
 - **THEN** the result is `near`, no revision runs, and the report states the difference
 
 #### Scenario: A missing price cannot prove the target is met
 
-- **GIVEN** priced lines of $160.00, one unpriced connector and a build target of $250.00
+- **GIVEN** priced lines with a typical total of $174.00, one unpriced connector and a build target of $250.00
 - **WHEN** the check runs
 - **THEN** the result is `unknown` and names the connector
 
 #### Scenario: Price lookup fails
 
-- **WHEN** the supplier cannot be reached
+- **WHEN** no seller can be reached
 - **THEN** the affected lines are unpriced with the reason, and `create` goes on to the schematic stage
 
 ### Requirement: One bounded cost revision
@@ -100,7 +117,7 @@ When the result is `over`, `create` SHALL run at most `maxRevisions` (default 1)
 #### Scenario: A cheaper equivalent is accepted
 
 - **GIVEN** an `over` result and a connector whose replacement is no worse in every stated spec
-- **WHEN** the revised manifest validates and its total, from the same offers, is lower
+- **WHEN** the revised manifest validates and its typical total, from the same set of offers, is lower
 - **THEN** it is committed, and DECISIONS.md names both parts and the reason
 
 #### Scenario: A lower rating is rejected

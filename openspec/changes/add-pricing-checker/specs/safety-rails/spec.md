@@ -4,7 +4,7 @@
 
 ### Requirement: Price lookups stay inside the network boundary
 
-Prices SHALL be fetched only through the shared egress module, by `parts cost --refresh`, or by the cost check of a `create` run that has a target and a configured source. `check`, `export` and the calculator SHALL NOT be able to reach that code.
+Prices and exchange rates SHALL be fetched only through the shared egress module, by `parts cost` when asked to fetch, or by the cost check of a `create` run that has a target and an allowed source. `check`, `export` and the calculator SHALL NOT be able to reach that code.
 
 #### Scenario: Offline commands
 
@@ -15,16 +15,22 @@ Prices SHALL be fetched only through the shared egress module, by `parts cost --
 
 - **GIVEN** supplier credentials and no cost target
 - **WHEN** `create` runs
-- **THEN** it makes no price request
+- **THEN** it makes no price request and sends no part number to a search
 
 ### Requirement: Restricted prices are not disclosed
 
 Each price source SHALL declare whether its prices may be committed and whether they may be shown to a model. Prices that may not be shown, and results derived from them, SHALL NOT appear in prompts, tool results or transcripts. Prices that may not be committed SHALL NOT be written to a tracked file.
 
-#### Scenario: DigiKey basis
+#### Scenario: Restricted and open sources together
 
-- **GIVEN** a target priced on DigiKey offers
-- **WHEN** the estimate is over the target
+- **GIVEN** prices from shop pages and from the DigiKey API
+- **WHEN** the estimate is made
+- **THEN** the terminal shows the range from both, and prompts, transcripts and tracked files hold only the one made without DigiKey
+
+#### Scenario: Only restricted sources
+
+- **GIVEN** prices from the DigiKey API alone, and an estimate over the target
+- **WHEN** the check finishes
 - **THEN** the report is printed in the terminal, no cost revision runs, and no prompt, transcript or tracked file holds a price or the result
 
 ### Requirement: Cost does not change orders or gates
