@@ -10,10 +10,14 @@ import {
   runStatus,
   RepoLocks,
   mcpRenderer,
-  MCP_PROTOCOL_VERSION,
+  COPPERHEAD_VERSION,
+  COPPERHEAD_RUN_PROTOCOL,
   PIPELINE_TOOL_NAMES,
   TOOL_SCHEMA_VERSIONS,
 } from '../src/mcp/server.js';
+import { SURFACE, SERVER_INSTRUCTIONS } from '../src/mcp/surface.js';
+import { collectCapabilities } from '../src/commands/capabilities.js';
+import { createRequire } from 'node:module';
 import { registry } from '../src/agent/tools.js';
 import { runCheck } from '../src/commands/check.js';
 import { runInit } from '../src/memory/scaffold.js';
@@ -100,20 +104,103 @@ describe('MCP tool surface is the whole surface (spec: opacity)', () => {
   });
 });
 
-describe('experimental status is declared, not assumed (design D7)', () => {
-  it('pins a 0. major so stabilizing is a deliberate edit', () => {
-    expect(MCP_PROTOCOL_VERSION).toMatch(/^0\./);
-  });
-
-  it('tells the host the surface is unstable', async () => {
+describe('the surface is stable and reported through the run protocol (stabilize D2)', () => {
+  it('reports the package version as serverInfo.version and names copperhead-run/1', async () => {
     const repo = await fixture();
     const server = createMcpServer({ repoRoot: repo });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test', version: '1' });
     await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
     cleanups.push(async () => void (await Promise.allSettled([client.close(), server.close()])));
-    expect(client.getServerVersion()?.version).toBe(MCP_PROTOCOL_VERSION);
-    expect(client.getInstructions()).toMatch(/EXPERIMENTAL|unstable/i);
+    const pkg = createRequire(import.meta.url)('../package.json') as { version: string };
+    expect(client.getServerVersion()).toEqual({ name: 'copperhead', version: pkg.version });
+    expect(COPPERHEAD_VERSION).toBe(pkg.version);
+    expect(client.getInstructions()).toContain(COPPERHEAD_RUN_PROTOCOL);
+    // Stabilizing was a deliberate edit; this keeps it from quietly reverting.
+    expect(client.getInstructions()).not.toMatch(/EXPERIMENTAL|unstable/i);
+  });
+
+  it('carries the protocol beside the schema version in every tool _meta', async () => {
+    const repo = await fixture();
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const { tools } = await client.listTools();
+    for (const t of tools) {
+      expect(t._meta).toEqual({
+        schemaVersion: TOOL_SCHEMA_VERSIONS[t.name as keyof typeof TOOL_SCHEMA_VERSIONS],
+        protocol: 'copperhead-run/1',
+      });
+    }
+  });
+
+  it('agrees with the mcp block of copperhead capabilities (spec: server and handshake agree)', async () => {
+    const repo = await fixture();
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const { tools } = await client.listTools();
+    const report = await collectCapabilities({
+      commands: [],
+      deps: { kicadVersion: async () => null, gitVersion: async () => null, openspecVersion: async () => null },
+    });
+    const fromServer = tools
+      .map((t) => ({ name: t.name, schemaVersion: (t._meta as { schemaVersion: number }).schemaVersion, annotations: t.annotations }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const fromHandshake = report.mcp.tools
+      .map(({ name, schemaVersion, annotations }) => ({ name, schemaVersion, annotations }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    expect(fromServer).toEqual(fromHandshake);
+    expect(report.mcp.protocol).toBe(report.protocol);
+  });
+});
+
+describe('tool annotations state each tool\'s effects (stabilize D5)', () => {
+  const expected: Record<string, { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }> = {
+    copperhead_check: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    copperhead_sync: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    copperhead_doctor: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    copperhead_init: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    copperhead_do: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    copperhead_sync_resolve: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  };
+
+  it('annotates every tool with a title and its real effects, under 64-character names', async () => {
+    const repo = await fixture();
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(expected).sort());
+    for (const t of tools) {
+      expect(t.name.length, t.name).toBeLessThanOrEqual(64);
+      expect(t.title, `${t.name} title`).toBeTruthy();
+      expect(t.annotations?.title, `${t.name} annotations.title`).toBe(t.title);
+      const { title: _title, ...hints } = t.annotations ?? {};
+      expect(hints, t.name).toEqual(expected[t.name]);
+    }
+  });
+});
+
+describe('descriptions describe behavior only (stabilize D6)', () => {
+  // Phrasing that steers a host model away from its own tools. The directory
+  // rejects it in tool descriptions; the companion skill is where that advice lives.
+  const DIRECTIVES = [/instead of/i, /only way/i, /do not use/i, /never edit/i, /call this first/i, /you must/i];
+
+  it('carries no directive about other tools in any description or the instructions', () => {
+    const texts: [string, string][] = [
+      ['instructions', SERVER_INSTRUCTIONS],
+      ...SURFACE.map((t): [string, string] => [t.name, t.description]),
+    ];
+    for (const [where, text] of texts) {
+      for (const d of DIRECTIVES) expect(text, `${where} matches ${d}`).not.toMatch(d);
+    }
+  });
+
+  it('says on every mutating tool what it changes and what it needs', () => {
+    for (const t of SURFACE.filter((s) => !s.annotations.readOnlyHint)) {
+      expect(t.description, t.name).toMatch(/Requires|requires/);
+    }
+    for (const t of SURFACE.filter((s) => s.needsModel)) {
+      expect(t.description, t.name).toMatch(/model provider/);
+    }
   });
 });
 
@@ -210,7 +297,7 @@ describe('key handling degrades honestly (design D4)', () => {
 });
 
 describe('copperhead_sync', () => {
-  it('is verify-only without resolve and changes nothing', async () => {
+  it('is verify-only and changes nothing', async () => {
     const repo = await fixture();
     const { client, close } = await connect(repo);
     cleanups.push(close);
@@ -218,7 +305,35 @@ describe('copperhead_sync', () => {
     expect(env.data).toHaveProperty('resolvable');
     expect(env.data).toHaveProperty('violations');
   });
+
+  it('refuses the old resolve input by naming copperhead_sync_resolve, running nothing (stabilize D3)', async () => {
+    const repo = await fixture();
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const probe = vi.spyOn(kicad, 'kicadCliVersion');
+    try {
+      const env = envelopeOf(await client.callTool({ name: 'copperhead_sync', arguments: { resolve: true } }));
+      expect(env.ok).toBe(false);
+      expect(env.error?.kind).toBe('validation');
+      expect(env.error?.message).toContain('copperhead_sync_resolve');
+      // Refused before any phase: not even the kicad-cli preflight ran.
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('refuses any other unexpected input instead of silently dropping it', async () => {
+    const repo = await fixture();
+    const { client, close } = await connect(repo);
+    cleanups.push(close);
+    const env = envelopeOf(await client.callTool({ name: 'copperhead_sync', arguments: { fix: 'all' } }));
+    expect(env.error?.kind).toBe('validation');
+    expect(env.error?.message).toContain('fix');
+  });
 });
+
+// copperhead_sync_resolve's scenarios need fixtures in known states; see mcp-sync-resolve.test.ts.
 
 describe('run status mapping (design D6)', () => {
   const base = { summary: '', transcriptDir: '/t', filesTouched: [], stats: {}, cacheHits: 0 } as never;

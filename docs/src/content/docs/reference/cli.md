@@ -302,9 +302,22 @@ Offline, deterministic capability handshake for non-interactive consumers (CI ru
     "git": "2.43.0",
     "openspec": "1.14.1",
     "node": "v20.19.0"
+  },
+  "mcp": {
+    "protocol": "copperhead-run/1",
+    "tools": [
+      {
+        "name": "copperhead_check",
+        "schemaVersion": 1,
+        "annotations": { "title": "Verify the KiCad project", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        "needsModel": false
+      }
+    ]
   }
 }
 ```
+
+`mcp` lists the six tools `copperhead mcp` serves, with their schema versions and annotations (one shown above). It comes from the same table the server registers from, so the two always agree; see [MCP server and Claude](/reference/mcp/).
 
 The protocol major is the compatibility boundary: consumers must reject an unknown major (for example `copperhead-run/2`) and should ignore unknown fields for forward compatibility. `features` is empty in Phase 0; entries appear only once the corresponding stream features are implemented and verified.
 

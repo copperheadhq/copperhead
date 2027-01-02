@@ -44,5 +44,5 @@ The entry points already exist and return structured results (`runCheck`, `syncV
 
 Not part of this change; listed so the gate is explicit.
 
-- [ ] 5.1 Report the surface through `copperhead capabilities --json` and the `copperhead-run/<major>` constant; drop the local version constant
-- [ ] 5.2 Submit registry listings (modelcontextprotocol servers repo, community registries); track links in `integrations/README`
+- [x] 5.1 Report the surface through `copperhead capabilities --json` and the `copperhead-run/<major>` constant; drop the local version constant (done in `stabilize-mcp-distribution`, on top of `add-run-protocol-handshake`)
+- [x] 5.2 Submit registry listings (modelcontextprotocol servers repo, community registries); track links in `integrations/README` (done in `stabilize-mcp-distribution`: MCP Registry publishing from the release workflow, the Claude Code marketplace, and directory readiness)

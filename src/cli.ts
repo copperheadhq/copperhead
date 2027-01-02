@@ -611,13 +611,21 @@ program
 
 program
   .command('mcp')
-  .description('EXPERIMENTAL: serve the gated pipeline to MCP hosts over stdio (unstable surface)')
+  .description('serve the gated pipeline to MCP hosts over stdio (protocol copperhead-run/1)')
   // `--repo` is also a global flag, but a host config reads as
   // `args: ["mcp", "--repo", "/path"]`, so the command accepts it locally too.
-  .option('--repo <path>', 'target repository (default: cwd)')
+  .option('--repo <path>', 'target repository (default: $CLAUDE_PROJECT_DIR when a host sets it, else cwd)')
   .action(async (opts: { repo?: string }) => {
-    const repo = repoOf(opts.repo ? { repo: opts.repo } : program.opts());
     try {
+      // Normalize before anything reads the environment: a host passes unset
+      // `${VAR}` references through literally, and plugin options arrive as
+      // COPPERHEAD_HOST_* (design D7).
+      const { normalizeHostEnv, defaultMcpRepo } = await import('./mcp/host-env.js');
+      normalizeHostEnv();
+      // A plugin's server command may name no variable but ${CLAUDE_PLUGIN_ROOT},
+      // so the project directory arrives through the environment instead.
+      const explicit = opts.repo ?? (program.opts() as { repo?: string }).repo;
+      const repo = repoOf({ repo: explicit ?? defaultMcpRepo() });
       // Imported lazily, like `skill`: the MCP SDK and zod are a ~150ms load
       // that every other command — including the pre-commit `check` — would
       // otherwise pay, and a resolution failure here would take down the whole

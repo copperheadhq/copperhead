@@ -5,7 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { MCP_PROTOCOL_VERSION, PIPELINE_TOOL_NAMES } from '../src/mcp/server.js';
+import { COPPERHEAD_VERSION, PIPELINE_TOOL_NAMES } from '../src/mcp/server.js';
+import { readFileSync, existsSync } from 'node:fs';
 import { tempFixtureRepo } from './helpers.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,7 +37,7 @@ describe('copperhead mcp over real stdio', () => {
     await client.connect(transport);
     cleanups.push(async () => void (await client.close().catch(() => {})));
 
-    expect(client.getServerVersion()?.version).toBe(MCP_PROTOCOL_VERSION);
+    expect(client.getServerVersion()?.version).toBe(COPPERHEAD_VERSION);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...PIPELINE_TOOL_NAMES].sort());
 
@@ -89,4 +90,73 @@ describe('copperhead mcp over real stdio', () => {
     expect(check.ok).toBe(false);
     expect(check.error.kind).toBe('unavailable');
   }, 180_000);
+});
+
+describe('copperhead mcp as a plugin host launches it (stabilize D7)', () => {
+  const cleanups: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!();
+  });
+
+  it('serves CLAUDE_PROJECT_DIR with no --repo, reports the package version, and uses a host-supplied key without leaking it', async () => {
+    const { repo, cleanup } = await tempFixtureRepo();
+    cleanups.push(cleanup);
+    const env: Record<string, string> = { ...(process.env as Record<string, string>), NO_COLOR: '1' };
+    for (const n of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'COPPERHEAD_MODEL']) delete env[n];
+    const key = 'sk-ant-hostsupplied0123456789abcdef';
+    Object.assign(env, {
+      CLAUDE_PROJECT_DIR: repo,
+      COPPERHEAD_HOST_ANTHROPIC_API_KEY: key,
+      // Unset plugin options reach the server as literal placeholders.
+      COPPERHEAD_HOST_OPENAI_API_KEY: '${user_config.openai_api_key}',
+      COPPERHEAD_HOST_MODEL: '',
+    });
+    const transport = new StdioClientTransport({ command: 'npx', args: ['tsx', 'src/cli.ts', 'mcp'], cwd: ROOT, env });
+    const client = new Client({ name: 'stdio-plugin-host', version: '1' });
+    await client.connect(transport);
+    cleanups.push(async () => void (await client.close().catch(() => {})));
+
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string };
+    expect(client.getServerVersion()?.version).toBe(pkg.version);
+    expect(client.getInstructions()).toContain('copperhead-run/1');
+
+    const raw = (
+      (await client.callTool({ name: 'copperhead_doctor', arguments: {} })) as { content: { text: string }[] }
+    ).content[0]!.text;
+    expect(raw).not.toContain(key);
+    const doctor = JSON.parse(raw);
+    const provider = (doctor.data.checks as { name: string; status: string; detail: string }[]).find(
+      (c) => c.name === 'provider',
+    );
+    // The one real credential resolves: the placeholder was not counted as a second.
+    expect(provider?.status, provider?.detail).toBe('ok');
+    expect(provider?.detail).not.toMatch(/ambiguous/);
+
+    // It served the host's project, not the cwd it was launched from (ROOT):
+    // init writes the docs scaffold into CLAUDE_PROJECT_DIR and nowhere else.
+    const rootHadSpec = existsSync(path.join(ROOT, 'docs', 'SPEC.md'));
+    const init = JSON.parse(
+      ((await client.callTool({ name: 'copperhead_init', arguments: {} })) as { content: { text: string }[] }).content[0]!
+        .text,
+    );
+    expect(init.ok, init.summary).toBe(true);
+    expect(existsSync(path.join(repo, 'docs', 'SPEC.md'))).toBe(true);
+    expect(existsSync(path.join(ROOT, 'docs', 'SPEC.md'))).toBe(rootHadSpec);
+  }, 180_000);
+});
+
+describe('copperhead --help (cli-surface: mcp command)', () => {
+  it('lists mcp without an experimental marker', async () => {
+    const { execa } = await import('execa');
+    const res = await execa('npx', ['tsx', 'src/cli.ts', '--help'], { cwd: ROOT, env: { ...process.env, NO_COLOR: '1' } });
+    // Commander wraps long descriptions onto indented continuation lines.
+    const lines = res.stdout.split('\n');
+    const at = lines.findIndex((l) => /^\s{2}mcp\b/.test(l));
+    expect(at, 'mcp is missing from --help').toBeGreaterThanOrEqual(0);
+    let end = at + 1;
+    while (end < lines.length && /^\s{4,}\S/.test(lines[end]!)) end++;
+    const line = lines.slice(at, end).join(' ').replace(/\s+/g, ' ');
+    expect(line).not.toMatch(/experimental/i);
+    expect(line).toContain('copperhead-run/1');
+  }, 60_000);
 });

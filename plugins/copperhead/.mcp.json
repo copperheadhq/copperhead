@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "copperhead": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "copperhead@0.15.1",
+        "mcp"
+      ],
+      "env": {
+        "COPPERHEAD_HOST_MODEL": "${user_config.model}",
+        "COPPERHEAD_HOST_ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
+        "COPPERHEAD_HOST_OPENAI_API_KEY": "${user_config.openai_api_key}"
+      }
+    }
+  }
+}

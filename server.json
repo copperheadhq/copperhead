@@ -1,0 +1,71 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.copperheadhq/copperhead",
+  "title": "Copperhead",
+  "description": "Change and verify KiCad projects through a spec-gated, ERC/DRC-verified pipeline that rolls back",
+  "version": "0.15.1",
+  "websiteUrl": "https://docs.copperhead.sh/reference/mcp/",
+  "repository": {
+    "url": "https://github.com/copperheadhq/copperhead",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://docs.copperhead.sh/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "copperhead",
+      "version": "0.15.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "--repo",
+          "description": "The KiCad project (a git repository) to serve. Defaults to CLAUDE_PROJECT_DIR when the host sets it, else the working directory.",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "description": "Anthropic API key. Needed only by copperhead_do and copperhead_sync_resolve when the model is an Anthropic one.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "description": "OpenAI API key. Needed only by copperhead_do and copperhead_sync_resolve when the model is an OpenAI one.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "COPPERHEAD_MODEL",
+          "description": "Model for copperhead_do and copperhead_sync_resolve: claude, gpt-5, claude-code, codex, cursor, or a provider model id.",
+          "isRequired": false
+        },
+        {
+          "name": "COPPERHEAD_KICAD_CLI",
+          "description": "Path to kicad-cli when it is not on PATH or in the default KiCad install location.",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

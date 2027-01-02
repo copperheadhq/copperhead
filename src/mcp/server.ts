@@ -1,15 +1,20 @@
 /**
  * `copperhead mcp` — a stdio MCP server exposing the gated pipeline to MCP
- * hosts as five opaque, outcome-level tools (design D1).
+ * hosts as six opaque, outcome-level tools (add-mcp-server design D1).
  *
  * The security boundary is tool granularity, not prompt wording. Hosts get
- * `check`, `do`, `sync` and `init` as whole-pipeline invocations, plus the
- * read-only `doctor` probe, and nothing finer: no file-edit tool, no raw KiCad
- * tool, no way to drive one step of the loop. There is therefore no sequence of MCP calls that skips the spec gate or
- * the verification gate, because every mutating path runs the same loop the CLI
+ * `check`, `sync`, `sync_resolve`, `do` and `init` as whole-pipeline
+ * invocations, plus the read-only `doctor` probe, and nothing finer: no
+ * file-edit tool, no raw KiCad tool, no way to drive one step of the loop.
+ * There is therefore no sequence of MCP calls that skips the spec gate or the
+ * verification gate, because every mutating path runs the same loop the CLI
  * runs. Safety rails are inherited rather than restated — this module is a
  * transport adapter over the existing command entry points, and deliberately
  * owns no policy of its own.
+ *
+ * Names, titles, descriptions, annotations and schema versions come from the
+ * surface table in surface.ts, which `copperhead capabilities` also reads, so
+ * the two can never report different surfaces (stabilize-mcp-distribution D1).
  *
  * Two rails are enforced here because they are properties of the transport
  * rather than of the pipeline: stdout carries only the JSON-RPC stream (every
@@ -35,44 +40,27 @@ import { runAgentLoop, type RunResult } from '../agent/loop.js';
 import { kicadCliVersion } from '../kicad/cli.js';
 import { seal, type ToolResult, type ToolErrorKind } from '../agent/envelope.js';
 import { plainRenderer, type ProgressRenderer } from '../agent/render.js';
+import {
+  COPPERHEAD_RUN_PROTOCOL,
+  PIPELINE_TOOL_NAMES,
+  SERVER_INSTRUCTIONS,
+  TOOL_SCHEMA_VERSIONS,
+  surfaceTool,
+  type PipelineToolName,
+} from './surface.js';
 
-/** The copperhead package version, for run self-description (AC-8.1). This is
- *  deliberately not MCP_PROTOCOL_VERSION: run metadata records which copperhead
- *  produced a commit, and the transport's own version would be a false answer. */
-const { version: COPPERHEAD_VERSION } = createRequire(import.meta.url)('../../package.json') as { version: string };
-
-/**
- * Unstable by declaration (design D7). The `0.` major is load-bearing: it is
- * the signal to hosts that tool names, input schemas and result shapes may
- * change in any release, and it is what defers a registry listing until the
- * stabilization criteria in the proposal are met. A test asserts the `0.`, so
- * removing the experimental status is a deliberate edit rather than a drift.
- */
-export const MCP_PROTOCOL_VERSION = '0.1.0';
-
-/** The entire surface. Anything not on this list is not reachable over MCP. */
-export const PIPELINE_TOOL_NAMES = [
-  'copperhead_check',
-  'copperhead_do',
-  'copperhead_sync',
-  'copperhead_init',
-  'copperhead_doctor',
-] as const;
-
-export type PipelineToolName = (typeof PIPELINE_TOOL_NAMES)[number];
+export { COPPERHEAD_RUN_PROTOCOL, PIPELINE_TOOL_NAMES, TOOL_SCHEMA_VERSIONS, type PipelineToolName };
 
 /**
- * Per-tool input schema versions, bumped when a tool's inputs change shape.
- * Separate from MCP_PROTOCOL_VERSION so one tool changing does not imply the
- * whole surface did.
+ * The copperhead package version. It is both `serverInfo.version` — MCP defines
+ * that field as the implementation's version — and the version run metadata
+ * records (AC-8.1). The surface's own identity is the run protocol
+ * (COPPERHEAD_RUN_PROTOCOL), reported in the instructions, in each tool's
+ * `_meta`, and by `copperhead capabilities` (stabilize-mcp-distribution D2).
  */
-export const TOOL_SCHEMA_VERSIONS: Record<PipelineToolName, number> = {
-  copperhead_check: 1,
-  copperhead_do: 1,
-  copperhead_sync: 1,
-  copperhead_init: 1,
-  copperhead_doctor: 1,
-};
+export const COPPERHEAD_VERSION = (
+  createRequire(import.meta.url)('../../package.json') as { version: string }
+).version;
 
 /** Human-readable output goes to stderr; stdout belongs to JSON-RPC alone. */
 const note = (line: string): void => {
@@ -213,14 +201,8 @@ export function createMcpServer(opts: ServerOptions): McpServer {
   const locks = new RepoLocks();
 
   const server = new McpServer(
-    { name: 'copperhead', version: MCP_PROTOCOL_VERSION },
-    {
-      instructions:
-        'EXPERIMENTAL, UNSTABLE SURFACE: tool names, inputs and result shapes may change in any release. ' +
-        'Use these tools to change or verify a KiCad project instead of editing .kicad_sch / .kicad_pcb files ' +
-        'directly. Every mutation runs a spec-gated, verified, rollback-on-failure pipeline; editing the files ' +
-        'yourself bypasses all of it.',
-    },
+    { name: 'copperhead', version: COPPERHEAD_VERSION },
+    { instructions: SERVER_INSTRUCTIONS },
   );
 
   const toMcp = (result: ToolResult): { content: { type: 'text'; text: string }[]; isError?: boolean } => ({
@@ -228,16 +210,24 @@ export function createMcpServer(opts: ServerOptions): McpServer {
     ...(result.ok ? {} : { isError: true }),
   });
 
+  /** The registration fields the surface table owns for `name`. */
+  const described = (name: PipelineToolName) => {
+    const t = surfaceTool(name);
+    return {
+      title: t.title,
+      description: t.description,
+      annotations: { ...t.annotations },
+      _meta: { schemaVersion: t.schemaVersion, protocol: COPPERHEAD_RUN_PROTOCOL },
+    };
+  };
+
+  /** Inputs a no-argument tool was called with, so it can refuse them by name. */
+  const unexpectedKeys = (args: unknown): string[] =>
+    args && typeof args === 'object' ? Object.keys(args as Record<string, unknown>) : [];
+
   server.registerTool(
     'copperhead_check',
-    {
-      title: 'Verify the KiCad project',
-      description:
-        'Run ERC, DRC, doc-drift and spec validation on the project. Makes no model call and no network call, ' +
-        'and changes nothing. Safe to call at any time, including concurrently.',
-      inputSchema: {},
-      _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_check },
-    },
+    { ...described('copperhead_check'), inputSchema: {} },
     async () => {
       const kicad = await requireKicad();
       if ('error' in kicad) return toMcp(kicad.error);
@@ -265,15 +255,7 @@ export function createMcpServer(opts: ServerOptions): McpServer {
 
   server.registerTool(
     'copperhead_doctor',
-    {
-      title: 'Check that this host can run copperhead',
-      description:
-        'Probe the environment copperhead needs: node, kicad-cli, git, openspec, and whether a model credential ' +
-        'resolves. Makes no model call and no network call, and changes nothing. Call this first when another ' +
-        'tool reports that something is unavailable.',
-      inputSchema: {},
-      _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_doctor },
-    },
+    { ...described('copperhead_doctor'), inputSchema: {} },
     async () => {
       // Deliberately no requireKicad() preflight. A missing kicad-cli is the
       // single most likely thing a host needs told about, and gating this tool
@@ -301,15 +283,10 @@ export function createMcpServer(opts: ServerOptions): McpServer {
   server.registerTool(
     'copperhead_init',
     {
-      title: 'Scaffold design docs from the schematic',
-      description:
-        'Generate the docs/ memory scaffold from an existing schematic. Also installs a git pre-commit hook ' +
-        'that runs copperhead check before each commit. Idempotent, and refuses rather than overwriting docs ' +
-        'a human has hand-edited.',
+      ...described('copperhead_init'),
       inputSchema: {
         path: z.string().optional().describe('where to look for KiCad files, relative to the repo root'),
       },
-      _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_init },
     },
     async ({ path: searchPath }) => {
       const kicad = await requireKicad();
@@ -353,16 +330,11 @@ export function createMcpServer(opts: ServerOptions): McpServer {
   server.registerTool(
     'copperhead_do',
     {
-      title: 'Make a verified change to the project',
-      description:
-        'Run the full gated pipeline for a change request: propose, spec-gate, edit, verify with ERC/DRC, repair, ' +
-        'and commit — or roll back to the pre-run state if verification cannot be satisfied. This is the only way ' +
-        'to change the project. Long-running; progress is streamed. Requires an API key in the environment.',
+      ...described('copperhead_do'),
       inputSchema: {
         request: z.string().min(1).describe('the change request, in natural language'),
         dry_run: z.boolean().optional().describe('propose the change and write nothing'),
       },
-      _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_do },
     },
     async ({ request, dry_run: dryRun }, extra) => {
       const kicad = await requireKicad();
@@ -433,18 +405,39 @@ export function createMcpServer(opts: ServerOptions): McpServer {
 
   server.registerTool(
     'copperhead_sync',
-    {
-      title: 'Verify design-state consistency, and optionally resolve drift',
-      description:
-        'Run the deterministic consistency check across docs, constraints and the KiCad files. With resolve=true, ' +
-        'additionally run the gated loop to fix the drift it found. Requirement violations are always reported and ' +
-        'never auto-resolved — those are for a human. resolve=true requires an API key in the environment.',
-      inputSchema: {
-        resolve: z.boolean().optional().describe('run the LLM resolve phase for resolvable drift'),
-      },
-      _meta: { schemaVersion: TOOL_SCHEMA_VERSIONS.copperhead_sync },
+    // A loose object, not a raw empty shape: zod's default object strips unknown
+    // keys, so a caller still passing the old `resolve: true` would silently get
+    // a verify-only run back as ok. Keeping the keys lets the handler refuse
+    // them with an error that names where resolution moved (design D3).
+    { ...described('copperhead_sync'), inputSchema: z.looseObject({}) },
+    async (args) => {
+      const extra = unexpectedKeys(args);
+      if (extra.length) {
+        return toMcp(
+          failure(
+            'validation',
+            extra.includes('resolve')
+              ? 'copperhead_sync takes no inputs and only reports drift. To fix resolvable drift, call ' +
+                  'copperhead_sync_resolve (resolve moved there in copperhead-run/1).'
+              : `copperhead_sync takes no inputs; got ${extra.join(', ')}`,
+          ),
+        );
+      }
+      const kicad = await requireKicad();
+      if ('error' in kicad) return toMcp(kicad.error);
+      try {
+        const report = await syncVerify(repoRoot);
+        return toMcp(seal({ ok: true, summary: formatSyncReport(report), viewHint: 'diagnostic', data: report }));
+      } catch (err) {
+        return toMcp(failure('exception', (err as Error).message));
+      }
     },
-    async ({ resolve }, extra) => {
+  );
+
+  server.registerTool(
+    'copperhead_sync_resolve',
+    { ...described('copperhead_sync_resolve'), inputSchema: {} },
+    async (_args, extra) => {
       const kicad = await requireKicad();
       if ('error' in kicad) return toMcp(kicad.error);
       let report;
@@ -454,9 +447,7 @@ export function createMcpServer(opts: ServerOptions): McpServer {
         return toMcp(failure('exception', (err as Error).message));
       }
       const verdict = (summary: string, ok = true): ToolResult =>
-        seal({ ok, summary, viewHint: resolve ? 'mutation' : 'diagnostic', data: report });
-
-      if (!resolve) return toMcp(verdict(formatSyncReport(report)));
+        seal({ ok, summary, viewHint: 'diagnostic', data: report });
 
       // Truth precedence (design D14): a requirement violation is never
       // silently resolved, so the resolve phase does not start when one exists.
@@ -479,7 +470,13 @@ export function createMcpServer(opts: ServerOptions): McpServer {
       // The report above was computed before the lock was held, so another run
       // may have rewritten the tree in between. Re-verify now that nothing else
       // can move, rather than asking the loop to fix drift that is already gone.
-      const fresh = await syncVerify(repoRoot);
+      let fresh;
+      try {
+        fresh = await syncVerify(repoRoot);
+      } catch (err) {
+        locks.release(repoRoot);
+        return toMcp(failure('exception', (err as Error).message));
+      }
       if (fresh.violations.length || !fresh.resolvable.length) {
         locks.release(repoRoot);
         return toMcp(
@@ -555,10 +552,7 @@ export async function startMcpServer(opts: ServerOptions): Promise<void> {
     throw new Error(`repo not found: ${opts.repoRoot}`);
   }
   const server = createMcpServer(opts);
-  note(
-    `copperhead mcp ${MCP_PROTOCOL_VERSION} (EXPERIMENTAL — unstable surface: tool names, inputs and results may ` +
-      `change in any release)`,
-  );
+  note(`copperhead mcp ${COPPERHEAD_VERSION} (${COPPERHEAD_RUN_PROTOCOL})`);
   note(`repo: ${opts.repoRoot}`);
   await server.connect(new StdioServerTransport());
 }

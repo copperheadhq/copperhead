@@ -1,0 +1,59 @@
+{
+  "name": "copperhead",
+  "displayName": "Copperhead",
+  "version": "0.15.1",
+  "description": "Change and verify KiCad projects through copperhead's gated pipeline: every edit is spec-gated, checked with ERC and DRC, and rolled back if verification fails.",
+  "author": {
+    "name": "Copperhead",
+    "url": "https://copperhead.sh"
+  },
+  "homepage": "https://docs.copperhead.sh/reference/mcp/",
+  "repository": "https://github.com/copperheadhq/copperhead",
+  "license": "Apache-2.0",
+  "keywords": [
+    "kicad",
+    "pcb",
+    "schematic",
+    "erc",
+    "drc",
+    "eda",
+    "hardware",
+    "electronics"
+  ],
+  "icon": "./icon.png",
+  "documentationUrl": "https://docs.copperhead.sh/reference/mcp/",
+  "supportUrl": "https://github.com/copperheadhq/copperhead/issues",
+  "privacyPolicyUrl": "https://docs.copperhead.sh/privacy/",
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "api.anthropic.com",
+      "api.openai.com"
+    ]
+  },
+  "userConfig": {
+    "model": {
+      "type": "string",
+      "title": "Model",
+      "description": "Optional. The model copperhead_do and copperhead_sync_resolve use: claude, gpt-5, claude-code (your Claude Code login), codex, cursor, or a provider model id. Leave empty to choose from the API key you set.",
+      "required": false,
+      "default": ""
+    },
+    "anthropic_api_key": {
+      "type": "string",
+      "title": "Anthropic API key",
+      "description": "Optional. Used only by copperhead_do and copperhead_sync_resolve, to call the Anthropic API. Stored in Claude Code's credential store.",
+      "required": false,
+      "sensitive": true,
+      "default": ""
+    },
+    "openai_api_key": {
+      "type": "string",
+      "title": "OpenAI API key",
+      "description": "Optional. Used only by copperhead_do and copperhead_sync_resolve, to call the OpenAI API. Stored in Claude Code's credential store.",
+      "required": false,
+      "sensitive": true,
+      "default": ""
+    }
+  }
+}

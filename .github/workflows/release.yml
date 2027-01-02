@@ -71,3 +71,68 @@ jobs:
       # token via trusted publishing (configured under the package's settings
       # on npmjs.com). Provenance is signed automatically from the same token.
       - run: npm publish
+
+  # List the server in the official MCP Registry (registry.modelcontextprotocol.io)
+  # once the npm version it points at is live. Runs only after `publish`
+  # succeeds, so a failed npm publish never leaves a registry entry pointing at a
+  # version that does not exist (stabilize-mcp-distribution D10).
+  #
+  # GitHub OIDC is what lets this job claim the io.github.copperheadhq/*
+  # namespace without a stored org-owner token; device-flow login cannot claim
+  # an organization namespace. server.json's name must equal package.json's
+  # mcpName, which is how the registry verifies the npm package is ours.
+  mcp-registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Pinned deliberately; bump by editing this line, never by following
+      # releases/latest. v1.8.59+ ships `wait-for-npm`.
+      MCP_PUBLISHER_VERSION: v1.8.61
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check server.json names the tagged version
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          node scripts/sync-release-versions.mjs --check
+          node -e "
+            const s = require('./server.json');
+            const p = s.packages.find((x) => x.identifier === 'copperhead');
+            if (s.version !== '$VER' || p.version !== '$VER') { console.error('server.json does not name $VER'); process.exit(1); }
+            if (s.name !== require('./package.json').mcpName) { console.error('server.json name != package.json mcpName'); process.exit(1); }
+          "
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      # npm can take a few minutes to serve a just-published version; waiting
+      # before login keeps the waiting out of the registry token's lifetime.
+      - name: Wait for the npm version in server.json
+        timeout-minutes: 10
+        run: ./mcp-publisher wait-for-npm --timeout=10m server.json
+
+      - name: Authenticate to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish server.json
+        run: ./mcp-publisher publish

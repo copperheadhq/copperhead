@@ -25,6 +25,7 @@ import {
   type CapabilityDeps,
 } from '../src/commands/capabilities.js';
 import { runDoctor } from '../src/commands/doctor.js';
+import { mcpCapabilityBlock } from '../src/mcp/surface.js';
 import {
   resetKicadCliCache,
   execBoundedProcess,
@@ -339,6 +340,8 @@ describe('hermetic collectCapabilities with injected dependencies', () => {
         openspec: '1.14.1',
         node: 'v20.19.0',
       },
+      // Additive to copperhead-run/1 (stabilize-mcp-distribution).
+      mcp: mcpCapabilityBlock(),
     });
   });
 
@@ -1273,6 +1276,7 @@ describe('formatCapabilities human output', () => {
         openspec: '1.14.1',
         node: 'v20.19.0',
       },
+      mcp: mcpCapabilityBlock(),
     };
 
     const formatted = formatCapabilities(report);
@@ -1282,6 +1286,7 @@ describe('formatCapabilities human output', () => {
     expect(formatted).toContain('10.0.4');
     expect(formatted).toContain('2.43.0');
     expect(formatted).toContain('1.14.1');
+    expect(formatted).toContain('copperhead_sync_resolve');
   });
 
   it('formats missing tools cleanly as not found / none', () => {
@@ -1296,6 +1301,7 @@ describe('formatCapabilities human output', () => {
         openspec: null,
         node: 'v20.19.0',
       },
+      mcp: mcpCapabilityBlock(),
     };
 
     const formatted = formatCapabilities(report);

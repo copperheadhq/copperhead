@@ -314,16 +314,22 @@ copperhead sync [--dry-run]
     silently rewritten. `--dry-run` prints the full inconsistency report
     and writes nothing. Idempotent: a second run finds nothing to do.
 
-copperhead mcp [--repo <path>]            # EXPERIMENTAL
-    Serve the gated pipeline to MCP hosts over stdio as five opaque,
-    outcome-level tools (copperhead_check / _do / _sync / _init / _doctor).
-    No file-edit, raw-KiCad, or partial-loop tool is exposed, so a host
-    agent cannot skip spec-gating or verification by any sequence of
-    calls; every mutating tool runs the same loop the CLI runs. The
-    surface declares a `0.` protocol major and is unstable: tool names,
-    inputs, and result shapes may change in any release. stdio only — the
-    server opens no network transport, and LLM calls happen exactly where
-    the CLI already makes them.
+copperhead mcp [--repo <path>]
+    Serve the gated pipeline to MCP hosts over stdio as six opaque,
+    outcome-level tools (copperhead_check / _sync / _doctor read only;
+    copperhead_init writes the docs scaffold additively; copperhead_do /
+    _sync_resolve change the project through the full loop). No file-edit,
+    raw-KiCad, or partial-loop tool is exposed, so a host agent cannot skip
+    spec-gating or verification by any sequence of calls; every mutating
+    tool runs the same loop the CLI runs. The surface is stable under
+    `copperhead-run/1` (AC-26): every tool carries MCP annotations, a
+    `schemaVersion` and the protocol in `_meta`; `serverInfo.version` is
+    the package version; `copperhead capabilities` reports the same
+    surface. Without --repo it serves $CLAUDE_PROJECT_DIR when a host sets
+    it, else cwd. stdio only — the server opens no network transport, and
+    LLM calls happen exactly where the CLI already makes them. Shipped as a
+    Claude Code plugin (plugins/copperhead) and listed in the MCP Registry
+    as io.github.copperheadhq/copperhead.
 
 copperhead capabilities [--json]
     Versioned protocol and runtime capability discovery (Issue #258 Phase 0).
@@ -781,6 +787,36 @@ Placement, routing, and legibility are computed from the netlist rather than sam
 - **AC-25.3 (soft probe degradation)** Missing, unparseable, erroring, or timed-out (5000 ms deadline) tool probes degrade to `null` for that tool (e.g. `kicadCli: null`); probe failures never fail the command or leak host paths / subprocess diagnostics.
 - **AC-25.4 (offline and repo-independent)** `capabilities --json` requires no git repository, no KiCad project, no model API credentials, and makes zero network calls. It leaves filesystem state completely unmodified.
 - **AC-25.5 (consumer protocol compatibility)** A consumer expecting major 1 accepts `copperhead-run/1` and refuses unknown majors (e.g. `copperhead-run/2`); unknown JSON fields are ignored for forward compatibility.
+
+### AC-26 · Stable MCP surface and Claude distribution (change: stabilize-mcp-distribution)
+
+**Surface**
+
+- **AC-26.1 (six tools)** An MCP host listing tools gets exactly `copperhead_check`, `copperhead_sync`, `copperhead_sync_resolve`, `copperhead_do`, `copperhead_init` and `copperhead_doctor`, each with a title and every tool name 64 characters or fewer.
+- **AC-26.2 (annotations)** `copperhead_check`, `copperhead_sync` and `copperhead_doctor` are `readOnlyHint: true`, `openWorldHint: false`; `copperhead_init` is `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`; `copperhead_do` and `copperhead_sync_resolve` are `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true`.
+- **AC-26.3 (factual descriptions)** No tool description and not the server instructions contain "instead of", "only way", "do not use", "never edit" or "call this first".
+- **AC-26.4 (version and protocol)** `serverInfo.version` equals `package.json`'s version; the instructions and every tool's `_meta.protocol` name `copperhead-run/1`; startup writes `copperhead mcp <version> (copperhead-run/1)` to stderr with no experimental notice.
+- **AC-26.5 (handshake agrees)** The `mcp` block of `capabilities --json` (run outside any repo, with no credential) lists the same tool names, schema versions and annotations as the server.
+- **AC-26.6 (stability contract)** Within `copperhead-run/1`, removing a tool or an input, renaming or retyping an input, adding a required input to an existing tool or making an optional one required, or changing an input schema without a `schemaVersion` bump fails the surface snapshot test, naming the tool. Regenerating the snapshot checks it first and cannot record a breaking change, and a missing snapshot fails unless regeneration was requested.
+
+**Sync split**
+
+- **AC-26.7 (verify-only sync)** `copperhead_sync` returns the inconsistency report and changes nothing; a call passing `resolve` returns a `validation` error naming `copperhead_sync_resolve` and runs no phase.
+- **AC-26.8 (resolve)** `copperhead_sync_resolve` on a consistent repo is ok with "nothing to resolve" and no credential; on a requirement violation it is not-ok, names the violation and changes nothing; on drift with no model it returns `unavailable` naming the variables; while another mutating call holds the repo it returns a busy `unavailable`.
+
+**Host startup**
+
+- **AC-26.9 (repo)** Without `--repo`, `copperhead mcp` serves `CLAUDE_PROJECT_DIR` when set, ignoring an unexpanded `${…}` placeholder; `--repo` wins.
+- **AC-26.10 (host credentials)** A non-empty `COPPERHEAD_HOST_MODEL` / `_ANTHROPIC_API_KEY` / `_OPENAI_API_KEY` overrides its standard variable, an empty one leaves it, a placeholder value is unset, and a promoted key never appears in a result.
+
+**Distribution**
+
+- **AC-26.11 (plugin)** `plugins/copperhead` runs `npx -y copperhead@<package version> mcp` with no `${…}` in its command or args, prompts for optional `model` and `sensitive` keys passed only as `COPPERHEAD_HOST_*`, holds only text files under 256 KiB besides its icon, no symlinks and no credential-shaped value, and its README discloses what it runs, fetches and sends, links the privacy policy and gives three or more example prompts.
+- **AC-26.12 (marketplace)** `.claude-plugin/marketplace.json` lists plugin `copperhead` from `./plugins/copperhead` under an unreserved marketplace name, with no entry version.
+- **AC-26.13 (registry)** `server.json` validates against the 2025-12-11 registry schema, is named `io.github.copperheadhq/copperhead` equal to `package.json`'s `mcpName`, and describes npm package `copperhead` over stdio with the positional `mcp` argument.
+- **AC-26.14 (one version)** `plugin.json`, the `npx` pin and both `server.json` versions equal `package.json`'s; `npm version <next>` rewrites them all.
+- **AC-26.15 (registry release)** On a `v*` tag, after `npm publish` succeeds, the release workflow verifies a pinned `mcp-publisher`, waits for the npm version, logs in with GitHub OIDC and publishes `server.json`.
+- **AC-26.16 (privacy)** A privacy policy at `https://docs.copperhead.sh/privacy/` is linked from the plugin, and no module outside the provider allowlist opens a network connection.
 
 ### AC-18 · Stage recovery (change: harden-stage-recovery)
 
