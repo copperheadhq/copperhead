@@ -219,6 +219,25 @@ function detectUndispatched(prose: string, catalog: Set<string>): UndispatchedCa
 }
 
 /**
+ * The calls in a reply that dispatched nothing, when one of them names a tool the
+ * run withholds (AC-24.33). Such a call parses to nothing, and the provider's
+ * nudge (`detectMalformedCall`, which sees only the catalog) gives the edit-lock
+ * advice: propose, and the tool appears. A withheld tool never appears, so the
+ * loop answers these calls with `renderUndispatched` instead. `catalog` is the
+ * tool catalog the reply was written against; nothing ran, so it is also the
+ * current one. Undefined when the reply names no withheld tool.
+ */
+export function detectWithheldCalls(
+  text: string | null,
+  catalog: Set<string>,
+  withheld: ReadonlyMap<string, string> | undefined,
+): UndispatchedCalls | undefined {
+  if (!text || !withheld?.size) return undefined;
+  const calls = detectUndispatched(text, catalog);
+  return calls?.unavailable.some((n) => withheld.has(n)) ? calls : undefined;
+}
+
+/**
  * The message for the calls `detectUndispatched` found. `available` is the tool
  * catalog AFTER the reply's calls ran: a `validate_change` in the same reply may
  * have unlocked the edit tools, and then the steer is to re-send, not to propose.

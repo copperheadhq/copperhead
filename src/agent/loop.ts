@@ -59,7 +59,7 @@ import { AnthropicProvider } from './providers/anthropic.js';
 import { CodexProvider } from './providers/codex.js';
 import { ClaudeCodeProvider } from './providers/claude-code.js';
 import { CursorProvider } from './providers/cursor.js';
-import { renderUndispatched } from './providers/tool-protocol.js';
+import { detectWithheldCalls, renderUndispatched } from './providers/tool-protocol.js';
 
 /** What the user sees at the moment they decide whether to keep going. */
 export interface BudgetExhaustedStats {
@@ -690,11 +690,21 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // spread across 31 productive turns); a cumulative counter turns those
       // into a full rollback of an otherwise-converging run.
       if (nudges++ >= 2) return fail('model stopped calling tools without finishing', 'stalled');
+      // AC-24.33: a call to a tool this run withholds parsed to nothing, and the
+      // provider's nudge would send it to propose_change, where the tool never
+      // appears; say why it is not there instead. A discarded fabricated tail
+      // (#320) still comes first: that is what the model must fix.
+      const catalog = ctx.withheldTools && !res.notice ? new Set(availableTools(ctx).map((t) => t.name)) : null;
+      const withheld = catalog ? detectWithheldCalls(res.text, catalog, ctx.withheldTools) : undefined;
+      if (withheld) await transcript.event('undispatched-calls', { ...withheld });
       messages.push({
         role: 'user',
         // A near-miss malformed tool call (#I10) gets a specific steer to re-emit
         // it; an ordinary tool-less turn gets the generic continue prompt.
-        content: res.nudge ?? 'Continue using tools, or call finish({outcome, summary}) to end the run.',
+        content:
+          withheld && catalog
+            ? renderUndispatched(withheld, catalog, ctx.editsUnlocked, ctx.withheldTools)
+            : (res.nudge ?? 'Continue using tools, or call finish({outcome, summary}) to end the run.'),
       });
       continue;
     }

@@ -6,7 +6,7 @@ import { runAgentLoop } from '../src/agent/loop.js';
 import { availableTools, dispatchToolResult, registry } from '../src/agent/tools.js';
 import { flatten } from '../src/agent/envelope.js';
 import { buildSystemPrompt } from '../src/agent/prompts.js';
-import { renderUndispatched } from '../src/agent/providers/tool-protocol.js';
+import { detectWithheldCalls, parseToolCalls, renderUndispatched } from '../src/agent/providers/tool-protocol.js';
 import type { Msg, Provider, ToolSchema, Turn } from '../src/agent/types.js';
 import type { RunContext } from '../src/agent/context.js';
 import { Transcript } from '../src/agent/transcript.js';
@@ -103,6 +103,20 @@ describe('withheld tools (AC-24.33)', () => {
     expect(text).not.toMatch(/"auto_route", "edit_file"|"auto_route": not in the tool catalog/);
   });
 
+  it('a reply that ran nothing is matched to the withheld tool it names, and only then', () => {
+    const catalog = new Set(['propose_change', 'read_file', 'edit_file']);
+    const lone = '```json\n{"tool":"auto_route","args":{}}\n```';
+    expect(detectWithheldCalls(lone, catalog, withheld)).toEqual({ unavailable: ['auto_route'], malformed: [] });
+    // the other calls in it ride along, so each gets its own line
+    const both = '```json\n{"tool":"auto_route","args":{}}\n```\n```json\n{"tool":"write_file","args":{}}\n```';
+    expect(detectWithheldCalls(both, catalog, withheld)).toEqual({ unavailable: ['auto_route', 'write_file'], malformed: [] });
+    // nothing withheld named, no withheld tools, or prose: the provider's own nudge stands
+    expect(detectWithheldCalls('```json\n{"tool":"write_file","args":{}}\n```', catalog, withheld)).toBeUndefined();
+    expect(detectWithheldCalls(lone, catalog, undefined)).toBeUndefined();
+    expect(detectWithheldCalls('auto_route is not available here, so I will place and finish.', catalog, withheld)).toBeUndefined();
+    expect(detectWithheldCalls(null, catalog, withheld)).toBeUndefined();
+  });
+
   it('the system prompt leaves a withheld auto_route out of the write tools and never says to call it', async () => {
     const { repo, cleanup } = await initializedRepo();
     try {
@@ -166,6 +180,58 @@ describe('withheld tools (AC-24.33)', () => {
       // the same run without it: auto_route appears with the other edit tools
       const plain = await run();
       expect(plain.listed[1]).toContain('auto_route');
+    } finally {
+      await cleanup();
+    }
+  }, 120_000);
+
+  it('a text-protocol reply holding only a withheld call is told why, not sent back to propose_change', async () => {
+    const { repo, cleanup } = await initializedRepo();
+    try {
+      const board = (await loadConfig(repo)).board!;
+      const before = await readFile(path.join(repo, board), 'utf8');
+      const block = (...calls: object[]) => calls.map((c) => '```json\n' + JSON.stringify(c) + '\n```').join('\n');
+      // what a claude-code or cursor model writes, parsed the way those providers parse it
+      const replies = [
+        block(
+          { tool: 'propose_change', args: { id: 'place', why: 'w', what_changes: '- place parts', tasks: '- [ ] place' } },
+          { tool: 'validate_change', args: {} },
+        ),
+        // alone, after unlock: nothing parses, since auto_route is not in the catalog
+        block({ tool: 'auto_route', args: {} }),
+        // beside a call that runs
+        block({ tool: 'read_file', args: { path: 'docs/DECISIONS.md' } }, { tool: 'auto_route', args: {} }),
+        block({ tool: 'finish', args: { outcome: 'refuse', summary: 'stop' } }),
+      ];
+      const seen: Msg[][] = [];
+      let i = 0;
+      let n = 0;
+      const provider: Provider = {
+        name: 'scripted-text',
+        async chat(messages: Msg[], tools: ToolSchema[]): Promise<Turn> {
+          seen.push([...messages]);
+          const parsed = parseToolCalls(replies[Math.min(i++, replies.length - 1)]!, () => `t-${++n}`, new Set(tools.map((t) => t.name)));
+          return {
+            text: parsed.text,
+            toolCalls: parsed.toolCalls,
+            usage: { inputTokens: 100, outputTokens: 10 },
+            ...(parsed.nudge ? { nudge: parsed.nudge } : {}),
+            ...(parsed.undispatched ? { undispatched: parsed.undispatched } : {}),
+          };
+        },
+      };
+      const result = await runAgentLoop({ repoRoot: repo, request: 'place the parts', model: 'gpt-5', provider, maxTurns: 5, log: () => {}, withheldTools: { auto_route: WHY } });
+
+      const lastUser = (msgs: Msg[]) => [...msgs].reverse().find((m) => m.role === 'user')!.content;
+      const reason = `- "auto_route": not part of this run, and it will not appear: ${WHY}`;
+      // the lone call: the next turn reads the reason, not the edit-lock advice
+      expect(lastUser(seen[2]!)).toContain(reason);
+      expect(lastUser(seen[2]!)).not.toContain('propose_change');
+      // beside a call that ran: the same reason, after that call's result
+      expect(lastUser(seen[3]!)).toContain(reason);
+      expect(seen).toHaveLength(4);
+      expect(result.exitPath).not.toBe('stalled');
+      expect(await readFile(path.join(repo, board), 'utf8')).toBe(before);
     } finally {
       await cleanup();
     }
