@@ -45,6 +45,15 @@ The system SHALL provide a spec-gated `auto_route` tool, absent until edits unlo
 - **WHEN** `auto_route` is called and no Java runtime is installed
 - **THEN** the board's bytes are unchanged, and the result names the missing Java runtime and the install hint
 
+### Requirement: A run can withhold `auto_route`
+
+A caller SHALL be able to withhold `auto_route` from a run, with a reason. A withheld tool SHALL be absent from the tool list whatever the edit lock, a call to it SHALL run nothing and return that reason, and the workflow prompt SHALL neither list it among the tools that unlock nor say to call it. `create` withholds it from layout-draft (AC-24.33).
+
+#### Scenario: Withheld from a run (AC-24.33)
+
+- **WHEN** a run is started with `auto_route` withheld, and its change validates
+- **THEN** the other edit tools appear and `auto_route` does not, the workflow prompt does not say to call it, and a call to it returns the withheld reason without running the router or changing the board
+
 ### Requirement: Routing rollback
 
 A run that wrote the board through `auto_route` or the layout-draft route step and then fails SHALL leave the board byte-identical to the board it started with, copper and fills included.

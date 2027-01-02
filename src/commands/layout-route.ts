@@ -106,8 +106,8 @@ export function routerPromptNote(availability: RouterAvailability): string {
       'the pipeline routes the board. A route that leaves connections unrouted is kept only when it adds no DRC finding, and Draft quality ' +
       'then names what is left, so place for routability: short, ' +
       'uncrossed connections, and room around dense parts. Put every width or clearance budget recorded with nets into the project ' +
-      '.kicad_pro net classes first: the router reads them, and it does not run while one is unmet. After moving parts in a repair, ' +
-      'call auto_route to re-route.'
+      '.kicad_pro net classes first: the router reads them, and it does not run while one is unmet. This stage has no auto_route: ' +
+      'the pipeline routes once, after you finish, and a route it cannot keep comes back to your next attempt naming what is left.'
     );
   }
   return (
@@ -178,7 +178,7 @@ export async function routeAfterPlacement(opts: {
     return { status: 'blocked', failure };
   }
 
-  // already routed (the agent ran auto_route in its attempt): nothing to add,
+  // already routed (a resume on a board routed earlier): nothing to add,
   // so no router run, no second Draft quality line, CHANGELOG entry or commit
   const alreadyRouted = async (detail: string): Promise<RouteStep> => {
     await recordRouterRun(opts.runDir, { ...baseRecord(availability.engine), outcome: 'routed', unroutedBefore: 0, unroutedAfter: 0, detail });
@@ -228,7 +228,7 @@ export async function routeAfterPlacement(opts: {
   if (!worthWriting(result.unroutedBefore, result.unroutedAfter, before, result.text)) {
     const failure =
       `the router (${record.engine} ${record.version}) made no progress (${result.unroutedAfter} connection(s) unrouted before and after), so the placed board is unchanged. ` +
-      `Move parts to open a path for these, then finish again (or call auto_route to try in-run):\n${listed}`;
+      `Move parts to open a path for these, then finish again:\n${listed}`;
     await recordRouterRun(opts.runDir, { ...record, detail: failure });
     return { status: 'partial', failure };
   }

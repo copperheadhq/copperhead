@@ -16,6 +16,15 @@ When an agent attempt of the layout-draft stage finishes with a passing DRC, the
 - **WHEN** the agent's attempt ends with DRC failing
 - **THEN** the router does not run, and the attempt is handled as a failed attempt today
 
+### Requirement: The pipeline's route is layout-draft's only router run
+
+The layout-draft agent's tool list SHALL NOT contain `auto_route`, before or after its edits unlock, and its prompts SHALL NOT tell it to call `auto_route`. The pipeline's route after `finish` SHALL be the stage's only router run.
+
+#### Scenario: The layout-draft agent has no router of its own (AC-24.33)
+
+- **WHEN** a layout-draft attempt's change validates and its edit tools unlock
+- **THEN** `move_footprint` and the other edit tools are in its tool list and `auto_route` is not, its prompts never tell it to call `auto_route`, and a call it makes to `auto_route` anyway runs nothing, leaves the board unchanged, and answers why: the pipeline routes the board after `finish`, or, where no router can run, the board stays unrouted for this draft
+
 ### Requirement: Routed completion when a router is available
 
 When the router is available, the layout-draft stage SHALL complete when every condition of the strict layout-draft completion holds and the route adds no DRC finding: fully routed, or partially routed with the `## Draft quality` section stating the unrouted count and naming each connection left. When routing fails, makes no progress, or adds a DRC finding, the pipeline SHALL keep the pre-route board and give the next attempt the router's report: which nets are left, and why.

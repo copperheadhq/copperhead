@@ -59,7 +59,7 @@ import { AnthropicProvider } from './providers/anthropic.js';
 import { CodexProvider } from './providers/codex.js';
 import { ClaudeCodeProvider } from './providers/claude-code.js';
 import { CursorProvider } from './providers/cursor.js';
-import { renderUndispatched } from './providers/tool-protocol.js';
+import { detectWithheldCalls, renderUndispatched } from './providers/tool-protocol.js';
 
 /** What the user sees at the moment they decide whether to keep going. */
 export interface BudgetExhaustedStats {
@@ -108,6 +108,13 @@ export interface RunOptions {
    * met, else what is missing.
    */
   stageGate?: () => Promise<string | null>;
+  /**
+   * Tools this run never lists, even once edits unlock, by name, each with the
+   * reason the model is told if it asks for one. A `create` stage uses it when a
+   * pipeline step of its own does that work after the run (layout-draft routes
+   * the board itself, so its agent has no `auto_route`: AC-24.33).
+   */
+  withheldTools?: Record<string, string>;
 }
 
 export interface RunResult {
@@ -299,6 +306,9 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     repairCycles: 0,
     finishRequest: null,
     ...(opts.stageGate ? { stageGate: opts.stageGate } : {}),
+    ...(opts.withheldTools && Object.keys(opts.withheldTools).length
+      ? { withheldTools: new Map(Object.entries(opts.withheldTools)) }
+      : {}),
   };
   if (config.board) {
     try {
@@ -381,7 +391,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     log(`re-opened ${reopened.length} deferred constraint revisit obligation(s)`);
   }
   const constraints = await loadConstraints(repoRoot);
-  let basePrompt = await buildSystemPrompt(repoRoot, config, constraints);
+  let basePrompt = await buildSystemPrompt(repoRoot, config, constraints, { withheld: ctx.withheldTools });
   if (reopened.length) {
     basePrompt += [
       '',
@@ -680,11 +690,21 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
       // spread across 31 productive turns); a cumulative counter turns those
       // into a full rollback of an otherwise-converging run.
       if (nudges++ >= 2) return fail('model stopped calling tools without finishing', 'stalled');
+      // AC-24.33: a call to a tool this run withholds parsed to nothing, and the
+      // provider's nudge would send it to propose_change, where the tool never
+      // appears; say why it is not there instead. A discarded fabricated tail
+      // (#320) still comes first: that is what the model must fix.
+      const catalog = ctx.withheldTools && !res.notice ? new Set(availableTools(ctx).map((t) => t.name)) : null;
+      const withheld = catalog ? detectWithheldCalls(res.text, catalog, ctx.withheldTools) : undefined;
+      if (withheld) await transcript.event('undispatched-calls', { ...withheld });
       messages.push({
         role: 'user',
         // A near-miss malformed tool call (#I10) gets a specific steer to re-emit
         // it; an ordinary tool-less turn gets the generic continue prompt.
-        content: res.nudge ?? 'Continue using tools, or call finish({outcome, summary}) to end the run.',
+        content:
+          withheld && catalog
+            ? renderUndispatched(withheld, catalog, ctx.editsUnlocked, ctx.withheldTools)
+            : (res.nudge ?? 'Continue using tools, or call finish({outcome, summary}) to end the run.'),
       });
       continue;
     }
@@ -758,7 +778,7 @@ async function runWithProviders(opts: RunOptions, providers: Set<Provider>): Pro
     if (res.undispatched) {
       const available = new Set(availableTools(ctx).map((t) => t.name));
       await transcript.event('undispatched-calls', { ...res.undispatched });
-      messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked) });
+      messages.push({ role: 'user', content: renderUndispatched(res.undispatched, available, ctx.editsUnlocked, ctx.withheldTools) });
     }
 
     // Not when this same turn went on to finish: a finish done is approved only

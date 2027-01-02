@@ -219,6 +219,25 @@ function detectUndispatched(prose: string, catalog: Set<string>): UndispatchedCa
 }
 
 /**
+ * The calls in a reply that dispatched nothing, when one of them names a tool the
+ * run withholds (AC-24.33). Such a call parses to nothing, and the provider's
+ * nudge (`detectMalformedCall`, which sees only the catalog) gives the edit-lock
+ * advice: propose, and the tool appears. A withheld tool never appears, so the
+ * loop answers these calls with `renderUndispatched` instead. `catalog` is the
+ * tool catalog the reply was written against; nothing ran, so it is also the
+ * current one. Undefined when the reply names no withheld tool.
+ */
+export function detectWithheldCalls(
+  text: string | null,
+  catalog: Set<string>,
+  withheld: ReadonlyMap<string, string> | undefined,
+): UndispatchedCalls | undefined {
+  if (!text || !withheld?.size) return undefined;
+  const calls = detectUndispatched(text, catalog);
+  return calls?.unavailable.some((n) => withheld.has(n)) ? calls : undefined;
+}
+
+/**
  * The message for the calls `detectUndispatched` found. `available` is the tool
  * catalog AFTER the reply's calls ran: a `validate_change` in the same reply may
  * have unlocked the edit tools, and then the steer is to re-send, not to propose.
@@ -228,11 +247,19 @@ function detectUndispatched(prose: string, catalog: Set<string>): UndispatchedCa
  * sub-run has a fixed catalog without propose_change, so there the proposal advice
  * would point at a tool it cannot call (the same rule `detectMalformedCall` keeps).
  */
-export function renderUndispatched(calls: UndispatchedCalls, available: Set<string>, editsUnlocked: boolean): string {
+export function renderUndispatched(
+  calls: UndispatchedCalls,
+  available: Set<string>,
+  editsUnlocked: boolean,
+  withheld?: ReadonlyMap<string, string>,
+): string {
   const quote = (names: string[]) => names.map((n) => `"${n}"`).join(', ');
-  const unlocked = calls.unavailable.filter((n) => available.has(n));
-  const absent = calls.unavailable.filter((n) => !available.has(n));
+  // a tool the run withholds never appears, so neither "send it again" nor "propose first" applies
+  const kept = calls.unavailable.filter((n) => withheld?.has(n));
+  const unlocked = calls.unavailable.filter((n) => !withheld?.has(n) && available.has(n));
+  const absent = calls.unavailable.filter((n) => !withheld?.has(n) && !available.has(n));
   const lines = ['Some tool calls in your last reply did not run, so nothing they describe happened:'];
+  for (const name of kept) lines.push(`- "${name}": not part of this run, and it will not appear: ${withheld!.get(name)}`);
   if (unlocked.length) {
     lines.push(
       `- ${quote(unlocked)}: not in the tool catalog when you replied. ` +

@@ -45,6 +45,8 @@ const routing = vi.hoisted(() => ({
   unchanged: false,
   /** The next DRC fails (kicad-cli crashed), as the placed board's own check may. */
   failNextDrc: false,
+  /** The router connected nothing: the board comes back as it went in, with the connections its session leaves unrouted before and after. */
+  noProgress: false,
 }));
 
 vi.mock('../src/kicad/cli.js', async (importOriginal) => {
@@ -111,6 +113,7 @@ vi.mock('../src/routing-engine/index.js', async (importOriginal) => {
     routeBoard: async (...args: Parameters<typeof real.routeBoard>) => {
       routing.routeCalls++;
       const r = await real.routeBoard(args[0], args[1], { ...args[2], adapter: fake, availability: available() });
+      if (routing.noProgress) return { ...r, text: args[1]!, unroutedBefore: r.unroutedAfter, added: { segments: 0, arcs: 0, vias: 0 }, introduced: [] };
       if (routing.unchanged) return { ...r, text: args[1]!, unroutedBefore: 0, unroutedAfter: 0, outcome: 'routed' as const, added: { segments: 0, arcs: 0, vias: 0 }, introduced: [] };
       const counted = routing.refilled ? { ...r, unroutedBefore: 0 } : r;
       return routing.stale ? { ...counted, fillsRefreshed: false, fillsNotRefreshed: routing.stale } : counted;
@@ -194,6 +197,7 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     routing.refilled = false;
     routing.unchanged = false;
     routing.failNextDrc = false;
+    routing.noProgress = false;
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -221,6 +225,9 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       // the agent was told routing happens after its placement
       expect(layout.calls[0]!.stagePrompt).toContain('## Routing on this machine\nThe router (fake fake-1) is available.');
       expect(layout.calls[0]!.stagePrompt).not.toContain('Route power and short critical nets');
+      // and that auto_route is not its tool, since the pipeline routes (AC-24.33)
+      expect(Object.keys(layout.calls[0]!.withheldTools ?? {})).toEqual(['auto_route']);
+      expect(layout.calls[0]!.withheldTools!.auto_route).toContain('the pipeline routes the board after you finish');
       expect(lines.some((l) => l.includes('routed: ') && l.includes('DRC clean'))).toBe(true);
     } finally {
       await cleanup();
@@ -348,6 +355,28 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
     }
   }, 600_000);
 
+  it('a route that connects nothing keeps the placed board, and the next attempt hears what is left, not to call auto_route (AC-24.13, AC-24.33)', async (ctx) => {
+    if (!routing.python) return ctx.skip();
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      verdict.value = 'retry';
+      routing.sessions = ['partial.ses'];
+      routing.noProgress = true;
+      layout.attempts = [place()];
+      const res = await run(repo, brief);
+      expect(res.completed).not.toContain('layout-draft');
+      expect(routing.routeCalls).toBe(1);
+      const board = await readFile(path.join(repo, PCB), 'utf8');
+      expect(copperCount(board)).toBe(0);
+      expect(await head(repo, PCB)).toBe(board);
+      const fromRoute = layout.calls[1]!.stagePrompt.split('From the route step: ')[1]!;
+      expect(fromRoute).toMatch(/^the router \(fake fake-1\) made no progress \(2 connection\(s\) unrouted before and after\), so the placed board is unchanged\. Move parts to open a path for these, then finish again:\n- [\s\S]*^- SIG_IN: J1\.3 to R1\.1$/m);
+      expect(fromRoute).not.toContain('auto_route');
+    } finally {
+      await cleanup();
+    }
+  }, 600_000);
+
   it('a CHANGELOG entry that cannot be written keeps the route out of the commit and restores the placed board (Codex, #545)', async (ctx) => {
     if (!routing.python) return ctx.skip();
     const { repo, brief, cleanup } = await projectAtLayoutDraft();
@@ -392,6 +421,9 @@ describe('create layout-draft routes the placed board (AC-24.10 to AC-24.17)', (
       expect(routing.routeCalls).toBe(0);
       expect(copperCount(await readFile(path.join(repo, PCB), 'utf8'))).toBe(0);
       expect(layout.calls[0]!.stagePrompt).toContain('No router can run here, so the board stays unrouted for this draft.');
+      // a call to auto_route hears the same, not that the pipeline will route it (AC-24.33)
+      expect(layout.calls[0]!.withheldTools!.auto_route).toContain('no router can run on this machine, so the board stays unrouted');
+      expect(layout.calls[0]!.withheldTools!.auto_route).not.toContain('the pipeline routes');
     } finally {
       await cleanup();
     }

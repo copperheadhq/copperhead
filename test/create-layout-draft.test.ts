@@ -59,7 +59,9 @@ vi.mock('../src/agent/recovery.js', async (importOriginal) => ({
 vi.mock('../src/openspec/cli.js', () => ({ openspecInit: async () => ({ ok: true, output: 'mocked' }) }));
 vi.mock('../src/commands/check.js', () => ({ runCheck: async () => ({ ok: true }) }));
 
-import { runCreate, STAGES, layoutDocGap } from '../src/commands/create.js';
+import { runCreate, STAGES, layoutDocGap, layoutDraftWithheld } from '../src/commands/create.js';
+import { discoverRouter } from '../src/routing-engine/index.js';
+import { loadConfig } from '../src/config.js';
 
 /**
  * A git repo whose first four stages are complete: filled SPEC/SUBSYSTEMS/BOM
@@ -174,6 +176,22 @@ describe('create layout-draft around board populate (#314)', () => {
       await run(repo, brief);
       expect(typeof layout.calls[0]?.stageGate).toBe('function');
       expect(gap).toContain('docs/LAYOUT.md has no "## Draft quality" section');
+    } finally {
+      await cleanup();
+    }
+  }, 180_000);
+
+  it('withholds auto_route from the layout stage, and its prompt never says to call it (AC-24.33)', async () => {
+    const { repo, brief, cleanup } = await projectAtLayoutDraft();
+    try {
+      layout.attempts = [async () => 'failure'];
+      await run(repo, brief);
+      const opts = layout.calls[0]!;
+      expect(Object.keys(opts.withheldTools ?? {})).toEqual(['auto_route']);
+      // the reason follows this machine's router, as the routing note does
+      expect(opts.withheldTools).toEqual(layoutDraftWithheld(await discoverRouter((await loadConfig(repo)).router ?? {})));
+      expect(opts.stagePrompt).toContain('this stage has no auto_route');
+      expect(opts.stagePrompt).not.toContain('call auto_route');
     } finally {
       await cleanup();
     }

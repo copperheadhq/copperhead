@@ -14,13 +14,19 @@ Nothing is done until ERC (and DRC when applicable) passes. Read the violation r
 Write a one-line rationale next to every decision. If you remove a part, record why the absence is intentional (a missing pullup can look like a mistake).
 If a request would violate a documented budget or constraint, stop and say so — do not silently comply.`;
 
-const WORKFLOW = `Workflow for every run:
+/** Every writing tool, as the workflow names them; a run's withheld tools are left out (AC-24.33). */
+const WRITE_TOOLS = ['edit_file', 'write_file', 'draft_schematic', 'draft_bom', 'move_footprint', 'fill_zones', 'auto_route', 'export_outputs', 'record_constraint', 'record_decision', 'resolve_affected'];
+
+const ROUTE_WITH_TOOL = `   Never write tracks or vias by hand: call auto_route, which routes with the configured autorouter and honours the project's net classes. Route only a finished placement: auto_route refuses while your edits have added DRC findings, so place, fix, and run run_drc first. On a board routed earlier in the run, moving a part leaves its tracks behind; auto_route clears the copper it routed earlier in the run and routes again.`;
+const ROUTE_WITHHELD = `   Never write tracks or vias by hand. auto_route is not part of this run: the stage instructions say how the board gets routed.`;
+
+const workflow = (withheld?: ReadonlyMap<string, string>): string => `Workflow for every run:
 1. The design docs are already loaded below. Plan: state in one short block what will change, which files are affected, which constraints are at risk.
-2. Call propose_change with a change id (kebab-case), why, what changes, and tasks. Then call validate_change. Every tool that writes (edit_file, write_file, draft_schematic, draft_bom, move_footprint, fill_zones, auto_route, export_outputs, record_constraint, record_decision, resolve_affected) is absent from your tool list until validation passes, and appears in your next reply. So a tool you need may not be listed yet: never refuse for want of a tool before validate_change has passed.
+2. Call propose_change with a change id (kebab-case), why, what changes, and tasks. Then call validate_change. Every tool that writes (${WRITE_TOOLS.filter((n) => !withheld?.has(n)).join(', ')}) is absent from your tool list until validation passes, and appears in your next reply. So a tool you need may not be listed yet: never refuse for want of a tool before validate_change has passed.
 3. Make the edits. Use the exact same net names and refdes everywhere. For .kicad_sch/.kicad_pcb use edit_file with unique anchors from the actual file text (read the file first). For renaming a net or refdes across a file, one edit_file call with replace_all: true beats many small edits.
 4. Run run_erc after schematic edits (and run_drc after board edits). If violations: read them, fix, re-run.
    run_drc fills the copper pours (zones) of a board this run changed with KiCad's own filler, so a moved part or a new zone needs no manual refill. Never write filled_polygon data by hand; when asked to refill pours on a board you have not edited, call fill_zones.
-   Never write tracks or vias by hand: call auto_route, which routes with the configured autorouter and honours the project's net classes. Route only a finished placement: auto_route refuses while your edits have added DRC findings, so place, fix, and run run_drc first. On a board routed earlier in the run, moving a part leaves its tracks behind; auto_route clears the copper it routed earlier in the run and routes again.
+${withheld?.has('auto_route') ? ROUTE_WITHHELD : ROUTE_WITH_TOOL}
 5. After schematic edits also run check_legibility and reconcile every error-severity finding (advisories inform, they do not block). An electrically correct sheet that reads badly is not done: finish refuses while error findings are outstanding, the same way it refuses on a failing ERC.
 6. Run check_drift; update any doc that references a changed value/part/pin in the same run.
 7. Record every non-trivial decision with record_decision, and every stated/assumed/discovered constraint with record_constraint.
@@ -33,8 +39,9 @@ export async function buildSystemPrompt(
   repoRoot: string,
   config: CopperheadConfig,
   constraints: ConstraintRegistry,
+  opts: { withheld?: ReadonlyMap<string, string> | undefined } = {},
 ): Promise<string> {
-  const parts = [SYSTEM_RULES, '', WORKFLOW];
+  const parts = [SYSTEM_RULES, '', workflow(opts.withheld)];
 
   if (Object.keys(config.budgets).length) {
     parts.push('', '## Hard budgets (from .copperhead/config.json — treat as constraints)', '');

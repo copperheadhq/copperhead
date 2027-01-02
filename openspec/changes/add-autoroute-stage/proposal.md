@@ -23,7 +23,7 @@ Placement is a judgement the agent can make with rules and intent. Routing is a 
   - When the router is available, the stage completes on a route that adds no DRC finding: fully routed, or partially routed with `## Draft quality` stating the unrouted count and naming each connection left. If routing fails, connects nothing while leaving connections unrouted, or adds a DRC finding, the board goes back to the pre-route board and the agent gets the router's report for a repair cycle.
   - When the router is unavailable, the stage degrades with a label: it keeps today's ratsnest behaviour, and `## Draft quality` must name the reason and the install hint.
   - The stage prompt stops asking the agent to hand-route. Its job becomes placement, the outline, and turning the design's width and clearance constraints into net-class rules the router honours.
-- **An `auto_route` agent tool**, spec-gated and absent until edits unlock, like `fill_zones`. It runs the same router on the configured board so the agent can re-route after moving parts in a repair cycle. It records the board as touched, so `finish` still needs a passing `run_drc`.
+- **An `auto_route` agent tool**, spec-gated and absent until edits unlock, like `fill_zones`. It runs the same router on the configured board, so an agent in a `do` run or over MCP can re-route after moving parts. `create`'s layout-draft agent does not get it: the pipeline's route after `finish` is that stage's only router run (AC-24.33). It records the board as touched, so `finish` still needs a passing `run_drc`.
 - **A `copperhead route` command.** It routes the configured board from the command line, LLM-free and network-free, and writes the board only with `--write` and only when the route adds no DRC finding. With `--json` it prints the outcome, the unrouted counts, the copper added and the router identity, and its exit code is 0 for a full, clean route and 2 when no router can run. copperbench's router track drives it.
 - **Routing quality that DRC does not judge.** These were found by comparing routes with the published routing of real boards (the routing survey):
   - Inner layers that are mostly pour cost more to route on.
@@ -52,7 +52,7 @@ Out of scope:
 
 - `kicad-tooling`: a board router that runs an external autorouter on a scratch copy with the project's rules and splices only new copper into the board text, plus a typed unavailable result.
 - `create-pipeline`: layout-draft routes after placement. When a router is available, it completes on a route that adds no DRC finding, with a partial route's unrouted connections named in Draft quality; when one is not, it degrades with a label.
-- `agent-core`: a spec-gated `auto_route` tool, and router runs recorded in the run metadata.
+- `agent-core`: a spec-gated `auto_route` tool, which a run can withhold (`create` withholds it from layout-draft), and router runs recorded in the run metadata.
 - `cli-surface`: `copperhead route`; `doctor` reports router availability; `check` never routes.
 - `docs-memory`: `record_constraint` takes an optional `kind` (`track-width`, `clearance`) and `nets`, so a layout budget names the nets it binds and can be checked against net-class rules.
 

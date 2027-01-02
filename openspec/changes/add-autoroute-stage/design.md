@@ -198,11 +198,20 @@ The layout-draft attempt runs as today until the agent's `finish` passes its gat
 
   When the route fails, connects nothing while leaving connections unrouted, or adds a DRC finding, the step writes nothing, so the board is still the placed board the attempt committed. It then sends the router's report (the nets still unrouted, or the findings, and why) into the next attempt as the failure cause. Stage recovery's existing attempt budget and escalation apply unchanged.
 
-  A clean partial route completes the stage. The completion check accepts only the route step's own "Autorouted, partially" line stating the board's unrouted count. A draft labelled while no router was available states the count too, but was never routed, so it does not count. A board the agent already routed completely in the run (with `auto_route`) has nothing left to route, and is accepted, not failed for making no progress. The first version failed the stage on any unrouted connection, which made a machine with a router installed less likely to finish `create` than one without. Only 5 of the 11 surveyed real boards route completely (their makers' boards: 8 of 11), and the connections left are often not a placement problem the agent can fix. So the gate is what the route adds, and what is left is labelled, as the stage already does for a draft with no router.
+  A clean partial route completes the stage. The completion check accepts only the route step's own "Autorouted, partially" line stating the board's unrouted count. A draft labelled while no router was available states the count too, but was never routed, so it does not count. A board with nothing left to route (a resume on a board routed earlier) is accepted, not failed for making no progress. The first version failed the stage on any unrouted connection, which made a machine with a router installed less likely to finish `create` than one without. Only 5 of the 11 surveyed real boards route completely (their makers' boards: 8 of 11), and the connections left are often not a placement problem the agent can fix. So the gate is what the route adds, and what is left is labelled, as the stage already does for a draft with no router.
 
 Routing happens outside the agent run, but it writes the board only after `finish` gated the placement, and its own DRC is gated the same way. It never writes through `edit_file`. The stage is the change the pipeline already authorised (the populate step writes the board under the same authority).
 
-Why the pipeline step and the tool both exist: the step makes routing happen whether or not the model remembers to ask for it. The tool lets the agent re-route after it moves parts in a repair cycle, so a partial route does not cost a whole attempt.
+The step is the stage's only router run: `create` withholds `auto_route` from the layout-draft agent (AC-24.33). The step makes routing happen whether or not the model asks for it, and the tool stays for `do` runs and MCP, where nothing else routes. A call to it anyway is answered with why: the pipeline routes the board after `finish`, or, on a machine where no router can run, the board stays unrouted for this draft. The first version gave the layout-draft agent the tool too, so it could re-route after moving parts in a repair and a partial route would not cost a whole attempt. It did not work that way:
+- **The model routed an unfinished placement.** The prompt said to route last. A live run (the USB-C breakout, v0.14.0) called `auto_route` with 18 new DRC findings on the board, then moved parts, and the stage stopped for a human (#590). AC-24.31 now refuses that route, but only after spending a DRC on it.
+- **An in-run partial route failed the attempt it was meant to save.** The step routes again after `finish`, with the agent's copper fixed, and a router that stopped at a partial route may find nothing more. Re-run with the real router on that run's placement, the in-run route went from 20 to 8 unrouted connections (DSN and SES hashes equal to the live run's). The step's route then went from 8 to 8 in another 14 s. It made no progress, so the step failed the attempt and sent it to the supervisor and a retry. Routed by the step alone, the same 20-to-8 route is a clean partial route, written, labelled and completing the stage (AC-24.13).
+- **Every in-run route is router time the step spends again.** On the surveyed boards one route takes up to 27 minutes at one thread (D9).
+
+Routing feedback inside an attempt would need the step to accept a board the agent already routed partially, and to skip its own run when nothing changed since. Routability now comes back from the step's route, through the next attempt's prompt.
+
+Two costs come with this, both left to follow-ups:
+- **A second route sometimes helps, and the stage no longer gets one.** In the review of #704, a second route on a real 71-part `create` board took one placement from 15 to 11 unrouted connections (106 s), and another from 11 to 10 (84 s). The step could repeat its route while each run still improves.
+- **A board that reaches the step already partly routed still fails it.** The step does not accept copper it did not add. A project that the old in-run route stopped, when resumed, or a board partly routed with `copperhead route --write` before `create`, comes back from the step's route with nothing more connected, and the attempt fails for making no progress. Accepting and labelling such a board, when it passes DRC and the router can add nothing, would change this decision.
 
 ### D7: `auto_route` is an ordinary board edit
 
@@ -251,7 +260,7 @@ The run metadata records the router version (from the jar's manifest or its `--v
 The stage-5 prompt drops "route power and short critical nets". It tells the agent that:
 - routing runs after its placement;
 - its levers are placement, the outline, and net classes;
-- it may call `auto_route` after moving parts to re-route.
+- the stage has no `auto_route`: the pipeline routes once, after `finish`, and a route it cannot keep comes back to the next attempt naming what is left (AC-24.33, D6). The workflow prompt of a run that withholds `auto_route` leaves it out of the tools that unlock, and does not say to call it.
 
 The Draft quality requirement adds:
 - **When routed:** the router and its version, and that differential pairs are untuned.

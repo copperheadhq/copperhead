@@ -38,17 +38,21 @@ export class ToolRegistry {
     return this.all().filter((e): e is CatalogSkill => e.kind === 'skill');
   }
 
-  /** True when every named tool exists and its gate is open. */
+  /** True when every named tool exists, is not withheld from the run, and its gate is open. */
   conjunction(toolNames: string[], ctx: RunContext): boolean {
     return toolNames.every((n) => {
       const t = this.byName.get(n);
-      return t?.kind === 'tool' && t.gate(ctx);
+      return t?.kind === 'tool' && !ctx.withheldTools?.has(n) && t.gate(ctx);
     });
   }
 
-  /** Entries whose gate is open. Skills also require every declared tool's gate (D3). */
+  /**
+   * Entries whose gate is open, less any the run withholds (a `create` stage's
+   * own step owning that work). Skills also require every declared tool's gate (D3).
+   */
   list(ctx: RunContext): CatalogEntry[] {
     return this.all().filter((e) => {
+      if (ctx.withheldTools?.has(e.name)) return false;
       if (e.kind === 'skill' && (e.tools.includes('finish') || !this.conjunction(e.tools, ctx))) return false;
       return e.gate(ctx);
     });
