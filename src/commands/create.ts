@@ -34,7 +34,7 @@ import type { Provider } from '../agent/types.js';
 import type { RunMetaInput } from '../agent/runmeta.js';
 import { fmtDuration, fmtTokens, type ProgressRenderer } from '../agent/render.js';
 import { copper, dim, ok, stageLine, warn } from '../agent/theme.js';
-import { describeMissing, discoverRouter } from '../routing-engine/index.js';
+import { describeMissing, discoverRouter, type RouterAvailability } from '../routing-engine/index.js';
 import { namesUnroutedCount, PARTIAL_LABEL, routeAfterPlacement, routerUnavailableGaps, routerPromptNote, UNAVAILABLE_LABEL } from './layout-route.js';
 import { openspecInit } from '../openspec/cli.js';
 import { sweepStaleTempDirs, pruneHistoryDir } from '../util/tmp.js';
@@ -193,11 +193,17 @@ async function noFirmwareReadme(root: string): Promise<boolean> {
  * layout-draft's agent has no `auto_route` (AC-24.33): the pipeline routes its
  * placement once after finish (design D6). A route inside the attempt ran the
  * router again on the same placement, and a partial one then failed the
- * attempt, since the step's second route could add nothing to it.
+ * attempt, since the step's second route could add nothing to it. The reason
+ * follows this machine's router, as the stage's routing note does: with none,
+ * nothing routes the board, and the agent is told that, not that the pipeline will.
  */
-export const LAYOUT_DRAFT_WITHHELD: Record<string, string> = {
-  auto_route: 'the pipeline routes the board after you finish, so place for routability, pass run_drc, and finish',
-};
+export function layoutDraftWithheld(router: RouterAvailability): Record<string, string> {
+  return {
+    auto_route: router.ok
+      ? 'the pipeline routes the board after you finish, so place for routability, pass run_drc, and finish'
+      : 'no router can run on this machine, so the board stays unrouted for this draft: place for routability, pass run_drc, and say so in Draft quality as the routing note asks',
+  };
+}
 
 export const STAGES: Stage[] = [
   {
@@ -1391,7 +1397,8 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
           }
         }
         // layout-draft: what routing will do on this machine (add-autoroute-stage D10)
-        const routerBlock = stage.name === 'layout-draft' ? `\n\n${routerPromptNote(await discoverRouter(config.router ?? {}))}` : '';
+        const router = stage.name === 'layout-draft' ? await discoverRouter(config.router ?? {}) : null;
+        const routerBlock = router ? `\n\n${routerPromptNote(router)}` : '';
         const res = await runAgentLoop({
           repoRoot: opts.repoRoot,
           model: opts.model,
@@ -1417,7 +1424,7 @@ export async function runCreate(opts: CreateOptions): Promise<CreateResult> {
                   return gap && `the layout-draft contract is not met: ${gap}`;
                 },
                 // AC-24.33: the route step after finish is the stage's only router run
-                withheldTools: LAYOUT_DRAFT_WITHHELD,
+                ...(router ? { withheldTools: layoutDraftWithheld(router) } : {}),
               }
             : {}),
           // part-selection: the manifest validator at finish (structured-part-

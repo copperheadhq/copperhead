@@ -23,7 +23,7 @@ The layout-draft agent's tool list SHALL NOT contain `auto_route`, before or aft
 #### Scenario: The layout-draft agent has no router of its own (AC-24.33)
 
 - **WHEN** a layout-draft attempt's change validates and its edit tools unlock
-- **THEN** `move_footprint` and the other edit tools are in its tool list and `auto_route` is not, its prompts never tell it to call `auto_route`, and a call it makes to `auto_route` anyway runs nothing, leaves the board unchanged, and answers that the pipeline routes the board after `finish`
+- **THEN** `move_footprint` and the other edit tools are in its tool list and `auto_route` is not, its prompts never tell it to call `auto_route`, and a call it makes to `auto_route` anyway runs nothing, leaves the board unchanged, and answers why: the pipeline routes the board after `finish`, or, where no router can run, the board stays unrouted for this draft
 
 ### Requirement: Routed completion when a router is available
 

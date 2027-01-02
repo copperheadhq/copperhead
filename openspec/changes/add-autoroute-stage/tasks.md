@@ -96,6 +96,7 @@
 - [x] 11.2 The workflow prompt and the undispatched-calls notice name a withheld tool for what it is: left out of the tools that unlock, never "call auto_route", and never sent back to `propose_change` (AC-24.33). Verify: the same file checks `buildSystemPrompt` and `renderUndispatched` with and without it.
 - [x] 11.3 `create` withholds `auto_route` from layout-draft, and its stage prompt, routing note and no-progress failure stop telling the agent to call it (AC-24.33, design D6, D10). Verify: `test/create-layout-draft.test.ts` checks the stage's run options and prompt.
 - [x] 11.4 A text-protocol reply (`claude-code:`, `cursor:`) whose only call names a withheld tool parses to no call, so the loop answers it with the withheld reason, not the provider's nudge to call `propose_change` (AC-24.33, review of #704). Verify: `test/withheld-tools.test.ts` drives `runAgentLoop` with replies parsed by `parseToolCalls`, a lone `auto_route` call and one beside `read_file`, and each next turn reads the reason.
+- [x] 11.5 The withheld reason follows this machine's router, as the routing note does: with none, the agent hears that the board stays unrouted, not that the pipeline routes it. A route that connects nothing reaches the next attempt naming what is left, and never `auto_route` (AC-24.33, AC-24.13, review of #704). Verify: `test/create-autoroute.test.ts` checks the reason with and without a router, and the no-progress failure in the next attempt's prompt.
 
 ## Workflow follow-up
 

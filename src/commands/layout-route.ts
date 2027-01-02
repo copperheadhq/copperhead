@@ -178,7 +178,7 @@ export async function routeAfterPlacement(opts: {
     return { status: 'blocked', failure };
   }
 
-  // already routed (the agent ran auto_route in its attempt): nothing to add,
+  // already routed (a resume on a board routed earlier): nothing to add,
   // so no router run, no second Draft quality line, CHANGELOG entry or commit
   const alreadyRouted = async (detail: string): Promise<RouteStep> => {
     await recordRouterRun(opts.runDir, { ...baseRecord(availability.engine), outcome: 'routed', unroutedBefore: 0, unroutedAfter: 0, detail });
