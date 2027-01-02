@@ -6,6 +6,7 @@ import { runAgentLoop } from '../src/agent/loop.js';
 import { availableTools, dispatchToolResult, registry } from '../src/agent/tools.js';
 import { flatten } from '../src/agent/envelope.js';
 import { buildSystemPrompt } from '../src/agent/prompts.js';
+import { routerPromptNote } from '../src/commands/layout-route.js';
 import { detectWithheldCalls, parseToolCalls, renderUndispatched } from '../src/agent/providers/tool-protocol.js';
 import type { Msg, Provider, ToolSchema, Turn } from '../src/agent/types.js';
 import type { RunContext } from '../src/agent/context.js';
@@ -101,6 +102,13 @@ describe('withheld tools (AC-24.33)', () => {
     // the locked edit tool still gets the proposal advice, naming only itself
     expect(text).toContain('- "edit_file": not in the tool catalog. Edit and drafting tools are withheld until a proposal validates');
     expect(text).not.toMatch(/"auto_route", "edit_file"|"auto_route": not in the tool catalog/);
+  });
+
+  it('the routing note for a machine with a router says the stage has no auto_route, and never to call it', () => {
+    // called directly, so the router-available text is checked on every machine, not only where discoverRouter finds Java and Freerouting
+    const note = routerPromptNote({ ok: true, engine: 'freerouting', version: '2.6.0', python: { path: '/usr/bin/python3', version: '10.0.8' } });
+    expect(note).toContain('This stage has no auto_route');
+    expect(note).not.toContain('call auto_route');
   });
 
   it('a reply that ran nothing is matched to the withheld tool it names, and only then', () => {

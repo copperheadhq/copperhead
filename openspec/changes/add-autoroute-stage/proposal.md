@@ -52,7 +52,7 @@ Out of scope:
 
 - `kicad-tooling`: a board router that runs an external autorouter on a scratch copy with the project's rules and splices only new copper into the board text, plus a typed unavailable result.
 - `create-pipeline`: layout-draft routes after placement. When a router is available, it completes on a route that adds no DRC finding, with a partial route's unrouted connections named in Draft quality; when one is not, it degrades with a label.
-- `agent-core`: a spec-gated `auto_route` tool, and router runs recorded in the run metadata.
+- `agent-core`: a spec-gated `auto_route` tool, which a run can withhold (`create` withholds it from layout-draft), and router runs recorded in the run metadata.
 - `cli-surface`: `copperhead route`; `doctor` reports router availability; `check` never routes.
 - `docs-memory`: `record_constraint` takes an optional `kind` (`track-width`, `clearance`) and `nets`, so a layout budget names the nets it binds and can be checked against net-class rules.
 
